@@ -1,0 +1,405 @@
+# Native engineering map
+
+Use this map to find the Swift and Python code for a feature and the behavior its callers rely on.
+The [repository instructions](../AGENTS.md) cover everyday work. The
+[architect's ledger](../PROTO_MIND_ARCHITECT_LEDGER.md) records earlier design decisions, and the
+[Build Week notes](../CODEX_COLLABORATION.md) document the original contest submission.
+
+## Conversations and storage
+
+### Who owns a turn
+
+`AppModel` is the sole writer of Native dialog history. Each `ConversationExecution` owns one
+conversation's reusable bridge, exact request, live output and update queue. Capture that execution
+before an await so a background completion reaches its original chat and leaves the selected editor
+and navigation intact. `serviceClient` handles independent metadata and quota reads. Task-bound core
+workflows use the conversation bridge. `globalBusy` covers shared recovery and authentication.
+`busy` reflects the selected task or shared operation.
+
+`ConversationModel`, `TurnExecutionModel`, `WorkSessionHistoryModel`, `SessionSpineFlowModel` and
+`HistoryPersistenceModel` group those flows. `ChatStore`, `ChatHistoryFiles`, `ChatHistoryFormat`
+and `ChatBackups` own the dialog file format and persistence. Writers hold the persistent
+`.history.lock`, compare the loaded manifest with the current bytes, publish immutable conversation
+objects and then atomically replace the manifest. Recovery preserves both on-disk and in-window
+data.
+
+`ConversationHistory` and `ConversationHistoryView` search saved messages locally.
+`WorkSessionHistoryModel` uses existing run and turn references for exact continuation. Transcript
+destinations in `WorkspaceView` are transient and show a bounded neighbourhood of messages.
+`native_history_routes.py` groups journal and Spine RPCs. `native_chat_history.py` reads v6 dialog
+evidence without writing to history.
+
+### Memory and workspace identity
+
+Core memory readers and previews are side-effect free. For a read/change/save operation, hold
+`MemoryStore.transaction()` through revalidation, save and verification. Its sidecar lock persists
+across operations. New Native project facts and decisions carry `context_scope`. Existing unscoped
+records keep their original form. Automatic supersession requires one explicitly named prior
+decision in the same scope.
+
+Project notes live in `ProjectMemoryModel`, `ProjectMemoryView` and `native_project_memory.py`.
+`native_project_note_state.py` projects their linked state. Removing a note excludes it from future
+selection and preserves its history, including anything already sent to a provider. Automatic recall
+and library search share `project_recall_search.py` and the fixed corpus in
+[evals/project_recall](../evals/project_recall/). New Native clients explicitly request v3 recall.
+The bridge retains v1/v2 readers and the legacy request default so Native and Python can update
+independently.
+
+A folder identity is `{path, device, inode}`. An APFS device number can change on reboot. Use
+`native_workspace_key.same_workspace` to compare saved identities and `workspace_key` for hashing.
+Tasks created with `native_worktrees.py` start at committed HEAD and leave merging and removal to
+the operator. For registered linked worktrees, `project_workspace` identifies the main checkout for
+memory and notes. Task receipts record the actual working folder.
+
+### Backups and restore
+
+`PrivateBackupModel`, `PrivateBackupView`, `native_private_backup.py` and
+`native_private_restore.py` own full private copies and explicit recovery. Classify a new top-level
+state item in the backup inventory. An unknown item stops backup. A dialog export covers
+conversations only. Restore markers block ordinary operations while recovery runs. Restore
+generations invalidate stale writers and provider bindings.
+
+Work-session writers hold the shared restore barrier and exclusive conversation/run locks. The Codex
+thread registry also has a persistent cross-process sidecar lock. UI preferences, provider
+credentials, provider sessions, remote command authority and the attachment library have their own
+lifetimes.
+
+## macOS interface
+
+### Transcripts and input
+
+The transcript renders the latest 30 messages in a non-lazy stack and loads older messages on
+request. macOS hit-tests every rendered row several times per scroll step. Keep message content
+Equatable with `.equatable()`. `LiveTurnOutput` is observed only by the live section and publishes
+streamed text at most ten times per second. Forwarding that stream through `AppModel` invalidates
+every observing row.
+
+Use Core Animation for continuous transcript movement. A SwiftUI `TimelineView` or symbol effect
+there re-renders the transcript every frame. Rows use `WorkingMark` and the `WorkingStatusText`
+shimmer. `WorkingIndicator` draws the composer and sidebar rings. `NativeTheme.link` supplies the
+link color. `LinkAwareProse` records link-run rectangles and overlays clear pointer and click
+targets. Selectable text owns its pointer, and adding `.help` to the targets restores the arrow.
+Check the cursor in a real window with `native-checks --link-pointer-window` and `screencapture -C`.
+
+`WorkspaceView` composes the transcript and workspace. `ConversationWelcomeView` and `ComposerView`
+own the everyday chat UI. Main and side chats share `ChatView` and `ComposerView` through
+`ConversationComposerContext`. `ConversationPaneModel` and `ConversationPaneView` send, stop and
+edit drafts through the original execution. Bind the composer, dictation, previews and criteria to
+the exact conversation.
+
+`ConversationRouting` picks the sidebar destination from intentional input in workspace content.
+Opening a side chat keeps the main selection and other panel tabs. Main is the fallback when the
+chosen surface is unavailable. Panel launchers stay provisional until the first Send. Written drafts
+and attachments survive restart and become accessible when their last editor closes. An
+`isUntouched` conversation has the default title and no messages, draft or attachments. It appears
+only while selected, and ⌘N reuses it.
+
+### Windows, cube and panels
+
+`WorkspacePresentations` routes pages and confirmations to their originating window. Each companion
+registers a local stack. Capture the destination before waiting, including for an OS file picker.
+Keep the underlying chat or tab mounted. When an existing page moves to a new owner, retain the
+binding, updates and dismissal guards. SwiftUI can miss a binding closed and reopened in the same
+turn.
+
+`DesktopPresentation` owns the floating workspace and its nonactivating cube. Voice and the two
+`DesktopCompanionWindows` have independent windows. In a small companion, `CompanionMiniature` lays
+content out at `expandedSize` and scales it down. A click or ⌘1/⌘2 expands it. The miniature is
+inert. An open presentation page or VoiceOver gets the regular content. Keep the same windows, panel
+models and presentations when changing display modes. In normal mode, use normal window levels.
+Minimizing or closing the group preserves enabled preferences.
+
+- **Docking and size.** Attached panels occupy fixed upper and lower slots with small gaps and a
+  saved height split. Reattachment and return-to-position reset the column width and split.
+  Content-derived hosting constraints must respect slot geometry. Attached expansion uses the
+  measured detail column and native content-layout rectangle. Detached compact and expanded sizes
+  are independent. Moving a miniature translates its saved expansion, and a new detachment rebases
+  the expansion locally.
+- **Movement and visibility.** Use AppKit parent/child ownership and native dragging for the
+  attached group. Repositioning children on position notifications makes the group jitter. Custom
+  companion and cube drags use global coordinates captured with the event. Release ownership on
+  detach, hide or shutdown. Cube preview and folding include detached windows by default. A
+  preference can keep detached windows visible.
+- **Hover and focus.** Prepare the complete group before showing it, animate opacity in one AppKit
+  context and keep children attached through the fade. Cancel old alpha animations on reopen or mode
+  exit. Only intentional input in an owned window pins a preview. Pointer checks recover missed
+  tracking exits during preview and end on pin, hide or shutdown. An explicit main presentation
+  clears covering expansions and raises its owner. SwiftUI owns the titled frame and toolbar. Window
+  geometry, glass preferences and visibility are independent of running tasks and permissions.
+
+`WorkspacePanels` owns the two equivalent surfaces. `WorkspacePanelModel` and `WorkspacePanelView`
+retain their file, browser, conversation and terminal tabs through docking and hiding. Capture the
+destination panel and source chat before asynchronous work. `WorkspacePanelChrome` hides a compact
+companion header on pointer exit, holds it for field/menu/drag interactions and clears those holds
+when the window hides. Expanded and regular panels keep their controls. `WorkspaceTerminal` retains
+the SwiftTerm PTY through hiding or expansion and releases hidden keyboard focus. Closing the
+terminal or shutting down ends the session.
+
+### Sidebar, search and preferences
+
+`SidebarView` and `SidebarMenuView` use compact 13 pt rows. `SidebarHoverCards` shows one
+nonactivating, click-through card beside the hovered chat. `SidebarProjectOrder` and the dictation
+language are profile-namespaced UI preferences, separate from history and private backups.
+
+Each chat pane owns its ⌘F search through `ChatFindModel` and `ChatFindBar`, including its
+transcript destination. Find whole messages, newest first. Only matching messages get `highlight`,
+allowing the other Equatable rows to stay skipped. ⇧⌘F searches conversations in the sidebar.
+`KeyboardShortcutsSettings` lists the shortcuts.
+
+`NativeSettingsView` owns settings and `NativeTheme` the adaptive appearance. `ConnectionsSettings`
+lists connections by purpose. Set `settingsConnection` before `settingsSection` when linking
+straight to a connection. Settings tabs use `SettingsRows`, right-aligned controls, `StatusBadge`, a
+`SettingsMoreMenu` and explanations in a `SettingsFooter`.
+
+`NativeLocalization` and the two `NativeEnglish` catalogs apply a profile's RU/EN preference live.
+Localize UI templates with `L10n.text` and `L10n.format`. Interpolated values, stored user text,
+provider IDs and output, and protocol confirmation tokens remain verbatim. Native window titles and
+popups follow the language notification while existing windows, tasks, tabs and drafts stay mounted.
+macOS owns the language of system controls.
+
+### Completion, questions and unread state
+
+`ResponseAttention` records exact unread response IDs in profile-namespaced UI preferences. The
+completion append path registers new replies and errors and sends `ReplyNotifications` when the chat
+is out of sight. Acknowledge the exact visible footer in an active reader. Old history, hidden tabs,
+covered presentations and passive cube previews leave markers alone. The cube question mark
+identifies unanswered questions from the exact live request. Unread counts and the task-running
+animation have independent state.
+
+`AppUpdateMonitor` detects a different build in the running bundle. The operator can request a
+relaunch, with confirmation if tasks are active. Its separate release check reads the public GitHub
+feed, including betas.
+
+## Files and documents
+
+`WorkspaceFileOpening` opens project links and previews through the service bridge.
+`WorkspaceAnswerPreview` is a transient document bound to the original conversation.
+`native_documents.py` provides bounded project reads and atomic create-only writes. Quick Look
+displays Office artifacts.
+
+`WorkspacePDFView` displays PNG pages from `PDFPageReader`. Only the sandboxed `PDFHelper` parses
+the original. `native_pdf.py` binds text and raster to the source hash, preserves crop and rotation
+and limits each raster to 1600 pixels per edge. Rendering has no authority to attach content,
+change history, grant tool access or follow PDF actions. Explicit paperclip selection sends only
+the chosen page text through the attachment metadata contract.
+
+`WorkspaceImageView` and `ImageAttachmentPreviewView` share `ZoomableImage` in `ImageZoom.swift`.
+AppKit zoom runs from the fitted picture (initially at most 100%) to 800%. Actual size follows the
+image DPI. Switch from the 1440-pixel thumbnail to verified original bytes when zoom exceeds
+thumbnail resolution. Only an enabled picture receives ⌘+, ⌘− and ⌘0, since hidden tabs stay
+mounted.
+
+`AttachmentLibrary.swift` retains pictures, PDFs and project text files carried by a sent message or
+task update. Each entry under `<state>/attachment_library/<sha256>/` has `entry.json` and an
+`original/` file under its original name. Copy off the main thread, revalidate SHA-256 and exclude
+symlinks. Library → Images/Files keeps the entry until the operator deletes it. Transcript
+thumbnails and picture/PDF previews can use the verified copy if the original moves, changes or
+disappears. Reattaching goes through a temporary copy and normal checks so the bridge never reads
+PM's state as an attachment. The library is excluded from private backups.
+
+## Model providers and live updates
+
+### Codex accounts and usage
+
+`CodexAccounts` binds each chat to an optional account UUID. A nil UUID selects the original login.
+Capture it for execution and metadata bridges. Each extra account owns
+`codex-accounts/<uuid>/codex-profile`, a catalog, a quota cache and its durable bindings under
+`codex_account_threads/<uuid>`. Restore invalidates those bindings. Account names and IDs are UI
+preferences, credentials are excluded from backups, and PM memory and local data are shared.
+Sign-in/out closes idle bridges for that account.
+
+Changing a chat's account preserves messages, clears model/access and persists a pending session
+reset. Clear the pending flag only after exact-binding reset and history save both succeed, before
+sending to the provider. The same sequence applies to main, companion, voice and Telegram inputs.
+
+`CodexUsageModel`, `CodexUsageView` and `native_codex_usage.py` read subscription metrics without a
+model turn. Usage reads, exact live steering and bounded local attachment previews have independent
+queues. Ordinary operations stay serial within each bridge. For an explicit earned reset,
+`native_codex_reset.py` persists the account-bound attempt key before consumption and reuses it
+after uncertainty. The reset journal is outside restored backups.
+
+### Claude Code
+
+`ClaudeConnection` uses the official unmodified Claude Code login under `claude-profile`. The CLI
+owns its credentials. `native_claude.py` runs one isolated SDK worker/process group per turn, with
+PM memory, context and history. Plain chat disables tools. Full Mac needs a fresh conversation grant
+and an exact-turn workspace check. Changing provider revokes access. Brother Persona is outside this
+integration. For auth, session behavior and packaging, see
+[Claude in Proto-Mind](../CLAUDE_CONNECTION.md).
+
+`native_claude_sessions.py` holds a persistent per-conversation lease through the confirmed result.
+Durable bindings cover conversation, account, workspace, access/tool mode, system-prompt hash and
+private-restore generation. Claude Code resumes with the first system prompt, so fresh memory and
+Observer context travel in each turn's message. New sessions bootstrap at most 300,000 Unicode
+characters across 2,000 local messages, marking omissions and preserving individual message length
+within the overall budget. Session records and provider rollouts stay outside private backups.
+
+The `<conversation>.leaf` record matches the session and confirmed answer hash to its transcript
+UUID. Resume at that answer. A later meta entry can end in a synthetic “No response requested.”
+If Claude Code writes the answer's parent last, its default chain ends before the answer.
+`native_claude_transcripts.pin_resume_point` appends Claude Code's explicit `last-prompt` record
+when the transcript points elsewhere. If the answer is outside the inspected tail or the transcript
+cannot be safely updated, the worker uses plain resume. A remaining `--resume-session-at` refusal
+is `resume_point` and preserves the session. Interrupted turns use plain resume on the next
+authorized turn. `Conversation.incompleteRequestMarker` keeps failed requests in provider history
+while the continuity hash skips them.
+
+Claude tool calls map to shared public row kinds. The end-of-turn `proto_mind.claude_agent_run.v1`
+receipt retains the latest 64 actions whole and all earlier file edits without diffs
+(`file_changes_complete`). Line counts come from Claude Code's structured patch (`tool_use_result`).
+Read file contents stay out of receipts. Count usage by provider message ID because result totals
+can include earlier turns.
+
+`ClaudeAccountModel` observes catalog and quotas independently. `native_claude_metadata.py` reads
+initialization and the pinned CLI `get_usage` control message in a bounded worker without a model
+query. Revalidate the account, retain resolved model IDs and distinguish stale or missing quotas.
+Authentication changes wait for active Claude tasks. `requirements-claude.txt` pins SDK dependencies
+in a separate interpreter. Portable packaging preserves Anthropic's binary and signature.
+
+`LimitContinuations` schedules an ordinary `sendExternalTaskMessage` after a Claude usage-limit
+error when the operator chooses it. It stays bound through dispatch to the original chat, workspace
+and limit report. A project change cancels it. `ChatMessage.limitResetsAt` comes from the rejected
+`RateLimitEvent` via `ClaudeLimitError`. A later exhausted window can postpone the send. Each click
+allows at most three sends across repeated limit errors.
+
+### API models and steering
+
+`ModelAPIConnections` keeps nonsecret profiles in namespaced UI preferences and destination-bound
+credentials in Keychain. Credentials and credential-bearing RPC parameters stay out of history, logs
+and exports. `native_api.py` supports Responses and Chat Completions with core memory and selected
+context. PM tools in `native_api_tools.py` require per-chat opt-in. Preserve completed function-call
+IDs and opaque Responses reasoning state. Stop closes owned connections. An uncertain action or paid
+request requires an explicit retry. API mode does not imply Brother Persona.
+
+`TaskUpdates.swift` and `native_steering.py` bind updates to the active main Codex or Claude turn.
+Save each update inside the original user message before sending it. Revalidate the selected
+attachment hashes under the original workspace and protected-root rules. Previews stay local.
+Delivery uncertainty is recorded without automatic resend. Selector turns do not accept steering.
+`PublicMessages` separates answers at user-input boundaries.
+
+The Claude worker advertises readiness after writing the prompt, writes updates into the running
+session and tracks the echoed message ID. If an update arrives after a final answer, wait for the
+follow-up turn that Claude Code starts.
+
+## Workspace tools and external input
+
+### Tools and Computer Use
+
+`WorkspaceAgentTools` and `native_workspace_tools.py` bind calls to the running conversation,
+request, provider/account/project and active permission generation. Native Full Mac clients
+explicitly request contract v3. A turn has no total-duration or activity cutoff. Individual RPC and
+tool deadlines still apply. Historical v1/v2 readers and the old request default support older
+clients. Public previews are bounded separately. Mark trimming as partial and preserve original
+input, contracts, lineage and tool rows referenced by a completion snapshot.
+
+API tool access is a per-chat opt-in invalidated by private restore. Mac delegation grants one child
+turn for the session and is nonrecursive. `pm_send_task_message` includes an origin header naming
+the source task and model. Structured questions persist in the original conversation. A late answer
+enters as new input and grants no authority to an expired call. Continuing requires user action.
+
+Claude Full Mac gets `pm_screen_capture`, `pm_screen_zoom`, `pm_computer_action` and
+`pm_computer_batch` through `ComputerUseController`, shaped after Anthropic's
+`computer_toolset_20260801`. It uses PM's Screen Recording and Accessibility grants. Coordinates
+refer to pixels of the turn's latest capture. Per-app captures activate the target. Actions verify
+it owns the topmost window at the point, or is frontmost for keys. PM hides its windows while Claude
+operates another app and restores them after the last action or when the turn ends. These tools stay
+outside the workspace catalog hash. Add capabilities as new tools or optional fields because a
+resumed Claude session can retain an older schema. API chats exclude them.
+
+Codex uses OpenAI Computer Use. Only the verified signed helper receives its installation
+`CODEX_HOME`. The server uses PM's private profile. Await scoped `turn-ended` through the live Codex
+parent before closing it, including on Stop or failure. A zero exit with the wrong installation home
+can be a no-op. Report an unconfirmed release, preserve the saved Full Mac selection and leave the
+shared desktop service running.
+
+`WorkspaceServices` owns explicit stdio and Streamable HTTP MCP connections with Keychain
+credentials and observed catalogs. Keep one session per task and service across calls. Close all
+task-owned workers, transports and catalogs on completion, Stop or disconnect, including idle ones.
+Queued mutations cannot start after EOF. Failed sessions stay closed until explicitly reconnected.
+Journals exclude tool arguments, results and credentials.
+
+### Browser and messengers
+
+`BrowserView` owns manual WebKit navigation. WebKit permits passkeys for an embedded browser's
+associated domains. Other domains need Apple's browser entitlement, which a locally signed PM cannot
+carry. A page-world script reports modal WebAuthn requests and leaves conditional autofill alone.
+The tab offers the default browser at the page where sign-in started. Take the host from WebKit
+frame info.
+
+`BrowserContext` captures explicit, bounded page or selection text in WebKit's isolated world.
+Revalidate navigation and preserve the URL, partial marker and untrusted-source boundary through
+user messages and steering. Draft handoff preserves text and attachments. Voice captures the exact
+browser and conversation IDs. `WorkspaceAgentBrowser` uses observed elements in the isolated world,
+consumes snapshots on action and rejects stale targets. Messenger automation is selection-only.
+
+`MessengerConnections` gives Telegram and WhatsApp distinct persistent WebKit stores per
+profile/service. Ordinary browser tabs are ephemeral. A reset closes matching tabs before clearing
+data. `TelegramRemoteModel` accepts fresh direct private messages from the locally paired owner for
+an explicit chat allowlist. Keychain stores the bot token. `TelegramRemoteStore` keeps the pairing
+and cursor outside restored backups. Hold its exclusive lease and advance the cursor durably before
+processing a command.
+
+Telegram uses `sendExternalTaskMessage`, sharing the voice execution path. Preserve drafts and
+recheck authorization after preparation. Route results by original conversation and source through
+the ordinary completion save. Revocation or disconnect suppresses replies while accepted work
+continues. New remote chats start without inherited Full Mac selection. Keep credential-bearing URLs
+out of logs, surface uncertain sends/actions and use disposable profiles with fake transports for
+tests.
+
+### Voice, dictation and iPhone
+
+`LiveVoiceModel`, `LiveVoiceTransport` and `LiveVoiceAudio` own the explicit GPT Live API call.
+`LiveVoiceProtocol` validates completed Responses function items. `LiveVoiceTools` routes commands
+through captured executions and preserves editor drafts and attachments. Hanging up closes audio
+while accepted tasks continue. `LiveVoiceKeychain` owns credentials outside state and backups.
+Ordinary voice tests use fixtures. `PersistentAgentAccess` stores a conversation/workspace selection
+in preferences v3 and issues fresh bridge tokens. Private restore clears the selection.
+
+`DictationModel` and `DictationSpeech` insert Apple Speech results into the captured draft. Use
+utterance delegate boundaries to retain completed speech separately from the revisable partial.
+Apple may reset `bestTranscription` after a pause in the same task. Preserve manual edits and other
+conversations when results arrive late. The operator submits the draft. Dictation and GPT Live have
+exclusive microphone ownership.
+
+`MobileRemoteModel` starts disabled on each PM launch. `MobileRemoteHTTP` listens on IPv4 loopback
+and the operator's private Tailscale Serve endpoint provides HTTPS. Pairing needs an expiring
+one-use code and approval on the Mac. The iPhone holds its token in Keychain, outside drafts, logs
+and URLs. The Mac holds only its hash. `MobileRemoteStore` keeps the exclusive lease, allowlist and
+receipts under `ProtoMindConnections`, outside restored backups. Restore generation changes
+invalidate authority.
+
+Reserve exact command IDs durably before dispatch through the shared execution path. Reconcile
+receipts after timeouts and restarts. Live updates and Stop bind to the exact run. Both apps use
+`MobileRemoteProtocol.swift`. Integer milliseconds keep fingerprints stable. For the client, pairing
+and device checks, see [PM Remote for iPhone](../ios/README.md).
+
+## Checks and builds
+
+- **Python.** [scripts/run_tests.sh](../scripts/run_tests.sh) uses the project Python selector for
+  [tests](../proto_mind/tests/) and compile checks. `test_flow.py` aggregates `test_flow_*.py` and
+  `flow_fixtures.py` supplies shared fixtures. Add flow tests to the relevant topic and keep the
+  aggregate and provenance inventory aligned.
+- **macOS.** [scripts/test_native.sh](../scripts/test_native.sh) builds Native and runs the
+  [Native checks](Tests/) with temporary Python fixtures. Most fixture Codex turns disable auto
+  skills. `autoSkillsCodexTurn` exercises the default enabled path, verified sources and local
+  match. The suite compiles `ios/Shared`. An iOS SDK build and an actual iPhone exercise different
+  paths.
+- **Visual and performance checks.** `--ui-gallery <dir>` renders representative PNGs using a
+  disposable profile without a bridge or visible window. Real sidebar material and pointers need a
+  live window. `--perf-bench <messages>` measures main-thread load during idle, streaming and
+  scrolling in a real conversation while a task runs. Its window appears for about 15 seconds.
+  `--perf-sample <dir>` adds `sample` profiles and a window capture.
+- **Local build.** [scripts/build_native_app.sh](../scripts/build_native_app.sh) normally outputs
+  `dist/Proto-Mind Native.app`. New conversation bridges in this developer app load Python from the
+  working checkout. When replacing a running bundle, set `PROTO_MIND_NATIVE_OUTPUT` to a staging
+  path, verify the build, swap by rename and retain the previous bundle. The script uses “Proto-Mind
+  Local Signing” from the login keychain when available, or `PROTO_MIND_CODESIGN_IDENTITY`. Stable
+  signing preserves macOS privacy grants. Ad-hoc signatures bind them to a particular build.
+- **Distribution.** [scripts/build_portable_app.sh](../scripts/build_portable_app.sh) and
+  [scripts/package_native_app.py](../scripts/package_native_app.py) build the Apple Silicon
+  distribution with pinned Python and Codex runtimes. `LaunchConfiguration.codeRoot` identifies
+  installed source and `projectRoot` mutable core storage. Portable `ProtoMind/core` and
+  `ProtoMind/native` are sibling namespaces outside the bundle. Keep personal state and the
+  developer installation separate from release packaging. Use `--profile-root` for disposable QA.
+  [macOS installation](../INSTALL_MACOS.md) and [distribution notes](Distribution/README.md)
+  describe first launch and signing.
