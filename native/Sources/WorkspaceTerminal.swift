@@ -12,7 +12,7 @@ final class WorkspaceTerminal: NSObject, ObservableObject, @preconcurrency Local
     var title: String { processTitle ?? L10n.text("Терминал") }
     @Published private(set) var running = false
     @Published private(set) var exitCode: Int32?
-    private var started = false
+    @Published private(set) var started = false
     var onExit: ((Int32?) -> Void)?
 
     init(directory: URL, conversationID: UUID? = nil) {
@@ -86,7 +86,9 @@ struct WorkspaceTerminalView: View {
                 Circle().fill(terminal.running ? Color.green : .secondary).frame(width: 5, height: 5)
                 Text(terminal.directory.lastPathComponent).lineLimit(1).help(terminal.directory.path)
                 Spacer()
-                if !terminal.running { Text(terminal.exitCode.map { L10n.format("Завершено · \($0)") } ?? L10n.text("Завершено")) }
+                if !terminal.started {
+                    Button(L10n.pick("Запустить оболочку", "Start shell")) { terminal.start() }.buttonStyle(.bordered)
+                } else if !terminal.running { Text(terminal.exitCode.map { L10n.format("Завершено · \($0)") } ?? L10n.text("Завершено")) }
             }.font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 12).padding(.vertical, 8)
                 .workspacePanelHeader()
             TerminalSurface(terminal: terminal).frame(maxWidth: .infinity, maxHeight: .infinity)

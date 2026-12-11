@@ -23,6 +23,36 @@ final class LimitContinuations: ObservableObject {
     @Published private(set) var scheduled: [UUID: Date] = [:]
     private var tasks: [UUID: Task<Void, Never>] = [:]
 
+    private struct Selection: Equatable {
+        let model, effort: String
+        let workspace: String?
+        let fullAccess, consent: Bool
+        let account: String?
+
+        @MainActor init(_ chat: Conversation, app: AppModel) {
+            model = chat.model
+            effort = chat.reasoningEffort
+            workspace = chat.workspacePath
+            fullAccess = app.hasAgentAccessSelection(chat)
+            consent = app.cloudConsent
+            account = app.claudeAccount.snapshot?.accountRef
+        }
+    }
+
+    private var selections: [UUID: Selection] = [:]
+    @Published private(set) var needsConfirmation = Set<UUID>()
+
+    func revalidate(_ app: AppModel) {
+        for (id, selection) in selections {
+            guard let chat = app.conversations.first(where: { $0.id == id && !$0.archived && $0.provider == "claude" }),
+                  Selection(chat, app: app) == selection else {
+                cancel(id)
+                needsConfirmation.insert(id)
+                continue
+            }
+        }
+    }
+
     private var tickets: [UUID: UUID] = [:]
 
     func schedule(_ conversationID: UUID, at date: Date, after messageID: UUID, app: AppModel, attempt: Int = 1) {
@@ -30,19 +60,22 @@ final class LimitContinuations: ObservableObject {
               app.limitInterruption(in: conversationID)?.id == messageID, !app.isRunning(conversationID) else { return }
         cancel(conversationID)
         let ticket = UUID(), workspace = chat.workspacePath
+        let selection = Selection(chat, app: app)
+        selections[conversationID] = selection
         tickets[conversationID] = ticket
         scheduled[conversationID] = date
         let authorized = { [weak self, weak app] in
-            self?.tickets[conversationID] == ticket
-                && app?.conversations.contains(where: { $0.id == conversationID && $0.workspacePath == workspace }) == true
-                && app?.limitInterruption(in: conversationID)?.id == messageID
+            guard let app else { return false }
+            self?.revalidate(app)
+            return self?.tickets[conversationID] == ticket
+                && app.limitInterruption(in: conversationID)?.id == messageID
         }
         tasks[conversationID] = Task { @MainActor [weak self, weak app] in
             var next = date
             var handedOff = false
             defer {
                 if self?.tickets[conversationID] == ticket {
-                    if !handedOff { self?.tickets.removeValue(forKey: conversationID) }
+                    if !handedOff { self?.tickets.removeValue(forKey: conversationID); self?.selections.removeValue(forKey: conversationID) }
                     self?.tasks.removeValue(forKey: conversationID)
                     self?.scheduled.removeValue(forKey: conversationID)
                 }
@@ -62,7 +95,8 @@ final class LimitContinuations: ObservableObject {
                                                           id: conversationID, authorized: authorized, finished: { [weak self, weak app] _ in
                     guard let self, self.tickets[conversationID] == ticket else { return }
                     self.tickets.removeValue(forKey: conversationID)
-                    guard let app, attempt < Self.attempts, let again = app.limitInterruption(in: conversationID),
+                    self.selections.removeValue(forKey: conversationID)
+                    guard let app, app.conversations.contains(where: { $0.id == conversationID && Selection($0, app: app) == selection }), attempt < Self.attempts, let again = app.limitInterruption(in: conversationID),
                           again.id != messageID, app.conversations.contains(where: { $0.id == conversationID && $0.workspacePath == workspace }) else { return }
                     self.schedule(conversationID, at: app.limitReset(after: again) ?? .now.addingTimeInterval(1800),
                                   after: again.id, app: app, attempt: attempt + 1)
@@ -75,6 +109,8 @@ final class LimitContinuations: ObservableObject {
     }
 
     func cancel(_ conversationID: UUID) {
+        selections.removeValue(forKey: conversationID)
+        needsConfirmation.remove(conversationID)
         tickets.removeValue(forKey: conversationID)
         tasks.removeValue(forKey: conversationID)?.cancel()
         scheduled.removeValue(forKey: conversationID)
@@ -141,6 +177,10 @@ struct LimitContinuationRow: View {
                     .foregroundStyle(.secondary)
                 Button(L10n.text("Отмена")) { continuations.cancel(conversationID) }
             } else {
+                if continuations.needsConfirmation.contains(conversationID) {
+                    Text(L10n.pick("Условия изменились. Подтвердите продолжение.", "Settings changed. Confirm to continue."))
+                        .foregroundStyle(.secondary)
+                }
                 let reset = app.limitReset(after: message)
                 Button {
                     continuations.schedule(conversationID, at: reset ?? .now, after: message.id, app: app)

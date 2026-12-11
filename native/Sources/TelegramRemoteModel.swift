@@ -189,11 +189,8 @@ final class TelegramRemoteModel: ObservableObject {
                 await reply(try statusText(app, id: id), epoch: epoch, taskID: id)
             case .stop:
                 let id = try destination(app)
-                guard let execution = app.executions[id], execution.running, let request = execution.requestID else { throw NativeError.message(L10n.text("В выбранной задаче сейчас нечего останавливать.")) }
-                app.closeTaskUpdateQueue(execution: execution)
-                guard app.persist() else { throw NativeError.message(L10n.text("Не удалось сохранить остановку. Проверьте PM.")) }
-                app.stopWorkspaceTools(for: execution)
-                _ = try await execution.client.request("cancel", ["request_id": .string(request)])
+                guard let execution = app.executions[id], execution.running, let request = execution.activeRunID else { throw NativeError.message(L10n.text("В выбранной задаче сейчас нечего останавливать.")) }
+                try await app.requestStop(execution, run: request)
                 await reply(L10n.text("Остановка запрошена. Уже сделанные изменения сохраняются."), epoch: epoch)
             case .message(let text):
                 let id = try destination(app)

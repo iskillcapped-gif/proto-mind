@@ -58,6 +58,11 @@ extension NativeChecks {
         try check(interruption != nil, "A Claude usage-limit error at the end of a chat offers to continue")
         app.limitContinuations.schedule(fresh, at: now.addingTimeInterval(365 * 86400 * 30), after: interruption!.id, app: app)
         try check(app.limitContinuations.scheduled[fresh] != nil, "Continuing after the reset is scheduled only on request")
+        app.setModel("sonnet")
+        try check(app.limitContinuations.scheduled[fresh] == nil && app.limitContinuations.needsConfirmation.contains(fresh),
+                  "Switching the scheduled Claude model disarms the continuation and requires a new decision")
+        app.limitContinuations.schedule(fresh, at: now.addingTimeInterval(3600), after: interruption!.id, app: app)
+        try check(!app.limitContinuations.needsConfirmation.contains(fresh), "A new schedule explicitly confirms the changed route")
         app.limitContinuations.cancel(fresh)
         try check(app.limitContinuations.scheduled[fresh] == nil, "A scheduled continuation can be cancelled")
         if let index = app.conversations.firstIndex(where: { $0.id == fresh }) {

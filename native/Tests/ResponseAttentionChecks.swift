@@ -51,6 +51,7 @@ extension NativeChecks {
                   "A new running task can coexist with unread results; spinner and count have different meanings")
         let task = app.execution(for: first)
         task.requestID = "active-request"
+        task.workspaceToolsAllowed = true
         let question = WorkspaceAgentQuestion(requestID: "active-request", text: "Which project?", options: ["A", "B"])
         let another = WorkspaceAgentQuestion(requestID: "active-request", text: "Which language?", options: [])
         task.workspaceQuestions = [WorkspaceAgentQuestion(requestID: "past-request", text: "Earlier?", options: []),

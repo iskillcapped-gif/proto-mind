@@ -452,7 +452,7 @@ struct ChatView: View {
                         }
                 }
             }
-            if let state, state.workspaceQuestions.contains(where: { $0.answer == nil }) {
+            if let state, state.running ? !state.currentQuestions.isEmpty : state.workspaceQuestions.contains(where: { $0.answer == nil }) {
                 WorkspaceAgentQuestionsView(model: model, state: state, isMain: panel == nil).padding(.horizontal, inset)
             }
             if let id = conversationID ?? model.selectedID, let next = model.conversations.first(where: { $0.id == id })?.workspaceContinuation, state?.running != true {

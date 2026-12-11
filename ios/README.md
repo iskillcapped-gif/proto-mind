@@ -4,11 +4,19 @@ Native iOS 17+ companion to the **running Proto-Mind Mac app**. It shares PM's
 existing conversations and per-conversation execution; it does not run another
 model backend on the phone. An iPad layout is included in the same target.
 
-## First version
+## PM Remote 0.2.0
 
 - Projects and explicitly shared chats, current model/account/access labels.
 - Saved messages, earlier-message pages, current streamed answer and task state.
-- Send a new task or update a running Codex/Claude task; stop its exact turn.
+- Send a new task, update a running Codex or Claude task, or stop its exact turn during preparation or execution.
+- In a shared chat, choose a suggested answer or type a free reply to an active
+  PM workspace question. PM Remote rechecks the question before posting. Native
+  0.76.0 checks its chat, request and question again while recording the answer.
+  A late answer cannot start a new turn. A saved answer still needs the model
+  to read it. The regular composer keeps its own draft.
+- The newest messages take priority on a long page. Use Earlier messages to
+  retrieve older rows. Use Read more on an oversized message to load the next
+  part from the Mac. PM Remote checks that the saved text still matches.
 - Create a chat using the selected chat's project/model/account. Full Mac and API
   tool permission are **not** inherited. Enable those separately on the Mac.
 - Phone drafts and pending command IDs survive an app restart. Mac drafts and
@@ -16,7 +24,7 @@ model backend on the phone. An iPad layout is included in the same target.
 - Russian/English follows the iPhone language; Dynamic Type and light/dark system
   appearance are supported.
 
-Attachments, provider/account switching, structured question buttons, push
+Attachments, provider/account switching, push
 notifications, background polling and voice are not part of this version. Files
 remain on the Mac. The phone shows response completion, not verified task success.
 The transcript is text only; long messages/live output and task-update previews

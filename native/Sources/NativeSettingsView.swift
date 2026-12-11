@@ -63,11 +63,15 @@ struct NativeSettingsView: View {
             let layout = compact ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
             layout {
                 if compact {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 5) {
-                            ForEach(NativeSettingsSection.allCases) { section in sectionButton(section) }
-                        }.padding(12)
-                    }.fixedSize(horizontal: false, vertical: true)
+                    ScrollViewReader { tabs in
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 5) {
+                                ForEach(NativeSettingsSection.allCases) { section in sectionButton(section).id(section) }
+                            }.padding(12)
+                        }.fixedSize(horizontal: false, vertical: true)
+                        .onAppear { tabs.scrollTo(model.settingsSection, anchor: .center) }
+                        .onChange(of: model.settingsSection) { _, section in tabs.scrollTo(section, anchor: .center) }
+                    }
                 } else {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(L10n.text("Настройки")).font(.system(size: 17, weight: .semibold))

@@ -110,6 +110,17 @@ final class WorkspacePanelModel: ObservableObject {
         return proposed.id
     }
 
+    /// Put restored tabs in saved order while keeping live terminals, drafts
+    /// and unrelated tabs open. Repeated restores reuse the same tab IDs.
+    func arrangeLayout(_ ids: [UUID], selected: UUID?, files: Bool) {
+        let byID = Dictionary(uniqueKeysWithValues: tabs.map { ($0.id, $0) })
+        var seen = Set<UUID>()
+        let ordered = ids.filter { seen.insert($0).inserted }.compactMap { byID[$0] }
+        tabs = ordered + tabs.filter { !seen.contains($0.id) }
+        filesSelected = files
+        selectedID = files ? nil : selected ?? ordered.first?.id
+    }
+
     func openBrowser(_ url: URL? = nil) {
         let browser = NativeBrowserTab()
         guard open(.browser(browser)) != nil else { return }

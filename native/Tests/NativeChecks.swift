@@ -889,6 +889,7 @@ struct NativeChecks {
         try await workspacePanelsIntegration(fixture: fixture, python: python, root: root)
         try await browserContext(fixture: fixture, python: python, root: root)
         try await workspacePanelIntegration(fixture: fixture, python: python, root: root)
+        try await parallelWorkflowChecks(fixture: fixture, python: python, root: root)
         try await workspaceAgentTools(fixture: fixture, python: python, root: root)
         try await appUpdateDetection(root: root)
         try await claudeProvider(fixture: fixture, python: python, root: root)

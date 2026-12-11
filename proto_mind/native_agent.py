@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 import hmac
+import json
 from pathlib import Path
 import re
 import secrets
@@ -130,6 +131,8 @@ class AgentRun:
     def __init__(self, workspace: Path, emit, *, computer_use_available: bool = False) -> None:
         self.emit = emit
         self.items: dict[str, dict] = {}
+        self._early_edits: dict[str, dict] = {}
+        self._early_bytes = 0
         self.receipt = {"schema": "proto_mind.native_agent_run.v1", "run_id": str(uuid4()),
                         "access_mode": "full_access", "workspace_root": str(workspace),
                         "started_at": timestamp(), "status": "starting", "items": [],
@@ -156,6 +159,8 @@ class AgentRun:
 
     def publish(self) -> None:
         self.receipt["items"] = list(self.items.values())
+        if self._early_edits:
+            self.receipt["early_file_changes"] = list(self._early_edits.values())
         self.emit({"event": "agent_run", "receipt": self.receipt})
 
     def record(self, item: dict, completed: bool) -> None:
@@ -247,7 +252,19 @@ class AgentRun:
             row["text"] = preview(item.get("text"), 3000)
         self.items[item_id] = row
         if len(self.items) > MAX_RETAINED_ITEMS:
-            del self.items[next(iter(self.items))]
+            old = self.items.pop(next(iter(self.items)))
+            self.receipt.setdefault("file_changes_complete", True)
+            if old["kind"] == "fileChange":
+                # Keep a compact file ledger independent of the rolling activity
+                # window. Never retain the diff or command output in this ledger.
+                compact = {key: old[key] for key in ("id", "kind", "status", "file_changes",
+                           "file_changes_truncated", "change_count") if key in old}
+                size = len(json.dumps(compact, ensure_ascii=True))
+                if len(self._early_edits) < 400 and self._early_bytes + size <= 256 * 1024:
+                    self._early_edits[old["id"]] = compact
+                    self._early_bytes += size
+                else:
+                    self.receipt["file_changes_complete"] = False
             self.receipt["items_truncated"] = True
         self.emit({"event": "agent_activity", "item": row})
 

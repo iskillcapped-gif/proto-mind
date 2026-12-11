@@ -31,6 +31,46 @@ struct ComputerCapture: Equatable {
     }
 }
 
+/// One ticket per call, including captures which can activate another app.
+/// A stopped waiter leaves the line immediately. A stopped owner keeps the
+/// ticket until key-up / mouse-up cleanup has unwound.
+@MainActor
+final class ComputerInputQueue: ObservableObject {
+    struct Ticket: Equatable {
+        let conversation: UUID
+        let request: String
+        let id = UUID()
+    }
+    @Published private(set) var owner: Ticket?
+    @Published private(set) var waiting: [Ticket] = []
+    private var replies: [UUID: CheckedContinuation<Void, Error>] = [:]
+
+    func acquire(_ ticket: Ticket) async throws {
+        try Task.checkCancellation()
+        if owner == nil { owner = ticket; return }
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                replies[ticket.id] = continuation
+                waiting.append(ticket)
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.withdraw(ticket) }
+        }
+    }
+
+    private func withdraw(_ ticket: Ticket) {
+        guard let reply = replies.removeValue(forKey: ticket.id) else { return }
+        waiting.removeAll { $0 == ticket }
+        reply.resume(throwing: CancellationError())
+    }
+
+    func release(_ ticket: Ticket) {
+        guard owner == ticket else { return }
+        owner = waiting.isEmpty ? nil : waiting.removeFirst()
+        if let owner { replies.removeValue(forKey: owner.id)?.resume() }
+    }
+}
+
 /// Screen capture, mouse and keyboard for Claude with Full Mac. Proto-Mind's own
 /// windows float above other apps in cube mode, keep focus and make covered apps
 /// stop redrawing, so they are hidden while the model operates other apps and
@@ -40,22 +80,67 @@ final class ComputerUseController {
     private var hidden = false
     private var restore: Task<Void, Never>?
 
-    func beginAction() async {
+    let queue = ComputerInputQueue()
+    private var lastRequest: String?
+    private var restoreOnRelease = false
+    private var heldMouse: CGEventFlags?
+    private var checkAccess: (() throws -> Void)?
+
+    func claim(_ ticket: ComputerInputQueue.Ticket, validate: @escaping () throws -> Void) {
         restore?.cancel()
+        if lastRequest != ticket.request { releaseMouse() }
+        lastRequest = ticket.request
+        checkAccess = validate
+    }
+
+    func finish(_ ticket: ComputerInputQueue.Ticket) {
+        guard queue.owner == ticket else { return }
+        checkAccess = nil
+        if (restoreOnRelease || Task.isCancelled) && lastRequest == ticket.request { restoreWindows() }
+        else if lastRequest == ticket.request {
+            restore = Task { @MainActor [weak self] in
+                do { try await Task.sleep(for: .seconds(10)) } catch { return }
+                self?.stop(request: ticket.request)
+            }
+        }
+        queue.release(ticket)
+    }
+
+    func stop(request: String) {
+        guard lastRequest == request else { return }
+        if queue.owner?.request == request && checkAccess != nil { restoreOnRelease = true }
+        else { restoreWindows() }
+    }
+
+    private func check() throws {
+        try Task.checkCancellation()
+        guard !restoreOnRelease, let checkAccess else { throw CancellationError() }
+        try checkAccess()
+    }
+
+    private func beginAction() async throws {
+        try check()
         if !hidden, !NSApp.isHidden {
             hidden = true
             NSApp.hide(nil)
-            try? await Task.sleep(for: .milliseconds(450))
-        }
-        restore = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(10))
-            guard !Task.isCancelled else { return }
-            self?.restoreWindows()
+            try await Task.sleep(for: .milliseconds(450))
+            try check()
         }
     }
 
-    func restoreWindows() {
-        restore?.cancel(); restore = nil
+    private func releaseMouse() {
+        if let heldMouse {
+            Self.mouse(.leftMouseUp, at: CGEvent(source: nil)?.location ?? .zero, flags: heldMouse)
+            self.heldMouse = nil
+        }
+    }
+
+    private func restoreWindows() {
+        releaseMouse()
+        restoreOnRelease = false
+        lastRequest = nil
+        restore?.cancel()
+        restore = nil
         guard hidden else { return }
         hidden = false
         NSApp.unhide(nil)
@@ -67,7 +152,7 @@ final class ComputerUseController {
         guard CGPreflightScreenCaptureAccess() else {
             throw NativeError.message("macOS has not allowed Proto-Mind Native to record the screen. Ask the user to enable it in System Settings → Privacy & Security → Screen & System Audio Recording and restart PM.")
         }
-        await beginAction()
+        try await beginAction()
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("pm-screen-" + UUID().uuidString + ".png")
         defer { try? FileManager.default.removeItem(at: file) }
         var arguments = ["-x", "-t", "png"]
@@ -86,6 +171,7 @@ final class ComputerUseController {
             arguments.append("-m")
             area = CGDisplayBounds(CGMainDisplayID())
         }
+        try check()
         try await Self.run("/usr/sbin/screencapture", arguments + [file.path])
         guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
@@ -112,11 +198,12 @@ final class ComputerUseController {
         let x0 = max(0, region[0]), y0 = max(0, region[1]), x1 = min(capture.width, region[2]), y1 = min(capture.height, region[3])
         guard x1 - x0 >= 4, y1 - y0 >= 4 else { throw NativeError.message("The region lies outside the latest capture (\(capture.width)×\(capture.height)).") }
         let origin = try capture.point(x0, y0), corner = try capture.point(x1, y1)
-        await beginAction()
+        try await beginAction()
         if let pid = capture.pid { await Self.activate(pid) }
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("pm-zoom-" + UUID().uuidString + ".png")
         defer { try? FileManager.default.removeItem(at: file) }
         let rect = [origin.x, origin.y, corner.x - origin.x, corner.y - origin.y].map { String(Int($0.rounded())) }.joined(separator: ",")
+        try check()
         try await Self.run("/usr/sbin/screencapture", ["-x", "-t", "png", "-R", rect, file.path])
         guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
@@ -258,7 +345,7 @@ final class ComputerUseController {
             step.flags = try modifiers(args["text"].text)
             step.direction = args["direction"].isNull ? ((amount ?? 5) < 0 ? "up" : "down") : args["direction"].text
             guard ["up", "down", "left", "right"].contains(step.direction) else { throw NativeError.message("scroll direction is up, down, left or right.") }
-            step.amount = min(50, max(1, abs(amount ?? 5)))
+            step.amount = min(50, max(1, abs(max(-50, amount ?? 5))))
         case "type":
             step.text = args["text"].text
             guard (1...4000).contains(step.text.count) else { throw NativeError.message("type needs 1 to 4000 characters of text.") }
@@ -279,9 +366,19 @@ final class ComputerUseController {
     /// Validates every step before the first one runs, as later steps depend on earlier ones.
     static func plan(batch steps: [JSONValue], capture: ComputerCapture?) throws -> [Step] {
         guard (1...16).contains(steps.count) else { throw NativeError.message("A batch has 1 to 16 steps.") }
-        return try steps.enumerated().map { index, step in
+        let plan = try steps.enumerated().map { index, step in
             do { return try plan(step, capture: capture) } catch { throw NativeError.message("Step \(index + 1): \(error.localizedDescription) Nothing ran.") }
         }
+        let duration = plan.reduce(0.0) { total, step in
+            switch step.action {
+            case "wait", "hold_key": return total + Double(step.amount)
+            case "key": return total + Double(step.amount) * 0.06
+            case "type": return total + Double(step.text.utf16.count) * 0.001
+            default: return total + 0.5
+            }
+        }
+        guard duration <= 75 else { throw NativeError.message("Batch too long for the tool deadline. Split it into shorter steps. Nothing ran.") }
+        return plan
     }
 
     func perform(_ args: JSONValue, capture: ComputerCapture?) async throws -> JSONValue {
@@ -296,11 +393,18 @@ final class ComputerUseController {
         guard AXIsProcessTrusted() else {
             throw NativeError.message("macOS has not allowed Proto-Mind Native to control the computer. Ask the user to enable it in System Settings → Privacy & Security → Accessibility.")
         }
+        return await runSteps(steps) { step in
+            try await beginAction()
+            return try await execute(step, capture: capture)
+        }
+    }
+
+    func runSteps(_ steps: [Step], action: (Step) async throws -> JSONValue) async -> (results: [JSONValue], failure: String?) {
         var results: [JSONValue] = []
         for step in steps {
             do {
-                await beginAction()
-                results.append(try await execute(step, capture: capture))
+                try check()
+                results.append(try await action(step))
             } catch {
                 return (results, "\(step.action) failed: \(error.localizedDescription)")
             }
@@ -323,6 +427,7 @@ final class ComputerUseController {
         case "type", "key", "hold_key": try await ensureTarget(capture, at: nil)
         default: try await ensureTarget(capture, at: at)
         }
+        try check()
         switch step.action {
         case "move": Self.mouse(.mouseMoved, at: at)
         case "click", "double_click", "triple_click", "right_click", "middle_click":
@@ -334,23 +439,33 @@ final class ComputerUseController {
             Self.mouse(.mouseMoved, at: at)
             try await Task.sleep(for: .milliseconds(90))
             for click in 1...(step.action == "double_click" ? 2 : step.action == "triple_click" ? 3 : 1) {
+                try check()
                 Self.mouse(down, at: at, button: button, clicks: click, flags: step.flags)
-                try await Task.sleep(for: .milliseconds(60))
+                do { try await Task.sleep(for: .milliseconds(60)) }
+                catch {
+                    Self.mouse(up, at: at, button: button, clicks: click, flags: step.flags)
+                    throw error
+                }
                 Self.mouse(up, at: at, button: button, clicks: click, flags: step.flags)
                 try await Task.sleep(for: .milliseconds(80))
             }
         case "mouse_down", "mouse_up":
             if step.start != nil { Self.mouse(.mouseMoved, at: at) }
+            heldMouse = step.action == "mouse_down" ? step.flags : nil
             Self.mouse(step.action == "mouse_down" ? .leftMouseDown : .leftMouseUp, at: at, flags: step.flags)
         case "drag":
             Self.mouse(.mouseMoved, at: at)
             Self.mouse(.leftMouseDown, at: at, flags: step.flags)
+            heldMouse = step.flags
+            defer { releaseMouse() }
             for index in 1...12 {
+                try Task.checkCancellation()
                 let progress = Double(index) / 12
                 Self.mouse(.leftMouseDragged, at: CGPoint(x: at.x + (step.end!.x - at.x) * progress, y: at.y + (step.end!.y - at.y) * progress), flags: step.flags)
                 try await Task.sleep(for: .milliseconds(25))
             }
             Self.mouse(.leftMouseUp, at: step.end!, flags: step.flags)
+            heldMouse = nil
         case "scroll":
             Self.mouse(.mouseMoved, at: at)
             let lines = Int32(step.amount)
@@ -376,11 +491,19 @@ final class ComputerUseController {
         let down = CGEvent(keyboardEventSource: nil, virtualKey: stroke.key, keyDown: true)
         down?.flags = stroke.flags
         down?.post(tap: .cghidEventTap)
-        try await Task.sleep(for: hold)
+        do { try await Task.sleep(for: hold) }
+        catch {
+            keyUp(stroke)
+            throw error
+        }
+        keyUp(stroke)
+        try await Task.sleep(for: .milliseconds(30))
+    }
+
+    private static func keyUp(_ stroke: (key: CGKeyCode, flags: CGEventFlags)) {
         let up = CGEvent(keyboardEventSource: nil, virtualKey: stroke.key, keyDown: false)
         up?.flags = stroke.flags
         up?.post(tap: .cghidEventTap)
-        try await Task.sleep(for: .milliseconds(30))
     }
 
     private static func mouse(_ type: CGEventType, at point: CGPoint, button: CGMouseButton = .left, clicks: Int = 1, flags: CGEventFlags = []) {

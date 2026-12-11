@@ -29,7 +29,11 @@ struct RemoteChatView: View {
                             Button(R("Более ранние сообщения", "Earlier messages")) { Task { await model.loadEarlier(id) } }
                                 .font(.caption).frame(maxWidth: .infinity)
                         }
-                        ForEach(page?.messages ?? []) { message in RemoteMessageView(message: message).id(message.id) }
+                        ForEach(page?.messages ?? []) { message in
+                            RemoteMessageView(message: message) { index in
+                                try await model.messagePart(index, in: id, message: message)
+                            }.id(message.id.uuidString + (message.revision ?? ""))
+                        }
                         if chat?.status == "running" {
                             VStack(alignment: .leading, spacing: 12) {
                                 HStack(spacing: 10) {
@@ -43,11 +47,17 @@ struct RemoteChatView: View {
                                 }
                             }
                         }
+                        if let page, page.chat.status == "running" {
+                            ForEach(page.questions ?? []) { question in
+                                RemoteQuestionCard(model: model, chat: page.chat, question: question)
+                            }
+                        }
                         Color.clear.frame(height: 1).id("bottom").onAppear { atBottom = true }.onDisappear { atBottom = false }
                     }.padding(20).frame(maxWidth: 720).frame(maxWidth: .infinity)
                 }
                 .defaultScrollAnchor(.bottom).scrollDismissesKeyboard(.interactively)
                 .onChange(of: page?.messages.last?.id) { _, _ in if atBottom { proxy.scrollTo("bottom", anchor: .bottom) } }
+                .onChange(of: page?.questions?.last?.id) { _, _ in if atBottom { proxy.scrollTo("bottom", anchor: .bottom) } }
                 .onChange(of: page?.liveText) { _, _ in if atBottom { proxy.scrollTo("bottom", anchor: .bottom) } }
             }
             composer
@@ -107,23 +117,88 @@ struct RemoteChatView: View {
 
 struct RemoteMessageView: View {
     let message: MobileMessage
+    let load: (Int) async throws -> MobileMessagePart
+    @State private var parts = [MobileMessagePart]()
+    @State private var loading = false
+    @State private var failed = false
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if message.isError { Label(R("Требует внимания", "Needs attention"), systemImage: "exclamationmark.circle").font(.caption).foregroundStyle(.orange) }
             Text((try? AttributedString(markdown: message.text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(message.text))
                 .font(.body).lineSpacing(5).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+            ForEach(parts, id: \.index) { part in
+                Text(verbatim: part.text).lineSpacing(5).textSelection(.enabled)
+            }
+            if message.truncated && parts.last?.hasMore != false {
+                if message.revision != nil {
+                    if failed {
+                        Text(R("Не удалось загрузить продолжение. Обновите чат.", "Could not load the next part. Refresh the chat."))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Button(R("Читать дальше", "Read more")) {
+                        guard !loading else { return }
+                        loading = true
+                        failed = false
+                        Task {
+                            defer { loading = false }
+                            do {
+                                let next = try await load(parts.count + 1)
+                                parts.append(next)
+                            } catch { failed = true }
+                        }
+                    }.disabled(loading)
+                } else {
+                    Text(R("Сообщение сокращено. Полная версия — на Mac.", "Message shortened. The full version is on your Mac.")).font(.caption).foregroundStyle(.secondary)
+                }
+            }
             ForEach(message.updates) { update in
                 VStack(alignment: .leading, spacing: 3) {
                     Text(update.text).font(.callout)
                     Text(R("Уточнение · ", "Update · ") + update.state).font(.caption).foregroundStyle(.secondary)
                 }.padding(.leading, 12).overlay(alignment: .leading) { Rectangle().fill(.secondary.opacity(0.3)).frame(width: 2) }
             }
-            if message.truncated { Text(R("Сообщение сокращено. Полная версия — на Mac.", "Message shortened. The full version is on your Mac.")).font(.caption).foregroundStyle(.secondary) }
             if message.updatesTruncated { Text(R("Часть уточнений сокращена. Полная версия — на Mac.", "Some updates were shortened. The full version is on your Mac.")).font(.caption).foregroundStyle(.secondary) }
         }
         .padding(message.role == "user" ? 16 : 0)
         .background(message.role == "user" ? Color(.secondarySystemGroupedBackground) : .clear, in: RoundedRectangle(cornerRadius: 22))
         .padding(.leading, message.role == "user" ? 28 : 0)
-        .contextMenu { Button(R("Копировать", "Copy"), systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text } }
+        .contextMenu { Button(R("Копировать", "Copy"), systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text + parts.map(\.text).joined() } }
+    }
+}
+
+private struct RemoteQuestionCard: View {
+    @ObservedObject var model: RemoteModel
+    let chat: MobileChat
+    let question: MobileQuestion
+    @State private var reply = ""
+
+    private func answer(_ value: String) {
+        Task {
+            await model.submit(kind: .answer, chat: chat, text: value, questionID: question.id)
+            await model.refresh()
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label(R("Задача ждёт ответа", "Waiting for your answer"), systemImage: "questionmark.bubble")
+                .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+            Text(verbatim: question.text).font(.body.weight(.medium))
+            ForEach(question.options, id: \.self) { option in
+                Button { answer(option) } label: {
+                    Text(verbatim: option).frame(maxWidth: .infinity, minHeight: 32).multilineTextAlignment(.leading)
+                }.buttonStyle(.bordered)
+            }
+            HStack {
+                TextField(R("Свой ответ", "Your answer"), text: $reply, axis: .vertical)
+                    .lineLimit(1...5).textFieldStyle(.roundedBorder)
+                    .onChange(of: reply) { _, text in if text.count > 4000 { reply = String(text.prefix(4000)) } }
+                Button { answer(reply) } label: { Image(systemName: "arrow.up.circle.fill").font(.title).frame(width: 44, height: 44) }
+                    .accessibilityLabel(R("Ответить", "Reply"))
+                    .disabled(reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .disabled(!model.canSend || chat.runID == nil)
+        .padding(16).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18))
     }
 }

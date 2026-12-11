@@ -29,7 +29,7 @@ final class ProjectMemoryModel: ObservableObject, Identifiable {
     var conversation: Conversation? { app.conversations.first { $0.id == scope.conversationID } }
     var client: BridgeClient { app.execution(for: scope.conversationID).client }
     var current: Bool { app.projectMemory?.id == id && conversation?.workspacePath == scope.workspace }
-    var locked: Bool { !current || app.globalBusy || client.turnOutstanding || loading || saving }
+    var locked: Bool { !current || app.operationBusy || app.isRunning(scope.conversationID) || client.turnOutstanding || loading || saving }
     var note: JSONValue { .object(["kind": .string(noteKind), "content": .string(content.trimmingCharacters(in: .whitespacesAndNewlines)),
                                  "basis": .string(basis.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? L10n.text("Добавлено пользователем в память проекта.") : basis.trimmingCharacters(in: .whitespacesAndNewlines)), "supersedes_id": .string(supersedesID)]) }
     func invalidate() { preview = nil; statePreview = nil }
@@ -94,7 +94,7 @@ final class ProjectMemoryModel: ObservableObject, Identifiable {
                 app.invalidateContextPreview()
                 content = ""; basis = ""; supersedesID = ""; query = ""
                 notice = replaced.isEmpty ? L10n.text("Заметка сохранена в памяти проекта.") : L10n.text("Изменения сохранены. Прежняя версия осталась в истории.")
-                app.status = L10n.text("Заметка проекта сохранена; модели не отправлялась")
+                app.execution(for: scope.conversationID).status = L10n.pick("Заметка сохранена в проекте", "Project note saved")
             }
         } catch { if current { self.error = L10n.format("\(error.localizedDescription) Проверьте список перед повтором.") } }
         app.busy = false; saving = false
@@ -182,9 +182,13 @@ extension AppModel {
     }
     var pendingProjectNotes: [ProjectNote] { selectedID.map { projectNoteSelections[$0] ?? [] } ?? [] }
     func openProjectMemory(conversationID: UUID? = nil, in source: WorkspacePresentations? = nil) async {
-        guard let id = conversationID ?? selectedID, !globalBusy, !execution(for: id).client.turnOutstanding,
+        guard let id = conversationID ?? selectedID,
               let chat = conversations.first(where: { $0.id == id }), let workspace = chat.workspacePath else {
             error = L10n.text("Сначала выберите рабочую папку диалога."); return
+        }
+        guard !operationBusy, !isRunning(id), !execution(for: id).client.turnOutstanding else {
+            error = L10n.pick("Дождитесь завершения операции в этом чате.", "Wait for the operation in this chat to finish.")
+            return
         }
         let destination = source ?? presentations.currentDestination
         let panel = ProjectMemoryModel(app: self, scope: ProjectMemoryScope(conversationID: id, workspace: workspace))
@@ -192,7 +196,7 @@ extension AppModel {
         projectMemory = panel; await panel.refresh()
     }
     func removeProjectNote(_ id: String) {
-        guard !globalBusy, let selectedID else { return }
+        guard !operationBusy, let selectedID, !isRunning(selectedID) else { return }
         projectNoteSelections[selectedID]?.removeAll { $0.id == id }; invalidateContextPreview()
     }
 }

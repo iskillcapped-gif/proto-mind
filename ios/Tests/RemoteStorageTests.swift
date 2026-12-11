@@ -2,6 +2,24 @@ import XCTest
 @testable import ProtoMindRemote
 
 final class RemoteStorageTests: XCTestCase {
+    func testAnswerBindsChatRunAndQuestion() throws {
+        let question = UUID()
+        var answer = MobileCommand(id: UUID(), conversationID: UUID(), kind: .answer, text: "PDF",
+                                   expectedRunID: "run-a", createdAt: Date(), questionID: question)
+        XCTAssertTrue(answer.valid(now: Date()))
+        let encoded = try MobileWire.encoder().encode(answer)
+        let restored = try MobileWire.decoder().decode(MobileCommand.self, from: encoded)
+        XCTAssertEqual(restored.questionID, question)
+        XCTAssertEqual(restored.fingerprint, answer.fingerprint)
+        answer.questionID = UUID()
+        XCTAssertNotEqual(restored.fingerprint, answer.fingerprint)
+        answer.questionID = nil
+        XCTAssertFalse(answer.valid(now: Date()))
+        let expired = MobileCommand(id: UUID(), conversationID: UUID(), kind: .answer, text: "PDF",
+                                    expectedRunID: nil, createdAt: Date(), questionID: question)
+        XCTAssertFalse(expired.valid(now: Date()))
+    }
+
     func testDeviceKeychainRoundTripAndRemoval() throws {
         let service = "com.virencore.protomind.remote.tests." + UUID().uuidString
         let storage = RemoteStorage(service: service)
@@ -46,5 +64,82 @@ final class RemoteStorageTests: XCTestCase {
         let file = directory.appendingPathComponent("drafts.json")
         XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: file.path)[.protectionKey] as? FileProtectionType, .complete)
         #endif
+    }
+}
+
+private final class QuestionFixture: RemoteRequesting, RemotePersistence {
+    let chat = MobileChat(id: UUID(), title: "Demo", projectID: "p", projectName: "Project", provider: "api",
+                          model: "test", effort: "", account: "demo", fullAccess: false, status: "running",
+                          runID: "live", updatedAt: Date(), canUpdate: false)
+    let question = MobileQuestion(id: UUID(), text: "Which format?", options: ["PDF", "Word"])
+    let longMessage = MobileMessage(id: UUID(), role: "assistant", text: "Beginning", createdAt: Date(),
+                                    isError: false, truncated: true, updates: [], updatesTruncated: false, revision: "original")
+    var revision = "original"
+    let device = UUID()
+    var active = true
+    var sent = [MobileCommand]()
+    var cache = RemoteLocalState()
+
+    func connection() throws -> RemoteConnection? {
+        RemoteConnection(endpoint: "https://fixture.invalid", deviceID: device, token: String(repeating: "a", count: 64))
+    }
+    func save(connection: RemoteConnection?) throws {}
+    func load() throws -> RemoteLocalState { cache }
+    func save(state: RemoteLocalState) throws { cache = state }
+
+    func request(endpoint: String, path: String, token: String, body: Data?) async throws -> Data {
+        let encoder = MobileWire.encoder()
+        if path == "/v1/status" { return try encoder.encode(MobileServerInfo(name: "Mac", status: "connected")) }
+        if path == "/v1/chats" { return try encoder.encode(MobileChatList(chats: [chat])) }
+        if path == "/v1/chats/" + chat.id.uuidString {
+            return try encoder.encode(MobileTranscript(chat: chat, messages: [longMessage], before: nil, liveText: "", liveTruncated: false,
+                                                       activity: "Demo", questions: active ? [question] : []))
+        }
+        if path == "/v1/chats/\(chat.id.uuidString)/messages/\(longMessage.id.uuidString)?part=1", body == nil {
+            return try encoder.encode(MobileMessagePart(messageID: longMessage.id, revision: revision, index: 1, text: "End", hasMore: false))
+        }
+        guard path == "/v1/commands", let body else { throw RemoteHTTPError(status: 404, code: "not_found") }
+        let command = try MobileWire.decoder().decode(MobileCommand.self, from: body)
+        sent.append(command)
+        return try encoder.encode(MobileReceipt(id: command.id, deviceID: device, fingerprint: command.fingerprint,
+                                                conversationID: chat.id, createdAt: Date(), status: .accepted, code: "answer_saved"))
+    }
+}
+
+extension RemoteStorageTests {
+    @MainActor func testReadMoreRejectsChangedText() async throws {
+        let fixture = QuestionFixture()
+        let model = RemoteModel(transport: fixture, persistence: fixture)
+        await model.refresh()
+        await model.open(fixture.chat.id)
+        let part = try await model.messagePart(1, in: fixture.chat.id, message: fixture.longMessage)
+        XCTAssertEqual(part.text, "End")
+        fixture.revision = "changed"
+        do {
+            _ = try await model.messagePart(1, in: fixture.chat.id, message: fixture.longMessage)
+            XCTFail("A changed message cannot be spliced into the previous version")
+        } catch MobileClientError.rejected("history_changed") { }
+        XCTAssertTrue(fixture.sent.isEmpty)
+    }
+
+    @MainActor func testQuestionRefreshAndReplyKeepDraft() async {
+        let fixture = QuestionFixture()
+        let model = RemoteModel(transport: fixture, persistence: fixture)
+        await model.refresh()
+        await model.open(fixture.chat.id)
+        model.setDraft("Keep writing", id: fixture.chat.id)
+        XCTAssertEqual(model.transcripts[fixture.chat.id]?.questions, [fixture.question])
+        fixture.active = false
+        await model.submit(kind: .answer, chat: fixture.chat, text: "PDF", questionID: fixture.question.id)
+        XCTAssertTrue(fixture.sent.isEmpty)
+        XCTAssertNotNil(model.notice)
+        fixture.active = true
+        await model.refresh()
+        await model.submit(kind: .answer, chat: fixture.chat, text: "Word", questionID: fixture.question.id)
+        XCTAssertEqual(fixture.sent.count, 1)
+        XCTAssertEqual(fixture.sent.first?.questionID, fixture.question.id)
+        XCTAssertEqual(fixture.sent.first?.expectedRunID, "live")
+        XCTAssertNil(model.local.pending)
+        XCTAssertEqual(model.draft(fixture.chat.id), "Keep writing")
     }
 }

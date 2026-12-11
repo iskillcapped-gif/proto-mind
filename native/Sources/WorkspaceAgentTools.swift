@@ -36,8 +36,11 @@ extension AppModel {
     static func delegatedTaskBody(_ text: String) -> String { delegatedTaskOrigin(text)?.body ?? text }
 
     func stopWorkspaceTools(for state: ConversationExecution) {
-        computerUse.restoreWindows()
         state.workspaceToolsAllowed = false
+        for task in state.inputCalls.values { task.cancel() }
+        state.inputCalls.removeAll()
+        if let request = state.requestID { computerUse.stop(request: request) }
+        state.computerCapture = nil
         state.workspaceWorker?.shutdown(); state.workspaceWorker = nil
         workspaceServices.cancel(owner: state.conversationID)
     }
@@ -73,23 +76,38 @@ extension AppModel {
         guard state.workspaceToolsAllowed, state.running, state.requestID == request,
               UUID(uuidString: event["conversation_id"].text) == state.conversationID,
               UUID(uuidString: call) != nil, state.workspaceToolCalls.insert(call).inserted else { return }
-        Task { @MainActor [weak self, weak state] in
+        let usesInput = ["pm_screen_capture", "pm_screen_zoom", "pm_computer_action", "pm_computer_batch"].contains(event["name"].text)
+        let timeout: Double
+        if case .number(let expires) = event["expires_at"] { timeout = min(85, expires - Date().timeIntervalSince1970 - 2) }
+        else { timeout = 85 }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(max(0, timeout)))
+        let task = Task { @MainActor [weak self, weak state] in
             guard let self, let state else { return }
+            defer { state.inputCalls.removeValue(forKey: call) }
+            let timer = usesInput ? Task { @MainActor [weak state] in
+                do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+                state?.inputCalls[call]?.cancel()
+            } : nil
+            defer { timer?.cancel() }
             var result: JSONValue = .null
             var failure = ""
-            do { result = try await self.executeWorkspaceTool(event["name"].text, args: event["arguments"], state: state, request: request) }
+            do { result = try await self.executeWorkspaceTool(event["name"].text, args: event["arguments"], state: state, request: request, deadline: deadline) }
             catch { failure = String(error.localizedDescription.prefix(600)) }
-            guard state.running, state.requestID == request, state.client.connectionGeneration == generation else { return }
+            guard state.running, state.requestID == request, state.client.connectionGeneration == generation, state.workspaceToolsAllowed else { return }
             do {
                 _ = try await state.client.request("workspace_tool_result", ["request_id": .string(request),
                     "call_id": .string(call), "success": .bool(failure.isEmpty), "result": result, "error": .string(failure)])
-            } catch { state.status = L10n.pick("Ответ инструмента не доставлен", "Tool reply not delivered") }
+            } catch {
+                if state.activeRunID == request { state.status = L10n.pick("Ответ инструмента не доставлен", "Tool reply not delivered") }
+            }
         }
+        if usesInput { state.inputCalls[call] = task }
     }
 
     func requireWorkspaceTurn(_ state: ConversationExecution, _ request: String) throws -> Conversation {
         guard state.running, state.requestID == request, state.workspaceToolsAllowed, cloudConsent,
-              !operationBusy, !privateBackupRestartRequired, !historyPersistence.blocksSubmission,
+              (!operationBusy || (projectMemory?.saving == true && projectMemory?.scope.conversationID != state.conversationID)),
+              !privateBackupRestartRequired, !historyPersistence.blocksSubmission,
               let source = conversations.first(where: { $0.id == state.conversationID && !$0.archived }) else {
             throw NativeError.message(L10n.pick("Запрос уже завершён или доступ изменился.", "The turn ended or its access changed."))
         }
@@ -139,6 +157,7 @@ extension AppModel {
         guard case .object(var fields) = result else { return result }
         do {
             try await Task.sleep(for: .milliseconds(350))  // Let the interface respond first.
+            _ = try requireWorkspaceTurn(state, request)
             let (capture, mapping) = try await computerUse.capture(app: state.computerCapture?.app)
             _ = try requireWorkspaceTurn(state, request)
             state.computerCapture = mapping
@@ -149,7 +168,7 @@ extension AppModel {
         return .object(fields)
     }
 
-    func executeWorkspaceTool(_ name: String, args: JSONValue, state: ConversationExecution, request: String) async throws -> JSONValue {
+    func executeWorkspaceTool(_ name: String, args: JSONValue, state: ConversationExecution, request: String, deadline: ContinuousClock.Instant? = nil) async throws -> JSONValue {
         let source = try requireWorkspaceTurn(state, request)
         guard case .object = args else { throw NativeError.message("Invalid workspace arguments.") }
         let panel = agentDestination(for: source.id)
@@ -205,6 +224,23 @@ extension AppModel {
             guard source.provider == "claude", agentGrants[source.id] != nil else {
                 throw NativeError.message("Computer use is available to Claude with Full Mac access only.")
             }
+            let ticket = ComputerInputQueue.Ticket(conversation: source.id, request: request)
+            try await computerUse.queue.acquire(ticket)
+            defer { computerUse.finish(ticket) }
+            let validate = { [weak self, weak state] () throws -> Void in
+                try Task.checkCancellation()
+                guard let self, let state, deadline.map({ ContinuousClock.now < $0 }) ?? true else { throw CancellationError() }
+                _ = try self.requireWorkspaceTurn(state, request)
+            }
+            try validate()
+            guard !state.needsFreshCapture || name == "pm_screen_capture" else {
+                throw NativeError.message("Another task used the Mac. Capture the screen again before acting.")
+            }
+            computerUse.claim(ticket, validate: validate)
+            for other in executions.values where other !== state && other.running && other.computerCapture != nil {
+                other.computerCapture = nil
+                other.needsFreshCapture = true
+            }
             switch name {
             case "pm_screen_zoom":
                 guard let capture = state.computerCapture else {
@@ -217,6 +253,7 @@ extension AppModel {
                 let (result, mapping) = try await computerUse.capture(app: args["app"].isNull ? nil : args["app"].text)
                 _ = try requireWorkspaceTurn(state, request)
                 state.computerCapture = mapping
+                state.needsFreshCapture = false
                 return result
             case "pm_computer_action":
                 let result = try await computerUse.perform(args, capture: state.computerCapture)
@@ -304,14 +341,17 @@ extension AppModel {
             var seen: Set<String> = []
             let options = args["options"].items.map(\.text).filter { seen.insert($0).inserted }
             guard !question.isEmpty, question.count <= 2000, options.count <= 4,
-                  state.workspaceQuestions.filter({ $0.answer == nil }).count < 3 else { throw NativeError.message("At most three short questions can be pending.") }
+                  options.allSatisfy({ !$0.isEmpty && $0.count <= 200 }), state.currentQuestions.count < 3 else { throw NativeError.message("At most three short questions can be pending.") }
             let item = WorkspaceAgentQuestion(requestID: request, text: question, options: options)
-            state.workspaceQuestions = Array(state.workspaceQuestions.filter { $0.answer != nil }.suffix(20)) + state.workspaceQuestions.filter { $0.answer == nil }
-            state.workspaceQuestions.append(item)
             guard let index = conversations.firstIndex(where: { $0.id == source.id }) else { throw NativeError.message("Task unavailable.") }
+            let previous = state.workspaceQuestions
+            if previous.count >= 100, let expired = previous.firstIndex(where: { $0.requestID != request || $0.answer != nil }) {
+                state.workspaceQuestions.remove(at: expired)
+            }
+            state.workspaceQuestions.append(item)
             conversations[index].workspaceQuestions = state.workspaceQuestions
             guard persist() else {
-                state.workspaceQuestions.removeAll { $0.id == item.id }
+                state.workspaceQuestions = previous
                 conversations[index].workspaceQuestions = state.workspaceQuestions
                 throw NativeError.message("The question could not be saved.")
             }
@@ -323,7 +363,8 @@ extension AppModel {
                 if state.workspaceQuestions.first(where: { $0.id == id })?.answer != nil { break }
                 try await Task.sleep(for: .milliseconds(250))
             }
-            guard let question = state.workspaceQuestions.first(where: { $0.id == id }) else { throw NativeError.message("Question expired.") }
+            _ = try requireWorkspaceTurn(state, request)
+            guard let question = state.workspaceQuestions.first(where: { $0.id == id && $0.requestID == request }) else { throw NativeError.message("Question expired.") }
             return .object(["status": .string(question.answer == nil ? "pending" : "answered"), "answer": question.answer.map(JSONValue.string) ?? .null])
         case "pm_list_browser_pages":
             return .object(["pages": .array(browserPages.map { .object(["browser_id": .string($0.browser.id.uuidString), "url": .string($0.browser.currentURL?.absoluteString ?? ""), "title": .string($0.browser.title)]) })])
@@ -408,27 +449,52 @@ extension AppModel {
         }
     }
 
+    /// Atomic on MainActor. A phone answer can only resolve a question
+    /// belonging to a live tool call. It can never start or steer a turn.
+    func recordCurrentAnswer(_ text: String, questionID: UUID, request: String, state: ConversationExecution) throws {
+        let answer = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard executions[state.conversationID] === state, state.requestID == request,
+              !answer.isEmpty, answer.count <= 4000, !answer.contains("\0"),
+              state.currentQuestions.contains(where: { $0.id == questionID }),
+              let index = conversations.firstIndex(where: { $0.id == state.conversationID }),
+              let item = state.workspaceQuestions.firstIndex(where: { $0.id == questionID }),
+              conversations[index].workspaceQuestions == state.workspaceQuestions else {
+            throw NativeError.message(L10n.pick("Вопрос уже закрыт.", "This question has closed."))
+        }
+        _ = try requireWorkspaceTurn(state, request)
+        state.workspaceQuestions[item].answer = answer
+        conversations[index].workspaceQuestions = state.workspaceQuestions
+        guard persist() else {
+            state.workspaceQuestions[item].answer = nil
+            conversations[index].workspaceQuestions = state.workspaceQuestions
+            throw NativeError.message(L10n.text("История не сохранена"))
+        }
+    }
+
     func answerWorkspaceQuestion(_ question: WorkspaceAgentQuestion, answer: String, state: ConversationExecution) async {
         let answer = answer.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !answer.isEmpty, answer.count <= 4000,
               let index = conversations.firstIndex(where: { $0.id == state.conversationID }),
               let item = state.workspaceQuestions.firstIndex(where: { $0.id == question.id && $0.answer == nil }) else { return }
+        if state.running {
+            do { try recordCurrentAnswer(answer, questionID: question.id, request: question.requestID, state: state) }
+            catch { self.error = error.localizedDescription }
+            return
+        }
         let previous = conversations[index].workspaceQuestions
         state.workspaceQuestions[item].answer = answer
         conversations[index].workspaceQuestions = state.workspaceQuestions
         guard persist() else { state.workspaceQuestions[item].answer = nil; conversations[index].workspaceQuestions = previous; return }
-        if !state.running || state.requestID != question.requestID {
-            // A late answer is an explicit new user input, never authorization for an expired call.
-            do {
-                _ = try await sendExternalTaskMessage("Reply to an earlier assistant question (quoted reference):\n\(question.text)\n\nUser reply:\n\(answer)", id: state.conversationID)
-            } catch {
-                if let index = conversations.firstIndex(where: { $0.id == state.conversationID }) {
-                    conversations[index].workspaceQuestions = previous
-                    state.workspaceQuestions = previous
-                    _ = persist()
-                }
-                self.error = error.localizedDescription
+        // A late answer is an explicit new user input, never authorization for an expired call.
+        do {
+            _ = try await sendExternalTaskMessage("Reply to an earlier assistant question (quoted reference):\n\(question.text)\n\nUser reply:\n\(answer)", id: state.conversationID)
+        } catch {
+            if let index = conversations.firstIndex(where: { $0.id == state.conversationID }) {
+                conversations[index].workspaceQuestions = previous
+                state.workspaceQuestions = previous
+                _ = persist()
             }
+            self.error = error.localizedDescription
         }
     }
 }
@@ -439,37 +505,69 @@ struct WorkspaceAgentQuestionsView: View {
     var isMain = true
     @State private var answers: [UUID: String] = [:]
     @FocusState private var focusedQuestion: UUID?
+    @State private var showEarlier = false
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ForEach(state.workspaceQuestions.filter { $0.answer == nil }) { question in
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(question.text).font(.callout)
-                    ViewThatFits(in: .horizontal) {
-                        HStack { options(question) }
-                        VStack(alignment: .leading) { options(question) }
-                    }
-                    HStack {
-                        TextField(L10n.pick("Ваш ответ", "Your answer"), text: Binding(get: { answers[question.id] ?? "" }, set: { answers[question.id] = String($0.prefix(4000)) }))
-                            .focused($focusedQuestion, equals: question.id)
-                        Button(L10n.pick("Ответить", "Reply")) { reply(question, answers[question.id] ?? "") }
-                            .disabled((answers[question.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                }.padding(12).background(NativeTheme.composer, in: RoundedRectangle(cornerRadius: 12))
+            if state.running {
+                if !state.currentQuestions.isEmpty { cards(state.currentQuestions) }
+            } else {
+                let pending = state.workspaceQuestions.filter { $0.answer == nil }
+                DisclosureGroup(isExpanded: $showEarlier) {
+                    cards(pending.reversed())
+                } label: {
+                    Text(L10n.pick("Прошлые вопросы · ответ начнёт новый запрос", "Earlier questions · replying starts a new request") + " (\(pending.count))")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
         }
-        .task(id: model.questionDestination) {
-            guard isMain, model.selectedID == state.conversationID, let id = model.questionDestination,
-                  state.workspaceQuestions.contains(where: { $0.id == id && $0.answer == nil }) else { return }
-            await Task.yield()
-            guard !Task.isCancelled, model.questionDestination == id, model.selectedID == state.conversationID else { return }
-            focusedQuestion = id
-            model.questionDestination = nil
+    }
+
+    private func cards(_ questions: [WorkspaceAgentQuestion]) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 8) {
+                    ForEach(questions) { question in
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(verbatim: question.text).font(.callout)
+                            ViewThatFits(in: .horizontal) {
+                                HStack { options(question) }
+                                VStack(alignment: .leading) { options(question) }
+                            }
+                            HStack {
+                                TextField(L10n.pick("Ваш ответ", "Your answer"), text: Binding(
+                                    get: { answers[question.id] ?? "" },
+                                    set: { answers[question.id] = String($0.prefix(4000)) }))
+                                    .focused($focusedQuestion, equals: question.id)
+                                Button(L10n.pick("Ответить", "Reply")) { reply(question, answers[question.id] ?? "") }
+                                    .disabled((answers[question.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            }
+                        }.padding(12).background(NativeTheme.composer, in: RoundedRectangle(cornerRadius: 12))
+                        .id(question.id)
+                    }
+                }
+            }
+            .frame(maxHeight: 200)
+            .scrollBounceBehavior(.basedOnSize)
+            .task(id: model.questionDestination) {
+                guard isMain, model.selectedID == state.conversationID, let id = model.questionDestination,
+                      state.currentQuestions.contains(where: { $0.id == id }) else { return }
+                proxy.scrollTo(id, anchor: .center)
+                await Task.yield()
+                guard !Task.isCancelled, model.questionDestination == id, model.selectedID == state.conversationID else { return }
+                focusedQuestion = id
+                model.questionDestination = nil
+            }
         }
     }
     @ViewBuilder private func options(_ question: WorkspaceAgentQuestion) -> some View {
         ForEach(question.options, id: \.self) { option in Button(option) { reply(question, option) }.buttonStyle(.bordered) }
     }
     private func reply(_ question: WorkspaceAgentQuestion, _ answer: String) {
-        Task { await model.answerWorkspaceQuestion(question, answer: answer, state: state) }
+        if state.running {
+            do { try model.recordCurrentAnswer(answer, questionID: question.id, request: question.requestID, state: state) }
+            catch { model.error = error.localizedDescription }
+        } else {
+            Task { await model.answerWorkspaceQuestion(question, answer: answer, state: state) }
+        }
     }
 }

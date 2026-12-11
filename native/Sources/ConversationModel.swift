@@ -277,6 +277,7 @@ extension AppModel {
             showArchived = false
         }
         persist()
+        if archived { releaseIdleBridges() }
     }
 
     func restoreComposer() {

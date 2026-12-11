@@ -188,7 +188,7 @@ class WorkspaceTools:
         try:
             self.emit({"event": "workspace_tool", "request_id": self.request_id,
                        "conversation_id": self.conversation, "call_id": identifier,
-                       "name": name, "arguments": arguments})
+                       "name": name, "arguments": arguments, "expires_at": time.time() + self.timeout})
             deadline = time.monotonic() + self.timeout
             with self.condition:
                 while self.pending[identifier] is None and not self.closed:

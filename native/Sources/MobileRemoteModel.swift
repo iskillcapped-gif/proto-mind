@@ -148,6 +148,22 @@ final class MobileRemoteModel: ObservableObject {
                 return .json(MobileChatList(chats: chats.map { app.mobileChat($0) }))
             }
             let parts = request.path.split(separator: "/")
+            if request.method == "GET", parts.count == 5, parts[0] == "v1", parts[1] == "chats", parts[3] == "messages",
+               let id = UUID(uuidString: String(parts[2])), let messageID = UUID(uuidString: String(parts[4])) {
+                guard state.allowed.contains(id), let chat = app.listedConversations.first(where: { $0.id == id && !$0.archived }),
+                      let row = chat.messages.first(where: { $0.id == messageID && $0.visibleOnPhone }) else {
+                    throw MobileHTTPFailure(status: 404, code: "chat_unavailable")
+                }
+                guard request.query.count == 1, let index = request.query["part"].flatMap(Int.init),
+                      index > 0, index <= row.text.utf8.count / MobileWire.messageLimit,
+                      let start = row.text.index(row.text.startIndex, offsetBy: index * MobileWire.messageLimit,
+                                                 limitedBy: row.text.endIndex), start < row.text.endIndex else {
+                    throw MobileHTTPFailure.badRequest
+                }
+                let slice = row.text[start...].prefix(MobileWire.messageLimit)
+                return .json(MobileMessagePart(messageID: row.id, revision: MobileWire.hash(Data(row.text.utf8)),
+                                               index: index, text: String(slice), hasMore: slice.endIndex != row.text.endIndex))
+            }
             if request.method == "GET", parts.count == 3, parts[1] == "chats", let id = UUID(uuidString: String(parts[2])) {
                 guard state.allowed.contains(id), let chat = app.listedConversations.first(where: { $0.id == id && !$0.archived }),
                       Set(request.query.keys).isSubset(of: ["before"]) else { throw MobileHTTPFailure(status: 404, code: "chat_unavailable") }
@@ -180,7 +196,7 @@ final class MobileRemoteModel: ObservableObject {
               let chat = app.listedConversations.first(where: { $0.id == command.conversationID && !$0.archived }),
               !app.operationBusy else { throw MobileHTTPFailure(status: 409, code: "task_unavailable") }
         let execution = app.executions[chat.id]
-        let currentRun = execution?.running == true ? execution?.requestID : nil
+        let currentRun = execution?.activeRunID
         guard command.kind == .create || (currentRun == command.expectedRunID && (execution?.running != true || currentRun != nil)),
               command.kind != .stop || execution?.running == true else { throw MobileHTTPFailure(status: 409, code: "task_changed") }
         let now = Date(), currentEpoch = epoch
@@ -199,12 +215,20 @@ final class MobileRemoteModel: ObservableObject {
                     self?.authorized(device: device, chat: chat.id, epoch: currentEpoch) == true
                 })
                 receipt.status = .accepted; receipt.code = result["status"].text == "preparing" ? "preparing" : "update_queued"
+            case .answer:
+                guard let execution, let request = command.expectedRunID, let questionID = command.questionID,
+                      execution.requestID == request, execution.currentQuestions.contains(where: { $0.id == questionID }) else {
+                    throw MobileHTTPFailure(status: 409, code: "question_closed")
+                }
+                do { try app.recordCurrentAnswer(command.text, questionID: questionID, request: request, state: execution) }
+                catch {
+                    throw MobileHTTPFailure(status: 409, code: app.historyPersistence.blocksSubmission ? "history_unavailable" : "question_closed")
+                }
+                receipt.status = .accepted
+                receipt.code = "answer_saved"
             case .stop:
-                guard let execution, let request = execution.requestID, request == command.expectedRunID else { throw MobileHTTPFailure(status: 409, code: "task_changed") }
-                app.closeTaskUpdateQueue(execution: execution)
-                guard app.persist() else { throw MobileHTTPFailure(status: 503, code: "history_unavailable") }
-                app.stopWorkspaceTools(for: execution)
-                _ = try await execution.client.request("cancel", ["request_id": .string(request)])
+                guard let execution, let request = execution.activeRunID, request == command.expectedRunID else { throw MobileHTTPFailure(status: 409, code: "task_changed") }
+                try await app.requestStop(execution, run: request)
                 receipt.status = .accepted; receipt.code = "stop_requested"
             case .create:
                 guard !app.conversations.contains(where: { $0.id == command.id }), state.allowed.count < 500 else { throw MobileHTTPFailure(status: 409, code: "task_unavailable") }
@@ -231,38 +255,50 @@ final class MobileRemoteModel: ObservableObject {
     }
 }
 
+private extension ChatMessage {
+    var visibleOnPhone: Bool { ["user", "assistant", "report"].contains(role) }
+}
+
 extension AppModel {
     func mobileChat(_ chat: Conversation) -> MobileChat {
-        let execution = executions[chat.id], answer = chat.messages.last { $0.role == "assistant" || $0.role == "report" }
+        let execution = executions[chat.id]
         let running = execution?.running == true
-        let status = running ? "running" : answer?.isError == true ? "needs_attention" : answer == nil ? "idle" : "response_received"
+        let (status, _) = chat.taskResult(running: running)
         let account = chat.provider == "codex" ? codexAccounts.connection(chat.codexAccountID).name : chat.provider == "claude" ? "Claude Code" : chat.provider == "api" ? "API" : "Local"
         return MobileChat(id: chat.id, title: chat.displayTitle,
             projectID: MobileWire.hash(Data((chat.workspacePath ?? "").utf8)),
             projectName: chat.workspacePath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? L10n.pick("Без проекта", "No project"),
             provider: chat.provider, model: chat.model, effort: chat.reasoningEffort, account: account,
-            fullAccess: hasAgentAccessSelection(chat), status: status, runID: running ? execution?.requestID : nil,
+            fullAccess: hasAgentAccessSelection(chat), status: status, runID: execution?.activeRunID,
             updatedAt: chat.updatedAt, canUpdate: execution.map { canUpdateTask($0) } ?? false)
     }
     func mobileTranscript(_ chat: Conversation, before: UUID?) throws -> MobileTranscript {
-        let messages = chat.messages.filter { ["user", "assistant", "report"].contains($0.role) }
+        let messages = chat.messages.filter(\.visibleOnPhone)
         let end: Int
         if let before {
             guard let index = messages.firstIndex(where: { $0.id == before }) else { throw MobileHTTPFailure(status: 409, code: "history_changed") }; end = index
         } else { end = messages.count }
-        let start = max(0, end - 30)
-        var budget = 250_000
-        let rows = messages[start..<end].map { message in
-            let text = String(message.text.prefix(min(budget, MobileWire.messageLimit))); budget -= text.count
+        var start = end, budget = 250_000
+        var rows: [MobileMessage] = []
+        while start > 0, rows.count < 30 {
+            let message = messages[start - 1]
+            let prefix = message.text.prefix(MobileWire.messageLimit)
+            let shortened = prefix.endIndex != message.text.endIndex
+            let text = String(prefix)
+            guard text.count <= budget else { break }
+            start -= 1
+            budget -= text.count
             let original = message.taskUpdates ?? []
             let updates = original.suffix(8).map { MobileUpdate(id: $0.id, text: String($0.text.prefix(2000)), state: $0.state.rawValue) }
-            return MobileMessage(id: message.id, role: message.role, text: text,
-                createdAt: message.createdAt, isError: message.isError, truncated: text.count < message.text.count,
-                updates: updates, updatesTruncated: original.count > 8 || original.suffix(8).contains { $0.text.count > 2000 })
+            rows.append(MobileMessage(id: message.id, role: message.role, text: text,
+                createdAt: message.createdAt, isError: message.isError, truncated: shortened,
+                updates: updates, updatesTruncated: original.count > 8 || original.suffix(8).contains { $0.text.count > 2000 },
+                revision: shortened ? MobileWire.hash(Data(message.text.utf8)) : nil))
         }
         let execution = executions[chat.id], live = execution?.running == true ? execution?.stream ?? "" : ""
-        return MobileTranscript(chat: mobileChat(chat), messages: rows, before: start > 0 ? messages[start].id : nil,
+        return MobileTranscript(chat: mobileChat(chat), messages: rows.reversed(), before: start > 0 ? messages[start].id : nil,
             liveText: String(live.suffix(MobileWire.messageLimit)), liveTruncated: live.count > MobileWire.messageLimit,
-            activity: execution?.running == true ? execution?.status ?? "" : "")
+            activity: execution?.running == true ? execution?.status ?? "" : "",
+            questions: execution?.currentQuestions.map { MobileQuestion(id: $0.id, text: $0.text, options: $0.options) })
     }
 }

@@ -15,13 +15,14 @@ struct CompletedFileChanges {
     static func project(_ receipt: JSONValue, live: Bool = false) -> Self {
         guard !live, ["completed", "failed", "interrupted"].contains(receipt["status"].text) else { return Self() }
         var result = Self()
-        // A long Claude turn keeps only its latest actions, but every file edit (`file_changes_complete`).
+        // Codex keeps compact early edits separately. Claude includes them in items.
         result.partial = receipt["items_truncated"].flag && !receipt["file_changes_complete"].flag
         var seen: Set<String> = []
         // Last snapshot per tool ID wins; started/completed notifications are one edit.
         var snapshots: [String: JSONValue] = [:]
         var order: [String] = []
-        for (index, item) in receipt["items"].items.enumerated() where item["kind"].text == "fileChange" {
+        let edits = receipt["early_file_changes"].items + receipt["items"].items
+        for (index, item) in edits.enumerated() where item["kind"].text == "fileChange" {
             let id = item["id"].text.isEmpty ? "legacy-\(index)" : item["id"].text
             if snapshots[id] == nil { order.append(id) }
             snapshots[id] = item
@@ -69,7 +70,7 @@ struct CompletedFileChangesView: View, Equatable {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 10) {
                     Image(systemName: "doc.badge.gearshape").foregroundStyle(.secondary)
-                    Text("\(summary.partial ? L10n.text("Файлы в журнале") : L10n.text("Изменено файлов")): \(summary.files.count)")
+                    Text("\(summary.partial ? L10n.pick("Неполный список файлов", "Partial file list") : L10n.text("Изменено файлов")): \(summary.files.count)")
                     Spacer(minLength: 4)
                     counts(summary.additions, summary.deletions)
                 }.font(.system(size: 13, weight: .medium)).padding(14)
@@ -85,6 +86,11 @@ struct CompletedFileChangesView: View, Equatable {
             }.background(NativeTheme.composer.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(NativeTheme.hairline))
                 .help(summary.partial ? L10n.text("Сохранена часть списка. Полные сведения доступны в журнале задачи, если их передал провайдер.") : L10n.text("Строки посчитаны по завершённым правкам этой задачи; повторные правки суммируются. Это не сравнение с Git. У старых записей числа могут отсутствовать."))
+        } else if summary.partial {
+            Label(L10n.pick("Журнал неполный. Изменения файлов могли не сохраниться в списке.",
+                            "The log is incomplete. Some file edits may be missing from the list."),
+                  systemImage: "info.circle")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 

@@ -40,14 +40,42 @@ final class ConversationExecution: ObservableObject {
     @Published var sendingUpdate = false
     @Published var updatesStopped = false
     @Published var workspaceQuestions: [WorkspaceAgentQuestion] = []
+    var currentQuestions: [WorkspaceAgentQuestion] {
+        guard running, let requestID, workspaceToolsAllowed else { return [] }
+        return workspaceQuestions.filter { $0.requestID == requestID && $0.answer == nil }
+    }
+
     var workspaceToolCalls: Set<String> = []
     var workspaceToolsAllowed = false
     /// Pixel-to-point mapping of this turn's latest computer-use screen capture.
     var computerCapture: ComputerCapture?
+    var inputCalls: [String: Task<Void, Never>] = [:]
+    var needsFreshCapture = false
     var workspaceToolBinding: String?
     var workspaceCreatedTasks: Set<UUID> = []
     var workspaceWorker: BridgeClient?
     var requestID: String?
+    private(set) var preparationID: String?
+    var activeRunID: String? { running ? (requestID ?? preparationID) : nil }
+
+    func beginPreparation() -> String {
+        let id = UUID().uuidString
+        preparationID = id
+        running = true
+        status = L10n.pick("Подготовка запроса", "Preparing request")
+        return id
+    }
+
+    func finishPreparation(_ id: String) {
+        guard preparationID == id else { return }
+        preparationID = nil
+        running = false
+    }
+
+    func takePreparation() -> String {
+        defer { preparationID = nil }
+        return preparationID ?? UUID().uuidString
+    }
 
     init(conversationID: UUID, configuration: LaunchConfiguration, codexAccountID: UUID? = nil) {
         self.conversationID = conversationID
@@ -74,10 +102,12 @@ final class ConversationExecution: ObservableObject {
     }
 
     func clearTurn() {
+        for task in inputCalls.values { task.cancel() }
+        inputCalls.removeAll()
         workspaceWorker?.shutdown(); workspaceWorker = nil; workspaceToolsAllowed = false
-        running = false; resetStream(); requestID = nil; agentItems = []
+        preparationID = nil; running = false; resetStream(); requestID = nil; agentItems = []
         agentReceipt = .null; workLog = .null; startedAt = nil
-        autoSkillsReport = nil; sourceMessageID = nil; computerCapture = nil
+        autoSkillsReport = nil; sourceMessageID = nil; computerCapture = nil; needsFreshCapture = false
     }
 }
 
@@ -117,7 +147,29 @@ extension AppModel {
         if let id = selectedID { _ = execution(for: id) }
     }
 
+    /// Retain the conversation and its UI state. Reconnect and reissue the
+    /// remembered access grant on demand, never retire a live or pending turn.
+    func releaseIdleBridges(now: Date = Date()) {
+        guard !operationBusy else { return }
+        let archived = Set(conversations.filter(\.archived).map(\.id))
+        let recent = Set(executions.values.filter {
+            $0.conversationID != selectedID && !archived.contains($0.conversationID)
+                && !$0.running && $0.client.connected && $0.client.idle
+        }.sorted { $0.client.lastActivity > $1.client.lastActivity }.prefix(3).map(\.conversationID))
+        for (id, state) in executions where state.client.connected && state.client.idle
+            && !state.running && !state.sendingUpdate && state.inputCalls.isEmpty
+            && restoringAgentAccess[id] == nil && pendingAgentAccess?.conversationID != id
+            && pendingAction?.conversationID != id && projectMemory?.scope.conversationID != id {
+            guard archived.contains(id) || (id != selectedID && (!recent.contains(id) || now.timeIntervalSince(state.client.lastActivity) >= 600)) else { continue }
+            if !archived.contains(id), agentGrants[id] != nil,
+               !rememberedAgentAccess.contains(where: { $0.conversationID == id }) { continue }
+            state.client.disconnectIfIdle()
+            agentGrants.removeValue(forKey: id)
+        }
+    }
+
     func shutdown() {
+        idleConnectionSweep?.cancel()
         limitContinuations.cancelAll()
         appUpdate.stop()
         closeClaudeAuthentication()
@@ -130,7 +182,10 @@ extension AppModel {
         desktop.shutdown()
         liveVoice.shutdown()
         restoringAgentAccess.values.forEach { $0.cancel() }; restoringAgentAccess.removeAll()
-        for state in executions.values { state.workspaceWorker?.shutdown(); state.client.shutdown() }
+        for state in executions.values {
+            stopWorkspaceTools(for: state)
+            state.client.shutdown()
+        }
         serviceClient.shutdown()
         codexAccounts.shutdown()
     }

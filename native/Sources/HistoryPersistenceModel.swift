@@ -118,6 +118,7 @@ extension AppModel {
 
     @discardableResult
     func persist() -> Bool {
+        limitContinuations.revalidate(self)
         do { try saveHistory(); return true }
         catch { status = L10n.text("История не сохранена"); return false }
     }

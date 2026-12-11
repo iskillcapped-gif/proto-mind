@@ -109,7 +109,17 @@ final class RemoteModel: ObservableObject {
         let boundary = old?.messages.firstIndex { ids.contains($0.id) }
         let older = boundary.map { Array(old!.messages.prefix($0)) } ?? []
         transcripts[id] = MobileTranscript(chat: page.chat, messages: older + page.messages,
-            before: older.isEmpty ? page.before : old?.before, liveText: page.liveText, liveTruncated: page.liveTruncated, activity: page.activity)
+            before: older.isEmpty ? page.before : old?.before, liveText: page.liveText, liveTruncated: page.liveTruncated, activity: page.activity, questions: page.questions)
+    }
+    func messagePart(_ index: Int, in chat: UUID, message: MobileMessage) async throws -> MobileMessagePart {
+        guard let connection, let revision = message.revision, index > 0 else { throw MobileClientError.disconnected }
+        let current = epoch
+        let path = "/v1/chats/\(chat.uuidString)/messages/\(message.id.uuidString)?part=\(index)"
+        let part: MobileMessagePart = try await get(path, target: connection)
+        guard current == epoch, part.messageID == message.id, part.index == index, part.revision == revision,
+              transcripts[chat]?.messages.contains(where: { $0.id == message.id && $0.revision == revision }) == true
+        else { throw MobileClientError.rejected("history_changed") }
+        return part
     }
     func loadEarlier(_ id: UUID) async {
         guard let connection, let page = transcripts[id], let before = page.before, !busy else { return }
@@ -119,16 +129,30 @@ final class RemoteModel: ObservableObject {
             guard current == epoch, earlier.chat.id == id, let latest = transcripts[id] else { return }
             let ids = Set(latest.messages.map(\.id))
             transcripts[id] = MobileTranscript(chat: latest.chat, messages: earlier.messages.filter { !ids.contains($0.id) } + latest.messages,
-                before: earlier.before, liveText: latest.liveText, liveTruncated: latest.liveTruncated, activity: latest.activity)
+                before: earlier.before, liveText: latest.liveText, liveTruncated: latest.liveTruncated, activity: latest.activity, questions: latest.questions)
         } catch { self.error = Self.message("connection_unavailable") }
     }
-    func submit(kind: MobileCommand.Kind, chat: MobileChat, text: String) async {
+    func submit(kind: MobileCommand.Kind, chat: MobileChat, text: String, questionID: UUID? = nil) async {
         guard canSend, let target = connection else { return }
         let current = epoch
         let command = MobileCommand(id: UUID(), conversationID: chat.id, kind: kind, text: text,
-                                    expectedRunID: kind == .create ? nil : chat.runID, createdAt: Date())
+                                    expectedRunID: kind == .create ? nil : chat.runID, createdAt: Date(), questionID: questionID)
         guard command.valid(now: Date()) else { self.error = Self.message("invalid_message"); return }
         busy = true; self.error = nil; notice = nil; defer { busy = false }
+        // A card may have been visible while the Mac finished the turn.
+        // Re-read before posting. The Mac also checks inside its writer.
+        if kind == .answer, let questionID {
+            do {
+                try await fetchTranscript(chat.id, target: target, epoch: current)
+                guard current == epoch else { return }
+                guard let page = transcripts[chat.id], page.chat.status == "running",
+                      page.chat.runID == command.expectedRunID,
+                      page.questions?.contains(where: { $0.id == questionID }) == true else {
+                    notice = Self.message("question_closed")
+                    return
+                }
+            } catch { self.error = Self.message("connection_unavailable"); return }
+        }
         do {
             var state = local; state.pending = command; try save(state)
         } catch { self.error = Self.message("storage_failed"); return }
@@ -143,7 +167,8 @@ final class RemoteModel: ObservableObject {
             if [400, 401, 403, 404, 409, 413].contains(failure.status) {
                 var state = local; state.pending = nil
                 do { try save(state) } catch { self.error = Self.message("storage_failed"); return }
-                self.error = Self.message(failure.code)
+                if command.kind == .answer && failure.code == "task_changed" { notice = Self.message("question_closed") }
+                else { self.error = Self.message(failure.code) }
             } else { self.error = Self.message("delivery_unconfirmed") }
         } catch { if current == epoch { self.error = Self.message("delivery_unconfirmed") } }
     }
@@ -169,6 +194,9 @@ final class RemoteModel: ObservableObject {
             if receipt.status == .accepted {
                 notice = Self.message(receipt.code); self.error = nil
                 if let id = receipt.createdConversationID, command.kind == .create { selected = id }
+            } else if command.kind == .answer {
+                notice = Self.message(receipt.code)
+                self.error = nil
             } else { self.error = Self.message(receipt.code) }
         }
     }
@@ -189,6 +217,8 @@ final class RemoteModel: ObservableObject {
         case "pairing_expired": return R("Создайте новый QR-код на Mac и подключитесь заново", "Create a new QR code on your Mac and pair again")
         case "not_paired", "access_changed": return R("Доступ отключён на Mac. Подключите iPhone заново.", "Access was revoked on your Mac. Pair your iPhone again.")
         case "storage_failed": return R("Не удалось сохранить данные на iPhone. Отправка приостановлена.", "Could not save data on your iPhone. Sending is paused.")
+        case "answer_saved": return R("Ответ сохранён в задаче на Mac.", "Answer saved to this task on your Mac.")
+        case "question_closed": return R("Вопрос уже закрыт. Ответ не отправлен.", "This question has closed. No answer was sent.")
         case "task_changed", "task_unavailable": return R("Состояние задачи изменилось. Обновите чат и проверьте перед отправкой.", "The task changed. Refresh and review the chat before sending.")
         case "delivery_unconfirmed": return R("Доставка не подтверждена. Проверьте статус и переписку. Автоматической повторной отправки нет.", "Delivery is unconfirmed. Check its status and the conversation. This command will not be resent automatically.")
         case "invalid_message": return R("Введите сообщение не длиннее 20 000 символов.", "Enter a message up to 20,000 characters.")

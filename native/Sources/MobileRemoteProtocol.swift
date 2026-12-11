@@ -109,12 +109,27 @@ struct MobileMessage: Codable, Identifiable, Equatable {
     let truncated: Bool
     let updates: [MobileUpdate]
     let updatesTruncated: Bool
+    var revision: String? = nil
+}
+
+struct MobileMessagePart: Codable {
+    let messageID: UUID
+    let revision: String
+    let index: Int
+    let text: String
+    let hasMore: Bool
 }
 
 struct MobileUpdate: Codable, Identifiable, Equatable {
     let id: UUID
     let text: String
     let state: String
+}
+
+struct MobileQuestion: Codable, Identifiable, Equatable {
+    let id: UUID
+    let text: String
+    let options: [String]
 }
 
 struct MobileTranscript: Codable {
@@ -124,21 +139,26 @@ struct MobileTranscript: Codable {
     let liveText: String
     let liveTruncated: Bool
     let activity: String
+    var questions: [MobileQuestion]? = nil
 }
 
 struct MobileCommand: Codable, Equatable {
-    enum Kind: String, Codable { case send, stop, create }
+    enum Kind: String, Codable { case send, stop, create, answer }
     let id: UUID
     let conversationID: UUID
     let kind: Kind
     let text: String
     let expectedRunID: String?
     let createdAt: Date
+    var questionID: UUID? = nil
     var fingerprint: String { MobileWire.hash((try? MobileWire.encoder().encode(self)) ?? Data()) }
     func valid(now: Date) -> Bool {
         guard (-30...600).contains(now.timeIntervalSince(createdAt)),
               (expectedRunID?.utf8.count ?? 0) <= 200, !text.contains("\0") else { return false }
+        guard (kind == .answer) == (questionID != nil) else { return false }
         switch kind {
+        case .answer:
+            return expectedRunID?.isEmpty == false && text.count <= 4000 && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         case .send: return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && text.unicodeScalars.count <= 20_000
         case .stop: return text.isEmpty && expectedRunID != nil
         case .create: return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && text.count <= 160 && expectedRunID == nil

@@ -244,6 +244,10 @@ is `resume_point` and preserves the session. Interrupted turns use plain resume 
 authorized turn. `Conversation.incompleteRequestMarker` keeps failed requests in provider history
 while the continuity hash skips them.
 
+Codex keeps the most recent 64 activity rows and a separate early_file_changes list in the receipt.
+Its compact ledger holds up to 400 evicted file edits and 256 KiB of encoded metadata.
+CompletedFileChanges merges by tool ID and withholds totals for incomplete summaries.
+
 Claude tool calls map to shared public row kinds. The end-of-turn `proto_mind.claude_agent_run.v1`
 receipt retains the latest 64 actions whole and all earlier file edits without diffs
 (`file_changes_complete`). Line counts come from Claude Code's structured patch (`tool_use_result`).
@@ -258,7 +262,8 @@ in a separate interpreter. Portable packaging preserves Anthropic's binary and s
 
 `LimitContinuations` schedules an ordinary `sendExternalTaskMessage` after a Claude usage-limit
 error when the operator chooses it. It stays bound through dispatch to the original chat, workspace
-and limit report. A project change cancels it. `ChatMessage.limitResetsAt` comes from the rejected
+and limit report. Revalidate the model, reasoning effort, access mode, cloud consent and observed
+Claude account before any continuation. A project change cancels it. `ChatMessage.limitResetsAt` comes from the rejected
 `RateLimitEvent` via `ClaudeLimitError`. A later exhausted window can postpone the send. Each click
 allows at most three sends across repeated limit errors.
 
@@ -303,7 +308,11 @@ Claude Full Mac gets `pm_screen_capture`, `pm_screen_zoom`, `pm_computer_action`
 refer to pixels of the turn's latest capture. Per-app captures activate the target. Actions verify
 it owns the topmost window at the point, or is frontmost for keys. PM hides its windows while Claude
 operates another app and restores them after the last action or when the turn ends. These tools stay
-outside the workspace catalog hash. Add capabilities as new tools or optional fields because a
+outside the workspace catalog hash. Each PM instance queues these calls through ComputerInputQueue.
+The lease covers the entire batch and optional capture. Stops cancel waiters and active calls, with
+key and button cleanup before handover. Another owner's capture invalidates the previous mapping.
+The Python event carries an expiry. Reject batches estimated above 75 seconds before input and
+cancel delayed calls before the bridge deadline. Add capabilities as new tools or optional fields because a
 resumed Claude session can retain an older schema. API chats exclude them.
 
 Codex uses OpenAI Computer Use. Only the verified signed helper receives its installation
@@ -369,8 +378,16 @@ receipts under `ProtoMindConnections`, outside restored backups. Restore generat
 invalidate authority.
 
 Reserve exact command IDs durably before dispatch through the shared execution path. Reconcile
-receipts after timeouts and restarts. Live updates and Stop bind to the exact run. Both apps use
-`MobileRemoteProtocol.swift`. Integer milliseconds keep fingerprints stable. For the client, pairing
+receipts after timeouts and restarts. Live updates and Stop bind to the exact run.
+The preparation ID becomes the bridge request ID. A cancelled preparation cannot claim a new turn.
+The optional questions field in a transcript carries just the live unanswered questions. Answer
+commands include the question ID in the receipt fingerprint and resolve only within that turn.
+Transcript pages fill from the newest end and preserve chronological order. A shortened message
+has a content revision. The iPhone can read the next part through
+`GET /v1/chats/{chat}/messages/{message}?part=1`. The Mac checks the same device, chat and role
+permissions on every read and splits text on character boundaries. The client rejects mismatched
+message IDs, parts and revisions. Both apps use `MobileRemoteProtocol.swift`.
+Integer milliseconds keep fingerprints stable. For the client, pairing
 and device checks, see [PM Remote for iPhone](../ios/README.md).
 
 ## Checks and builds

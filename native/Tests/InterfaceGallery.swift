@@ -24,6 +24,15 @@ extension NativeChecks {
         }
         L10n.language = .russian
         try await galleryRender(WorkspaceView(model: app), size: NSSize(width: 960, height: 640), dark: false, to: file("workspace-small"))
+        let active = app.execution(for: selected)
+        active.running = true
+        active.requestID = "gallery"
+        active.workspaceToolsAllowed = true
+        active.workspaceQuestions = [WorkspaceAgentQuestion(requestID: "gallery", text: "Какой формат отправить клиенту?", options: ["PDF", "Word"])]
+        try await galleryRender(TaskCenterView(app: app, limits: app.limitContinuations, input: app.computerUse.queue, close: {}).padding(8),
+                                size: NSSize(width: 376, height: 340), dark: true, to: file("task-center"))
+        active.clearTurn()
+        active.workspaceQuestions = []
         // ⌘F: the find bar over the chat, the newest match current and the words highlighted.
         app.chatFind.open(selected, app: app)
         app.chatFind.query = "SidebarView"

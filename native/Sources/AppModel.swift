@@ -69,6 +69,7 @@ final class AppModel: ObservableObject {
     let responseAttention: ResponseAttention
     let replyNotifications: ReplyNotifications
     let limitContinuations = LimitContinuations()
+    let projectLayouts: ProjectLayouts
     @Published var questionDestination: UUID?
     let chatFind = ChatFindModel()
     private var attentionObservation: AnyCancellable?
@@ -97,6 +98,7 @@ final class AppModel: ObservableObject {
     @Published var loadingCodexThreadStatus = false
     @Published var idleStatus = "Готов"
     @Published var operationBusy = false
+    var idleConnectionSweep: Task<Void, Never>?
     @Published var executions: [UUID: ConversationExecution] = [:]
     var connecting: Bool { get { selectedCodexAccount.connecting } set { selectedCodexAccount.connecting = newValue } }
     @Published var cloudConsent = false {
@@ -270,6 +272,7 @@ final class AppModel: ObservableObject {
          uiDefaults: UserDefaults = .standard, dictationSpeech: DictationRecognizing? = nil,
          telegram: TelegramRemoteModel? = nil, claudeAccount: ClaudeAccountModel? = nil) {
         self.claudeAccount = claudeAccount ?? ClaudeAccountModel()
+        projectLayouts = ProjectLayouts(directory: configuration.stateDirectory, defaults: uiDefaults)
         workspacePanels = WorkspacePanels(stateDirectory: configuration.stateDirectory, defaults: uiDefaults)
         apiConnections = ModelAPIConnections(stateDirectory: configuration.stateDirectory, defaults: uiDefaults)
         workspaceServices = WorkspaceServices(configuration: configuration, defaults: uiDefaults)
@@ -328,10 +331,18 @@ final class AppModel: ObservableObject {
         accountsObservation = codexAccounts.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
         for chat in conversations { _ = codexAccounts.connection(chat.codexAccountID) }
         initializing = false
+        idleConnectionSweep = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                guard let self else { return }
+                self.releaseIdleBridges()
+            }
+        }
     }
 
     func savePreferences() throws {
         guard !privateBackupRestartRequired else { throw NativeError.message(L10n.text("Перезапустите Proto-Mind после восстановления данных.")) }
+        limitContinuations.revalidate(self)
         try preferences.save(NativePreferences(
             cloudProcessingAllowed: cloudConsent,
             personaEnabled: personaEnabled,

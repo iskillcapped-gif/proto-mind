@@ -1,5 +1,39 @@
 import Foundation
 
+/// One ordered writer per process. A full pipe must never stall the main actor.
+/// Invalidating a generation discards frames that have not begun writing.
+private final class BridgeWriter: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "ProtoMind.bridge.stdin", qos: .userInitiated)
+    private let lock = NSLock()
+    private var closed = false
+    private var queued = Set<String>()
+    private let handle: FileHandle
+
+    init(_ handle: FileHandle) { self.handle = handle }
+
+    func send(_ data: Data, id: String, failed: @escaping @MainActor @Sendable () -> Void) {
+        _ = lock.withLock { queued.insert(id) }
+        queue.async { [self] in
+            guard lock.withLock({ !closed && queued.remove(id) != nil }) else { return }
+            do { try handle.write(contentsOf: data) }
+            catch {
+                close()
+                Task { @MainActor in failed() }
+            }
+        }
+    }
+
+    func discard(_ id: String) { _ = lock.withLock { queued.remove(id) } }
+
+    func close() {
+        let wasOpen = lock.withLock {
+            defer { closed = true; queued.removeAll() }
+            return !closed
+        }
+        if wasOpen { queue.async { [handle] in try? handle.close() } }
+    }
+}
+
 @MainActor
 final class BridgeClient: ObservableObject {
     @Published private(set) var connected = false
@@ -8,7 +42,19 @@ final class BridgeClient: ObservableObject {
     let codexAccountID: UUID?
     var onEvent: ((JSONValue) -> Void)?
     private var process: Process?
-    private var input: FileHandle?
+    private var input: BridgeWriter?
+    private(set) var lastActivity = Date()
+    var idle: Bool { pending.isEmpty && !turnOutstanding }
+    func disconnectIfIdle() {
+        guard idle, process != nil else { return }
+        generation = UUID()
+        output?.readabilityHandler = nil
+        input?.close()
+        input = nil
+        output = nil
+        process = nil
+        connected = false
+    }
     private var output: FileHandle?
     private var buffer = Data()
     private var pending: [String: CheckedContinuation<JSONValue, Error>] = [:]
@@ -24,10 +70,13 @@ final class BridgeClient: ObservableObject {
 
     func start() throws {
         guard !shuttingDown else { throw NativeError.message(L10n.text("Мост завершает работу. Перезапустите приложение; запросы не повторялись автоматически.")) }
-        if process?.isRunning == true { return }
+        if process?.isRunning == true {
+            guard connected else { throw NativeError.message(L10n.text("Соединение закрыто.")) }
+            return
+        }
         if process != nil {
             output?.readabilityHandler = nil
-            try? input?.close()
+            input?.close()
             failAll(L10n.text("Предыдущее соединение завершилось. Запросы не повторялись автоматически."))
         }
         generation = UUID()
@@ -97,17 +146,20 @@ final class BridgeClient: ObservableObject {
         }
         try process.run()
         self.process = process
-        self.input = stdin.fileHandleForWriting
+        self.input = BridgeWriter(stdin.fileHandleForWriting)
         self.output = stdout.fileHandleForReading
         connected = true
     }
 
-    func request(_ method: String, _ params: [String: JSONValue] = [:], onID: ((String) -> Void)? = nil) async throws -> JSONValue {
+    func request(_ method: String, _ params: [String: JSONValue] = [:], id: String = UUID().uuidString, onID: ((String) -> Void)? = nil) async throws -> JSONValue {
         try start()
+        lastActivity = Date()
+        let connection = generation
+        guard let input else { throw NativeError.message(L10n.text("Соединение закрыто.")) }
         if method == "process" && turnOutstanding {
             throw NativeError.message(L10n.text("Предыдущий запрос ещё не завершился в ядре. Повтор отключён во избежание двойной записи."))
         }
-        let id = UUID().uuidString
+        guard pending[id] == nil else { throw NativeError.message(L10n.text("Запрос уже выполняется.")) }
         let message = JSONValue.object(["id": .string(id), "method": .string(method), "params": .object(params)])
         var data = try JSONEncoder().encode(message)
         // Claude's one-time history bootstrap can contain 300k Unicode scalars.
@@ -118,17 +170,18 @@ final class BridgeClient: ObservableObject {
             pending[id] = continuation
             if method == "process" { turnRequestID = id; turnOutstanding = true }
             onID?(id)
-            do { try input?.write(contentsOf: data) }
-            catch {
-                if turnRequestID == id { turnOutstanding = false; turnRequestID = nil }
-                pending.removeValue(forKey: id)?.resume(throwing: error)
-                return
+            input.send(data, id: id) { [weak self] in
+                guard let self, generation == connection else { return }
+                failAll(L10n.pick("Связь с ядром прервана. Проверьте результат перед повтором.",
+                                  "Connection lost. Check the outcome before retrying."))
             }
             // A live turn stays pending until the bounded provider finishes or the bridge exits.
             // Timing out only the UI could make an unfinished mutation appear safe to retry.
             if method != "process" && !["private_backup_create", "private_backup_restore", "private_backup_resume", "private_backup_rollback"].contains(method) {
                 Task { [weak self] in
                     try? await Task.sleep(nanoseconds: 120_000_000_000)
+                    guard self?.generation == connection else { return }
+                    self?.input?.discard(id)
                     self?.pending.removeValue(forKey: id)?.resume(throwing: NativeError.message(L10n.text("Ядро не ответило вовремя. Запрос не был повторён автоматически.")))
                 }
             }
@@ -137,6 +190,7 @@ final class BridgeClient: ObservableObject {
 
     private func receive(_ data: Data) {
         guard !data.isEmpty else { return }
+        lastActivity = Date()
         buffer.append(data)
         guard buffer.count <= 8 * 1024 * 1024 else { failAll(L10n.text("Ответ ядра превышает лимит.")); shutdown(); return }
         while let newline = buffer.firstIndex(of: 10) {
@@ -168,7 +222,7 @@ final class BridgeClient: ObservableObject {
     func shutdown() {
         shuttingDown = true
         output?.readabilityHandler = nil
-        try? input?.close()
+        input?.close()
         input = nil
         // EOF interrupts model turns, lets core writes finish, and closes Codex.
         // Killing the bridge here would orphan that child or interrupt a store write.

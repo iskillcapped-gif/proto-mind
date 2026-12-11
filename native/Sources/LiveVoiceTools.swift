@@ -10,8 +10,7 @@ extension AppModel {
             throw NativeError.message(L10n.text("Диалог не найден или находится в архиве."))
         }
         let state = executions[id]
-        let answer = conversation.messages.last { $0.role == "assistant" || $0.role == "report" }
-        let status = state?.running == true ? "running" : answer == nil ? "idle" : answer?.isError == true ? "needs_attention" : "response_received"
+        let (status, answer) = conversation.taskResult(running: state?.running == true)
         return .object(["conversation_id": .string(id.uuidString), "title": .string(conversation.title),
             "status": .string(status), "access": .string(hasAgentAccessSelection(conversation) ? "full_access" : "chat"),
             "project_path": conversation.workspacePath.map(JSONValue.string) ?? .null,
@@ -72,13 +71,11 @@ extension AppModel {
         case "task_status": return try liveVoiceTaskStatus(voiceConversationID(args))
         case "stop_task":
             let id = try voiceConversationID(args)
-            guard let state = executions[id], state.running, let request = state.requestID else {
+            guard let state = executions[id], let request = state.activeRunID else {
                 throw NativeError.message(L10n.text("У этой задачи нет активного запроса для остановки."))
             }
-            closeTaskUpdateQueue(execution: state); persist()
-            stopWorkspaceTools(for: state)
-            let result = try await state.client.request("cancel", ["request_id": .string(request)])
-            return .object(["status": .string("cancellation_requested"), "notice": result["notice"], "conversation_id": .string(id.uuidString)])
+            let notice = try await requestStop(state, run: request)
+            return .object(["status": .string("cancellation_requested"), "notice": notice, "conversation_id": .string(id.uuidString)])
         case "send_task_message":
             let id = try voiceConversationID(args)
             return try await sendLiveVoiceTaskMessage(args["text"].text, id: id, session: session)
@@ -121,22 +118,28 @@ extension AppModel {
               !historyPersistence.blocksSubmission, !store.writeBlocked else { throw NativeError.message(L10n.text("Сообщение пустое, слишком большое или история требует восстановления.")) }
         let state = execution(for: id)
         if state.running { return try enqueueVoiceTaskUpdate(text, execution: state) }
-        state.running = true
+        let launch = state.beginPreparation()
         do {
             try await prepareConversationAccount(state)
+            guard state.preparationID == launch, authorized() else { throw CancellationError() }
             let description = try await state.client.request("describe", ["text": .string(text)])
             guard !description["blocked"].flag, !description["operator"].flag, !description["requires_confirmation"].flag else {
                 throw NativeError.message(L10n.text("Команды изменения самого ядра выполняются через текстовый интерфейс с его подтверждениями."))
             }
-            guard authorized() else { throw CancellationError() }
+            guard state.preparationID == launch, authorized() else { throw CancellationError() }
             try await ensureAgentAccess(for: state)
             try Task.checkCancellation()
+            guard state.preparationID == launch else { throw CancellationError() }
             guard authorized(), cloudConsent, !operationBusy, conversations.contains(where: { $0.id == id && !$0.archived }) else {
                 throw NativeError.message(L10n.text("Условия запуска изменились. Задача не запускалась."))
             }
             let lastMessageBefore = conversations.first { $0.id == id }?.messages.last?.id
             Task { @MainActor in
-                guard authorized() else { state.running = false; return }
+                guard state.preparationID == launch, authorized(), cloudConsent, !operationBusy else {
+                    state.finishPreparation(launch)
+                    finished?(.object(["status": .string("needs_attention"), "answer": .string("")]))
+                    return
+                }
                 await perform(text, execution: state, confirmed: false, operatorInput: false, useDraft: false)
                 if var result = try? liveVoiceTaskStatus(id) {
                     if conversations.first(where: { $0.id == id })?.messages.last?.id == lastMessageBefore {
@@ -146,12 +149,24 @@ extension AppModel {
                 }
             }
             return .object(["status": .string("preparing"), "conversation_id": .string(id.uuidString)])
-        } catch { state.running = false; throw error }
+        } catch { state.finishPreparation(launch); throw error }
     }
 
     private func voiceConversationID(_ args: JSONValue) throws -> UUID {
         guard let id = UUID(uuidString: args["conversation_id"].text),
               conversations.contains(where: { $0.id == id && !$0.archived }) else { throw NativeError.message(L10n.text("Не найден точный диалог для этой команды.")) }
         return id
+    }
+}
+
+extension Conversation {
+    /// An interrupted user turn has no result, even if a previous turn succeeded.
+    func taskResult(running: Bool) -> (String, ChatMessage?) {
+        if running { return ("running", nil) }
+        guard let latest = messages.last(where: { ["user", "assistant", "report"].contains($0.role) }) else {
+            return ("idle", nil)
+        }
+        if latest.role == "user" { return ("needs_attention", nil) }
+        return (latest.isError ? "needs_attention" : "response_received", latest)
     }
 }

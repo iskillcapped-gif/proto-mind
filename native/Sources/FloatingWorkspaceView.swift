@@ -150,6 +150,7 @@ struct DesktopCoreView: View {
                         .frame(width: 26, height: 22).contentShape(Rectangle())
                 }.help(voice.inCall ? L10n.text("Управление разговором") : L10n.text("Начать голосовой разговор"))
                     .accessibilityLabel(L10n.text("Голос Proto-Mind"))
+                CoreTaskButton(app: app)
                 Button { desktop.restoreWindow() } label: {
                     Image(systemName: "arrow.up.left.and.arrow.down.right").frame(width: 26, height: 22).contentShape(Rectangle())
                 }.help(L10n.text("Обычное окно")).accessibilityLabel(L10n.text("Обычное окно"))

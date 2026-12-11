@@ -83,6 +83,63 @@ extension NativeChecks {
             let data = try await transport.request(endpoint: endpoint, path: "/v1/commands", token: token, body: MobileWire.encoder().encode(command))
             return try MobileWire.decoder().decode(MobileReceipt.self, from: data)
         }
+        let active = app.execution(for: a)
+        let slot = app.conversations.firstIndex { $0.id == a }!
+        let original = app.conversations[slot]
+        let largeText = String(repeating: "z", count: MobileWire.messageLimit - 1) + "👨‍👩‍👧‍👦" + "окончание"
+        let longRow = ChatMessage(role: "assistant", text: largeText)
+        app.conversations[slot].messages = [longRow]
+        let preview = try app.mobileTranscript(app.conversations[slot], before: nil).messages[0]
+        let partPath = "/v1/chats/\(a.uuidString)/messages/\(longRow.id.uuidString)?part="
+        let part = try MobileWire.decoder().decode(MobileMessagePart.self, from: await transport.request(
+            endpoint: endpoint, path: partPath + "1", token: token, body: nil))
+        try check(preview.truncated && preview.revision == part.revision && preview.text + part.text == largeText
+                  && part.text == "окончание" && !part.hasMore, "Read more returns the rest of a long response without splitting a grapheme")
+        refused = false
+        do { _ = try await transport.request(endpoint: endpoint, path: partPath + "2", token: token, body: nil) }
+        catch let error as RemoteHTTPError { refused = error.status == 400 }
+        try check(refused, "A part beyond the saved message cannot silently return an empty continuation")
+        app.conversations[slot] = original
+        app.conversations[slot].provider = "api"
+        app.setAPIWorkspaceTools(true, id: a)
+        active.running = true
+        active.requestID = "question-turn"
+        active.workspaceToolsAllowed = true
+        active.workspaceToolBinding = app.workspaceToolBinding(app.conversations[slot])
+        active.workspaceQuestions = (0..<3).map { WorkspaceAgentQuestion(requestID: "old", text: "Old \($0)", options: []) }
+        app.conversations[slot].workspaceQuestions = active.workspaceQuestions
+        let asked = try await app.executeWorkspaceTool("pm_ask_user", args: .object([
+            "question": .string("Which format?"), "options": .array([.string("Text"), .string("PDF")])
+        ]), state: active, request: "question-turn")
+        let pendingPage = try MobileWire.decoder().decode(MobileTranscript.self, from: await transport.request(
+            endpoint: endpoint, path: "/v1/chats/" + a.uuidString, token: token, body: nil))
+        let qid = UUID(uuidString: asked["question_id"].text)!
+        try check(pendingPage.questions?.map(\.id) == [qid] && pendingPage.questions?.first?.options == ["Text", "PDF"]
+                  && TaskCenterEntry.list(app).first?.phase == .question,
+                  "Three old questions do not block or leak into a new turn on the phone or cube")
+        let choice = MobileCommand(id: UUID(), conversationID: a, kind: .answer, text: "PDF",
+                                   expectedRunID: pendingPage.chat.runID, createdAt: Date(), questionID: qid)
+        let acceptedChoice = try await send(choice)
+        let duplicateChoice = try await send(choice)
+        try check(acceptedChoice.code == "answer_saved" && duplicateChoice == acceptedChoice
+                  && active.workspaceQuestions.last?.answer == "PDF" && active.currentQuestions.isEmpty
+                  && app.composer == "Keep the Mac draft" && app.messages.isEmpty,
+                  "One phone answer resolves only the specified question and replay returns its receipt")
+        let secondChoice = MobileCommand(id: UUID(), conversationID: a, kind: .answer, text: "Text",
+                                         expectedRunID: pendingPage.chat.runID, createdAt: Date(), questionID: qid)
+        let closed = try await send(secondChoice)
+        try check(closed.status == .rejected && closed.code == "question_closed" && active.workspaceQuestions.last?.answer == "PDF",
+                  "A second answer cannot overwrite an accepted choice")
+        active.requestID = "new-request"
+        refused = false
+        let late = MobileCommand(id: UUID(), conversationID: a, kind: .answer, text: "Late",
+                                 expectedRunID: pendingPage.chat.runID, createdAt: Date(), questionID: qid)
+        do { _ = try await send(late) } catch let error as RemoteHTTPError { refused = error.code == "task_changed" }
+        try check(refused && app.messages.isEmpty, "A stale phone answer never becomes a new request or steering message")
+        active.clearTurn()
+        active.workspaceQuestions = []
+        app.conversations[slot] = original
+        try check(app.persist(), "Restore the temporary chat after the mobile tool fixture")
         let first = MobileCommand(id: UUID(), conversationID: a, kind: .send, text: "Phone task A", expectedRunID: nil, createdAt: Date())
         let receipt = try await send(first)
         try check(receipt.status == .accepted && receipt.fingerprint == first.fingerprint, "Phone text is durably accepted through the shared task execution path")

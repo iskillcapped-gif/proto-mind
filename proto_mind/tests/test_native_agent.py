@@ -696,6 +696,31 @@ class CodexAgentAdapterTests(unittest.TestCase):
         self.assertEqual(self.events[-1]["receipt"]["items"][0]["status"], "unknown")
         self.assertIsNone(self.client.rpc)
 
+    def test_file_ledger_outlives_activity_window_without_retaining_diff(self):
+        for commands in (63, 64, 300):
+            run = agent.AgentRun(self.workspace, lambda _: None)
+            run.record({"id": "edit", "type": "fileChange", "changes": [
+                {"path": "proposal.md", "kind": {"type": "update"}, "diff": "@@ -1 +1 @@\n-private\n+changed"}]}, True)
+            for index in range(commands):
+                run.record({"id": f"cmd{index}", "type": "commandExecution", "command": "test"}, True)
+            run.finish("completed")
+            self.assertEqual(len(run.receipt["items"]), 64)
+            compact = run.receipt.get("early_file_changes", [])
+            self.assertNotIn("private", str(compact))
+            edits = [row for row in compact + run.receipt["items"] if row["kind"] == "fileChange"]
+            self.assertEqual(len(edits), 1)
+            self.assertEqual(edits[0]["file_changes"][0]["path"], "proposal.md")
+            if commands >= 64:
+                self.assertTrue(run.receipt["file_changes_complete"])
+
+    def test_file_ledger_indicates_overflow(self):
+        run = agent.AgentRun(self.workspace, lambda _: None)
+        for index in range(470):
+            run.record({"id": str(index), "type": "fileChange", "changes": [{"path": "a.md"}]}, True)
+        run.finish("completed")
+        self.assertFalse(run.receipt["file_changes_complete"])
+        self.assertLessEqual(len(run.receipt["early_file_changes"]), 400)
+
     def test_preview_bounds_escape_removal_and_action_limit(self):
         run = agent.AgentRun(self.workspace, lambda _: None)
         run.record({"id": "c", "type": "commandExecution", "command": "x" * 10000,

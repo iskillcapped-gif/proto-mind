@@ -255,6 +255,9 @@ private struct SidebarProjectHeading: View {
         HStack(spacing: 8) {
             Label(group.title, systemImage: "folder").lineLimit(1)
             Spacer(minLength: 0)
+            if let path = group.workspace, !app.showArchived {
+                ProjectLayoutButton(app: app, layouts: app.projectLayouts, path: path, hovered: hovered)
+            }
             Image(systemName: "line.3.horizontal").font(.system(size: 10))
                 .opacity(hovered ? 0.6 : 0)
         }.font(.system(size: 12)).foregroundStyle(.secondary)
@@ -276,6 +279,10 @@ private struct SidebarProjectHeading: View {
             .accessibilityAction(named: Text(L10n.pick("Переместить проект выше", "Move project up"))) { moveBy(-1) }
             .accessibilityAction(named: Text(L10n.pick("Переместить проект ниже", "Move project down"))) { moveBy(1) }
             .contextMenu {
+                if let path = group.workspace, !app.showArchived {
+                    ProjectLayoutCommands(app: app, layouts: app.projectLayouts, path: path)
+                    Divider()
+                }
                 Button(L10n.pick("Переместить выше", "Move up")) { moveBy(-1) }.disabled(neighbour(-1) == nil || app.operationBusy)
                 Button(L10n.pick("Переместить ниже", "Move down")) { moveBy(1) }.disabled(neighbour(1) == nil || app.operationBusy)
             }

@@ -109,6 +109,7 @@ struct SidebarView: View {
                         }
                     }.padding(.horizontal, 12)
                 }.frame(minHeight: 0, maxHeight: .infinity).padding(.bottom, 6)
+                ProjectLayoutStatus(layouts: model.projectLayouts)
                 Divider().padding(.horizontal, 17)
                 HStack(spacing: 2) {
                     SidebarMenuView(app: model, usage: model.codexUsage, client: model.serviceClient, openSettings: openSettings, columnWidth: max(1, geometry.size.width - 24))

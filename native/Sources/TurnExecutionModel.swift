@@ -33,10 +33,12 @@ extension AppModel {
         }
         guard beginPanelConversation(conversationID, text: text) else { return }
         let state = execution(for: conversationID)
-        state.running = true
+        let launch = state.beginPreparation()
         do {
             try await prepareConversationAccount(state)
+            guard state.preparationID == launch else { return }
             let description = try await state.client.request("describe", ["text": .string(text)])
+            guard state.preparationID == launch else { return }
             guard !description["blocked"].flag else { throw NativeError.message(description["notice"].text) }
             if description["operator"].flag && executions.values.contains(where: { $0 !== state && $0.running }) {
                 throw NativeError.message(L10n.text("Дождитесь завершения задач перед выполнением команды ядра."))
@@ -44,13 +46,16 @@ extension AppModel {
             if description["requires_confirmation"].flag {
                 let summary = description["steps"].items.map { L10n.format("\($0["command"].text)\nИзменяет: \($0["mutates"].text) · риск: \($0["risk"].text)") }.joined(separator: "\n\n")
                 pendingAction = PendingOperatorAction(text: text, conversationID: conversationID, summary: summary)
-                state.running = false
+                state.finishPreparation(launch)
                 return
             }
             if !description["operator"].flag { try await ensureAgentAccess(for: state) }
+            guard state.preparationID == launch else { return }
+            try Task.checkCancellation()
             await perform(text, execution: state, confirmed: false, operatorInput: description["operator"].flag)
         } catch {
-            state.running = false
+            guard state.preparationID == launch else { return }
+            state.finishPreparation(launch)
             if selectedID == conversationID { report(error) }
             else { append(ChatMessage(role: "report", text: error.localizedDescription, isError: true), to: conversationID); persist() }
         }
@@ -69,6 +74,7 @@ extension AppModel {
     }
 
     func perform(_ text: String, execution state: ConversationExecution, confirmed: Bool, operatorInput: Bool, useDraft: Bool = true) async {
+        let launch = state.takePreparation()
         let conversationID = state.conversationID
         guard let index = conversations.firstIndex(where: { $0.id == conversationID }) else { state.running = false; return }
         if conversations[index].provider == "claude", claudeAuthenticating {
@@ -118,7 +124,7 @@ extension AppModel {
         } else if useDraft && conversations[index].draft.trimmingCharacters(in: .whitespacesAndNewlines) == text {
             conversations[index].draft = ""; conversations[index].draftContinuation = nil
         }
-        state.workspaceQuestions = conversation.workspaceQuestions.filter { $0.answer == nil }
+        state.workspaceQuestions = conversation.workspaceQuestions
         state.workspaceCreatedTasks = []
         state.workspaceToolCalls = []; state.workspaceToolsAllowed = !operatorInput && (grant != nil || conversation.provider == "api" && apiWorkspaceToolsAllowed(conversation))
         state.workspaceToolBinding = workspaceToolBinding(conversation)
@@ -184,7 +190,7 @@ extension AppModel {
                 params["workspace_root"] = .string(root)
                 params["files"] = .array(files)
             }
-            let result = try await providerClient.request("process", params, onID: { state.requestID = $0 })
+            let result = try await providerClient.request("process", params, id: launch, onID: { state.requestID = $0 })
             if usePersona {
                 state.personaReceipt = try NativePersonaTurnReceipt(result["persona_activation"])
             } else if !result["persona_activation"].isNull {
@@ -305,6 +311,7 @@ extension AppModel {
         closeTaskUpdateQueue(execution: state)
         stopWorkspaceTools(for: state)
         state.clearTurn()
+        releaseIdleBridges()
         let saved = persist()
         telegram.taskEnded(app: self, id: conversationID, source: userMessage.id, saved: saved)
         if selectedID == conversationID {
@@ -319,11 +326,24 @@ extension AppModel {
     }
 
     func stop(conversationID: UUID) async {
-        guard let state = executions[conversationID], state.running, let request = state.requestID else { return }
-        stopWorkspaceTools(for: state)
-        closeTaskUpdateQueue(execution: state); persist()
-        do { state.status = try await state.client.request("cancel", ["request_id": .string(request)])["notice"].text }
-        catch { if selectedID == state.conversationID { report(error) } }
+        guard let state = executions[conversationID], let run = state.activeRunID else { return }
+        do { _ = try await requestStop(state, run: run) }
+        catch { if selectedID == conversationID && state.activeRunID == run { report(error) } }
     }
 
+    @discardableResult
+    func requestStop(_ state: ConversationExecution, run: String) async throws -> JSONValue {
+        guard executions[state.conversationID] === state, state.activeRunID == run else { throw CancellationError() }
+        if state.preparationID == run {
+            state.finishPreparation(run)
+            state.status = L10n.pick("Остановлено до отправки", "Stopped before sending")
+            return .string(state.status)
+        }
+        stopWorkspaceTools(for: state)
+        closeTaskUpdateQueue(execution: state)
+        persist()
+        let notice = try await state.client.request("cancel", ["request_id": .string(run)])["notice"]
+        if state.activeRunID == run { state.status = notice.text }
+        return notice
+    }
 }

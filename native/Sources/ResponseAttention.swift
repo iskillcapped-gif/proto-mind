@@ -26,7 +26,7 @@ final class ResponseAttention: ObservableObject {
     }
 
     func entry(for conversation: Conversation) -> Entry? {
-        guard let entry = entries[conversation.id], conversation.messages.contains(where: { $0.id == entry.messageID }) else { return nil }
+        guard let entry = entries[conversation.id], conversation.taskResult(running: false).1?.id == entry.messageID else { return nil }
         return entry
     }
 
@@ -60,7 +60,7 @@ extension AppModel {
             guard let chat = conversations.first(where: { $0.id == state.conversationID && !$0.archived }) else { return nil }
             return (chat, state)
         }.sorted { $0.0.updatedAt > $1.0.updatedAt }.flatMap { chat, state in
-            state.workspaceQuestions.filter { $0.requestID == state.requestID && $0.answer == nil }
+            state.currentQuestions
                 .map { PendingTaskQuestion(conversationID: chat.id, title: chat.displayTitle, question: $0) }
         }
     }

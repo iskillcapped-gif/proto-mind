@@ -4,6 +4,18 @@ Decision date: 2026-08-31. This is post-contest work for the operator's personal
 
 For the current priority map, see [Current Direction](PROTO_MIND_EVOLUTION_ROADMAP.md). This file preserves release contracts and historical evidence; a limitation or proposal in an older section is scoped to that release.
 
+## Parallel Tasks — Native 0.76.0
+
+- The list button below the cube opens Task center. It shows projects, models, live work, pending replies, scheduled continuations and unread results. Stop and quick answers use the original turn ID.
+- Stop during preparation prevents provider dispatch. Voice, Telegram, PM Remote and workspace tools show an interrupted user turn as needing attention. A running task no longer blocks project memory in another idle chat.
+- Claude Full Mac screen actions share a cancellable queue in this PM process. Changing the owner invalidates stale captures. A turn releases its own input and windows. OpenAI Computer Use runs separately.
+- Changing the Claude model, effort, authorization or observed account invalidates scheduled continuation. Old questions remain under Earlier questions. A new turn has its own allowance of three pending questions.
+- PM Remote 0.2.0 handles live workspace questions in shared chats and keeps the newest messages on long pages. The phone and Mac both check for an expired question. Read more loads successive parts of long messages and checks the text revision before joining them.
+- Optional per-project layouts restore the main chat, internal panels, companion placement, split and tab selection. Live tabs stay open. Missing or out-of-project files are skipped. Fresh browser tabs reopen the site origin, and new terminal tabs wait for Start shell. No command text or model requests are replayed.
+- Codex keeps compact file metadata beyond the latest 64 activities. Bridge writes leave the main actor. Idle archived connections close on archive, and background connections have a small warm pool and a ten-minute idle timeout. Compact settings keep the selected section in view.
+
+Verification on 2026-12-12 covered 2,448 Python tests, 2,208 Native checks and five iOS simulator tests. One iPhone file-protection test needs a physical device. The installed signed Mac app opened a window and connected to the bridge on a disposable profile. The input queue used simulated events. In a separate 20-process fixture, three idle connections remained warm and archiving those chats released all three while the active connection stayed open.
+
 ## Working Across Projects — Native 0.75.12
 
 - Claude’s continuation timer binds to the interrupted chat, its report and the project folder, including a chat without a folder. Changing projects cancels the timer. Returning to the original project requires another click.

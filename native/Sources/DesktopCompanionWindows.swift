@@ -480,3 +480,39 @@ private final class DesktopCompanionDelegate: NSObject, NSWindowDelegate {
     func windowDidResize(_ notification: Notification) { owner?.surfaceMoved(id, resized: true) }
     func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize { owner?.constrainResize(id, size: frameSize) ?? frameSize }
 }
+
+extension DesktopCompanionWindows {
+    struct Placement: Codable, Equatable {
+        let visible, docked, expanded: Bool
+        let width: CGFloat
+        let compact, large: NSRect?
+    }
+
+    var placements: [Placement] {
+        surfaces.map { Placement(visible: $0.visible, docked: $0.docked, expanded: $0.expanded,
+                                 width: $0.width, compact: $0.compactFrame, large: $0.expandedFrame) }
+    }
+
+    func applyPlacements(_ placements: [Placement], fraction: CGFloat) {
+        guard placements.count == surfaces.count else { return }
+        func valid(_ frame: NSRect?) -> NSRect? {
+            guard let frame, [frame.minX, frame.minY, frame.width, frame.height].allSatisfy(\.isFinite),
+                  frame.width >= 1, frame.height >= 1 else { return nil }
+            return frame
+        }
+        for (item, position) in zip(surfaces, placements) {
+            item.visible = position.visible
+            item.docked = position.docked
+            item.expanded = position.visible && position.expanded
+            item.panel.expanded = item.expanded
+            item.dragging = false
+            item.dockingSuggested = false
+            item.width = min(1800, max(280, position.width))
+            item.compactFrame = valid(position.compact)
+            item.expandedFrame = valid(position.large)
+            if !item.visible { updateHover(item.id, inside: false) }
+            save(item)
+        }
+        setTopFraction(fraction)
+    }
+}
