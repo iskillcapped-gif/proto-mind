@@ -36,6 +36,19 @@ ID-signed and notarized release is a separate distribution step. This beta has
 been checked locally with a disposable profile; a second-Mac trial is still
 pending.
 
+## Working in several chats
+
+Hover over the cube and click the list button to open Task center. Choose a
+reply to a pending question, open its chat, or stop an individual turn. Stopping
+a task leaves any changes already made in place. The Mac input queue covers
+Claude screen actions within this copy of Proto-Mind. Coordinate other apps
+and Codex screen control separately.
+
+Hover over the active project folder in the sidebar to save a window layout.
+Click its colored icon to restore the layout. Right-click the folder to update
+or forget it. New browser tabs reopen the site origin without paths or query
+parameters. A restored terminal needs an explicit click on **Start shell**.
+
 ## Browser material and results
 
 Open a page in a panel, optionally select a passage, then choose **Use in a task**.
@@ -62,16 +75,16 @@ no account, API key or pre-generated answer.
   the conversation. API/local routes do not inherit those screen tools.
 - **Claude:** uses the unmodified Claude Code sign-in and the account's available
   models and usage limits. PM supports one Claude login; multiple ChatGPT
-  accounts remain independent. See [Claude setup](https://github.com/iskillcapped-gif/proto-mind/blob/v0.75.12-beta/CLAUDE_CONNECTION.md).
+  accounts remain independent. See [Claude setup](https://github.com/iskillcapped-gif/proto-mind/blob/v0.76.0-beta/CLAUDE_CONNECTION.md).
 - **Connected tools:** add your own MCP connections in Settings → Connections.
   Enabled services can perform actions on your behalf in authorized tasks.
 - **Saved attachments:** Library → Images / Files keeps copies of sent pictures,
   PDFs and project text files until you delete them. Picture previews support
   zooming. These copies are outside the private-backup scope.
-- **iPhone preview:** the optional PM Remote connection starts off. The separate
+- **iPhone preview:** the optional PM Remote connection starts off. PM Remote 0.2.0 supports replies to active questions in shared chats. The separate
   iOS project needs Xcode installation and private Tailscale pairing; no iPhone
   app is included in this DMG or published on the App Store. Physical-phone
-  verification is still pending. See [PM Remote setup](https://github.com/iskillcapped-gif/proto-mind/blob/v0.75.12-beta/ios/README.md).
+  verification is still pending. See [PM Remote setup](https://github.com/iskillcapped-gif/proto-mind/blob/v0.76.0-beta/ios/README.md).
 - **GitHub:** connect your own account in Settings → Connections. GitHub CLI
   (`gh`) is currently a separate prerequisite; follow the connection screen.
 - **Local models:** install and run Ollama separately, then select it in
