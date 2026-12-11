@@ -97,4 +97,4 @@ this repository.
 References: [Apple Developer ID](https://developer.apple.com/developer-id/),
 [notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow),
 [Python standalone distributions](https://github.com/astral-sh/python-build-standalone),
-[Codex release](https://github.com/openai/codex/releases/tag/rust-v0.169.0).
+[Codex release](https://github.com/openai/codex/releases/tag/rust-v0.177.1).
