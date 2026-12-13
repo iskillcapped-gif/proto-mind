@@ -110,14 +110,21 @@ extension AppModel {
     }
 
     /// Voice and paired remote input use the same execution and never consume an editor draft.
-    func sendExternalTaskMessage(_ supplied: String, id: UUID,
+    func sendExternalTaskMessage(_ supplied: String, id: UUID, macVoice: Bool = false,
                                  authorized: @escaping () -> Bool = { true },
                                  finished: ((JSONValue) -> Void)? = nil) async throws -> JSONValue {
         let text = supplied.trimmingCharacters(in: .whitespacesAndNewlines)
         guard authorized(), !text.isEmpty, text.unicodeScalars.count <= 20_000, !text.contains("\0"),
               !historyPersistence.blocksSubmission, !store.writeBlocked else { throw NativeError.message(L10n.text("Сообщение пустое, слишком большое или история требует восстановления.")) }
         let state = execution(for: id)
-        if state.running { return try enqueueVoiceTaskUpdate(text, execution: state) }
+        if state.running {
+            guard !macVoice else { throw NativeError.message(L10n.pick("Этот чат уже занят.", "This chat is already busy.")) }
+            return try enqueueVoiceTaskUpdate(text, execution: state)
+        }
+        func permitted() -> Bool {
+            guard authorized(), !operationBusy, let chat = conversations.first(where: { $0.id == id && !$0.archived }) else { return false }
+            return cloudConsent || (macVoice && (chat.provider == "ollama" || chat.provider == "mock"))
+        }
         let launch = state.beginPreparation()
         do {
             try await prepareConversationAccount(state)
@@ -130,12 +137,12 @@ extension AppModel {
             try await ensureAgentAccess(for: state)
             try Task.checkCancellation()
             guard state.preparationID == launch else { throw CancellationError() }
-            guard authorized(), cloudConsent, !operationBusy, conversations.contains(where: { $0.id == id && !$0.archived }) else {
+            guard permitted() else {
                 throw NativeError.message(L10n.text("Условия запуска изменились. Задача не запускалась."))
             }
             let lastMessageBefore = conversations.first { $0.id == id }?.messages.last?.id
             Task { @MainActor in
-                guard state.preparationID == launch, authorized(), cloudConsent, !operationBusy else {
+                guard state.preparationID == launch, permitted() else {
                     state.finishPreparation(launch)
                     finished?(.object(["status": .string("needs_attention"), "answer": .string("")]))
                     return
@@ -146,6 +153,8 @@ extension AppModel {
                         result = .object(["status": .string("needs_attention"), "answer": .string(L10n.text("Запрос не удалось сохранить или запустить. Проверьте сообщение об ошибке в приложении."))])
                     }
                     finished?(result)
+                } else {
+                    finished?(.object(["status": .string("needs_attention"), "answer": .string("")]))
                 }
             }
             return .object(["status": .string("preparing"), "conversation_id": .string(id.uuidString)])

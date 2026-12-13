@@ -1,5 +1,14 @@
 import AppKit
+import SwiftUI
 import WebKit
+
+/// Exercise the actual address field without making any web requests.
+@MainActor
+private final class AddressNavigationSink: NSObject, WKNavigationDelegate {
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
+        .cancel
+    }
+}
 
 extension NativeChecks {
     @MainActor
@@ -33,6 +42,7 @@ extension NativeChecks {
         })
         let app = AppModel(configuration: configuration, historyStore: store)
         defer { app.shutdown() }
+        try await addressKeyboard(app: app)
         app.setProvider("mock"); app.setComposer("Existing main draft")
         let main = app.selectedID!
         app.newPanelConversation(in: app.workspacePanels.lower)
@@ -120,6 +130,49 @@ extension NativeChecks {
                   "Failed browser draft persistence keeps the local text and blocks sending instead of losing it")
         rejectWrite = false
         try check(app.retryHistorySave(), "Browser draft recovery succeeds without dispatching another task")
+    }
+
+    @MainActor
+    private static func addressKeyboard(app: AppModel) async throws {
+        let tab = NativeBrowserTab(), sink = AddressNavigationSink()
+        tab.webView.navigationDelegate = sink
+        let site = URL(string: "https://local-fixture.example.invalid")!
+        app.browserSites.visited(site.appendingPathComponent("not-a-suggestion"))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 340, height: 280),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer {
+            window.contentView = nil
+            window.close()
+            tab.close()
+            app.browserSites.clear()
+            withExtendedLifetime(sink) {}
+        }
+        let host = NSHostingView(rootView: BrowserView(browser: tab, app: app).frame(width: 340, height: 280))
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        func editableField(_ view: NSView) -> NSTextField? {
+            if let field = view as? NSTextField, field.isEditable { return field }
+            for child in view.subviews { if let field = editableField(child) { return field } }
+            return nil
+        }
+        guard let field = editableField(host), window.makeFirstResponder(field) else {
+            throw NativeError.message("Missing address field")
+        }
+        try await awaitBrowser { field.currentEditor() != nil }
+        guard let editor = field.currentEditor() as? NSTextView else { throw NativeError.message("Missing address editor") }
+        editor.insertText("local", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+        try await Task.sleep(for: .milliseconds(100))
+        try check(field.stringValue == "local" && tab.startURL == nil, "Typing suggestions does not navigate")
+        for (key, code) in [("\u{f701}", UInt16(125)), ("\r", 36)] {
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero,
+                modifierFlags: code == 36 ? [] : [.function, .numericPad], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, characters: key, charactersIgnoringModifiers: key,
+                isARepeat: false, keyCode: code) else { throw NativeError.message("Missing key event") }
+            window.sendEvent(event)
+            try await Task.sleep(for: .milliseconds(80))
+        }
+        try check(tab.startURL == site, "Return keeps the arrow-key selection through duplicate AppKit editor writes")
     }
 
     @MainActor

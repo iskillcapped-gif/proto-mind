@@ -191,22 +191,14 @@ extension View {
             titleVisibility: Visibility = .visible, @ViewBuilder actions: @escaping () -> Actions,
             @ViewBuilder message: @escaping () -> Message) -> some View {
         workspaceSheet(isPresented: isPresented) {
-            VStack(alignment: .leading, spacing: 22) {
-                Text(title).font(.title2.weight(.semibold))
-                message().foregroundStyle(.secondary)
-                HStack(spacing: 12) { actions() }.buttonStyle(.bordered).controlSize(.large)
-            }.padding(26).workspacePageSize(width: 550)
+            WorkspacePrompt(title: title, symbol: "questionmark.circle") { message() } actions: { actions() }
         }
     }
     func workspaceAlert<Value, Actions: View, Message: View>(_ title: String, isPresented: Binding<Bool>, presenting value: Value?,
             @ViewBuilder actions: @escaping (Value) -> Actions, @ViewBuilder message: @escaping (Value) -> Message) -> some View {
         workspaceSheet(isPresented: isPresented) {
             if let value {
-                VStack(alignment: .leading, spacing: 22) {
-                    Text(title).font(.title2.weight(.semibold))
-                    message(value).foregroundStyle(.secondary)
-                    HStack(spacing: 12) { actions(value) }.buttonStyle(.bordered).controlSize(.large)
-                }.padding(26).workspacePageSize(width: 550)
+                WorkspacePrompt(title: title, symbol: "exclamationmark.triangle") { message(value) } actions: { actions(value) }
             }
         }
     }
@@ -273,13 +265,40 @@ private struct WorkspaceItemSheetModifier<Item: Identifiable, Page: View>: ViewM
     }
 }
 
+struct WorkspacePrompt<Message: View, Actions: View>: View {
+    let title: String
+    let symbol: String
+    @ViewBuilder var message: () -> Message
+    @ViewBuilder var actions: () -> Actions
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 17) {
+            PanelHeading(title: title, symbol: symbol)
+            message().font(.system(size: 14)).foregroundStyle(NativeTheme.responseText)
+                .lineSpacing(4).fixedSize(horizontal: false, vertical: true)
+            Divider().opacity(0.55)
+            PanelWrap(spacing: 10, trailing: true) { actions() }.buttonStyle(PanelActionStyle())
+        }.padding(24).workspacePageSize(width: 550)
+    }
+}
+
 private struct WorkspacePageSize: ViewModifier {
     @Environment(\.workspaceInline) private var inline
     let width: CGFloat
     let height: CGFloat?
     @ViewBuilder func body(content: Content) -> some View {
         if inline {
-            if height == nil { ScrollView { content.frame(maxWidth: .infinity, alignment: .topLeading) } }
+            if height == nil {
+                GeometryReader { bounds in
+                    ScrollView {
+                        content.frame(maxWidth: width, alignment: .leading)
+                            .background(PanelDesign.fill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(PanelDesign.border).allowsHitTesting(false))
+                            .padding(bounds.size.width < 440 ? 8 : 22)
+                            .frame(maxWidth: .infinity, minHeight: bounds.size.height)
+                    }.scrollBounceBehavior(.basedOnSize)
+                }
+            }
             else { content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading) }
         } else { content.frame(width: width, height: height) }
     }
@@ -317,10 +336,16 @@ struct WorkspacePresentationHost<Content: View>: View {
                     HStack {
                         Button { presentations.dismissTop() } label: {
                             Label(presentations.pages.count == 1 ? backTitle : L10n.pick("Назад", "Back"), systemImage: "chevron.left")
+                                .font(.system(size: 13, weight: .medium)).padding(.horizontal, 9)
                         }.buttonStyle(.nativeHover).disabled(presentations.locked)
                         Spacer()
-                    }.font(.system(size: 12)).foregroundStyle(.secondary).padding(.horizontal, 20).padding(.vertical, 12)
-                    Divider().opacity(0.4)
+                        if !presentations.locked {
+                            Text("Esc").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                                .padding(.horizontal, 6).padding(.vertical, 3).background(PanelDesign.fill, in: RoundedRectangle(cornerRadius: 5))
+                                .accessibilityHidden(true)
+                        }
+                    }.padding(.horizontal, 12).padding(.vertical, 7)
+                    Divider().opacity(0.55)
                     page.content
                         .environment(\.workspacePresentations, presentations)
                         .environment(\.workspaceChromeVisible, true)
@@ -340,8 +365,9 @@ struct WorkspacePresentationHost<Content: View>: View {
 }
 
 extension AppModel {
-    func openSettings(in source: WorkspacePresentations? = nil) {
+    func openSettings(in source: WorkspacePresentations? = nil, conversationID: UUID? = nil) {
         guard !presentations.locked else { return }
+        settingsConversationID = conversationID
         presentations.prepare("settings", in: source ?? presentations.currentDestination)
         showSettings = true
     }

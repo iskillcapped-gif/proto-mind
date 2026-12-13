@@ -53,6 +53,14 @@ struct ConversationComposerContext {
         }
         return nil
     }
+    func setProvider(_ value: String) {
+        guard let id else { return }
+        if id == app.selectedID { app.setProvider(value) } else { app.configureConversation(id, provider: value) }
+    }
+    func resetSelection() {
+        guard let id, conversation?.provider == "codex" else { return }
+        if id == app.selectedID { app.resetCodexSelection() } else { app.configureConversation(id, model: "", effort: "") }
+    }
     func setModel(_ value: String) {
         guard let id else { return }
         if id == app.selectedID { app.setModel(value) } else { app.configureConversation(id, model: value) }

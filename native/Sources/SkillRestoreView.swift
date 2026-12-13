@@ -7,16 +7,13 @@ struct SkillRestoreView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Image(systemName: "arrow.uturn.backward.circle").font(.title2)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(L10n.text("Восстановление навыка")).font(.title2.weight(.semibold))
-                    Text(L10n.text("Возврат доступности, не запуск и не доказательство качества")).font(.caption).foregroundStyle(.secondary)
-                }
+                PanelHeading(title: L10n.pick("Восстановление навыка", "Restore a skill"), symbol: "arrow.uturn.backward.circle",
+                             subtitle: L10n.pick("Навык снова станет доступным для выбора.", "The skill will become available for selection again."), compact: true)
                 Spacer()
                 if model.loading || model.committing { ProgressView().controlSize(.small) }
-                Button { Task { await model.refresh() } } label: { Image(systemName: "arrow.clockwise") }.disabled(model.locked).help(L10n.text("Обновить и сбросить подтверждение"))
-                Button { model.close() } label: { Image(systemName: "xmark") }.disabled(model.committing).keyboardShortcut(.cancelAction)
-            }.padding(22)
+                Button { Task { await model.refresh() } } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.nativeHover).accessibilityLabel(L10n.text("Обновить")).disabled(model.locked).help(L10n.text("Обновить и сбросить подтверждение"))
+                PanelDismissButton { model.close() }.disabled(model.committing).keyboardShortcut(.cancelAction)
+            }.buttonStyle(.nativeHover).padding(.horizontal, 20).padding(.vertical, 16)
             Divider()
             ScrollViewReader { scroll in
                 ScrollView {
@@ -77,5 +74,5 @@ struct SkillRestoreView: View {
     }
 }
 private extension View {
-    func restoreCard() -> some View { padding(16).frame(maxWidth: .infinity, alignment: .leading).background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12)) }
+    func restoreCard() -> some View { frame(maxWidth: .infinity, alignment: .leading).panelCard(padding: 16) }
 }

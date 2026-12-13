@@ -7,6 +7,8 @@ import re
 import time
 from uuid import uuid4
 
+from proto_mind.native_file_changes import diff_line_counts
+
 ERROR_CODES = {"authentication_failed", "billing_error", "rate_limit", "invalid_request", "server_error"}
 MAX_UPDATE_LINE = 16 * 1024 * 1024
 
@@ -147,12 +149,35 @@ def edit_counts(result):
     return sum(line.startswith("+") for line in lines), sum(line.startswith("-") for line in lines)
 
 
+def _edit_preview(result):
+    """Prefer observed hunks to Edit's input and Write's replacement text."""
+    hunks = result.get("structuredPatch")
+    if not hunks and result.get("type") == "create" and isinstance(result.get("content"), str):
+        lines = result["content"].splitlines()
+        return "@@ -0,0 +1,%d @@\n" % len(lines) + "\n".join("+" + line for line in lines)
+    sections = []
+    for hunk in hunks:
+        if not isinstance(hunk, dict) or not isinstance(hunk.get("lines"), list):
+            return None
+        bounds = [hunk.get(k) for k in ("oldStart", "oldLines", "newStart", "newLines")]
+        if not all(type(n) is int and n >= 0 for n in bounds) or not all(isinstance(line, str) for line in hunk["lines"]):
+            return None
+        header = "@@ -%d,%d +%d,%d @@" % tuple(bounds)
+        sections.append("\n".join([header, *hunk["lines"]]))
+    text = "\n".join(sections)
+    return text if diff_line_counts(text) is not None else None
+
+
 def tool_finished(row, content, is_error, duration_ms, structured=None):
     """The same row after its result: status, duration and a bounded result preview."""
     row = {**row, "status": "failed" if is_error else "completed", "duration_ms": max(0, int(duration_ms))}
     result = tool_result_text(content)
     counts = edit_counts(structured) if row.get("kind") == "fileChange" and not is_error else None
-    if counts and len(row.get("file_changes") or []) == 1:
+    changes = row.get("file_changes") or []
+    if counts and len(changes) == 1 and structured.get("filePath", changes[0]["path"]) == changes[0]["path"]:
+        patch = _edit_preview(structured)
+        if patch:
+            row["diff_preview"] = preview(patch, 3000)
         # The arguments only estimate an edit (a rewrite does not say what it replaced); the patch is exact.
         row["file_changes"] = [{**row["file_changes"][0], "additions": counts[0], "deletions": counts[1]}]
     if row.get("kind") == "commandExecution":

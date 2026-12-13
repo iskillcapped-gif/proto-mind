@@ -83,14 +83,14 @@ struct WorkspaceTerminalView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Circle().fill(terminal.running ? Color.green : .secondary).frame(width: 5, height: 5)
-                Text(terminal.directory.lastPathComponent).lineLimit(1).help(terminal.directory.path)
+                Image(systemName: "terminal").foregroundStyle(terminal.running ? PanelDesign.tint : .secondary)
+                    .accessibilityLabel(terminal.running ? L10n.pick("Оболочка запущена", "Shell running") : L10n.text("Терминал"))
+                Text(terminal.directory.lastPathComponent).font(.system(size: 12, weight: .medium, design: .monospaced)).lineLimit(1).truncationMode(.middle).help(terminal.directory.path)
                 Spacer()
                 if !terminal.started {
-                    Button(L10n.pick("Запустить оболочку", "Start shell")) { terminal.start() }.buttonStyle(.bordered)
+                    Button(L10n.pick("Запустить оболочку", "Start shell")) { terminal.start() }.buttonStyle(PanelActionStyle())
                 } else if !terminal.running { Text(terminal.exitCode.map { L10n.format("Завершено · \($0)") } ?? L10n.text("Завершено")) }
-            }.font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 12).padding(.vertical, 8)
-                .workspacePanelHeader()
+            }.foregroundStyle(.secondary).panelToolbar()
             TerminalSurface(terminal: terminal).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }

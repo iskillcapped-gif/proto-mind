@@ -39,7 +39,7 @@ struct NativeAutoSkillsReport: Equatable {
               case .bool(let attempted) = value["selector_attempted"],
               Self.plain(value["selector_model"], limit: 160, empty: true),
               Self.plain(value["selector_effort"], limit: 20, empty: true),
-              ["", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"].contains(value["selector_effort"].text),
+              value["selector_effort"].text.isEmpty || CodexReasoningEffort(rawValue: value["selector_effort"].text) != nil,
               Self.plain(value["reason"], limit: 600),
               case .array(let selected) = value["selected"], selected.count <= 2, selected.count <= value["catalog_count"].integer,
               case .array(let checks) = value["suggested_checks"], checks.count <= 4,

@@ -15,15 +15,15 @@ struct LearningReviewView: View {
                     Task { await model.refreshMemoryWorkshop() }
                 } label: { Image(systemName: "chevron.left") }.disabled(locked)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(L10n.text("Разбор урока")).font(.title2.weight(.semibold))
+                    PanelHeading(title: L10n.text("Разбор урока"), symbol: "lightbulb", compact: true)
                     Text(L10n.text("Решение → предложение → одна проверенная запись"))
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 if model.loadingLearningReview || model.committingLearningReview { ProgressView().controlSize(.small) }
-                Button { Task { await model.refreshLearningReview() } } label: { Image(systemName: "arrow.clockwise") }
+                Button { Task { await model.refreshLearningReview() } } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.nativeHover).accessibilityLabel(L10n.text("Обновить"))
                     .disabled(locked).help(L10n.text("Перечитать evidence и сбросить старое подтверждение"))
-                Button { model.showMemoryWorkshop = false } label: { Image(systemName: "xmark") }
+                PanelDismissButton { model.showMemoryWorkshop = false }
                     .disabled(model.committingLearningReview).keyboardShortcut(.cancelAction)
             }.padding(22)
             Divider()

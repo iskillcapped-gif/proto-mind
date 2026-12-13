@@ -80,7 +80,7 @@ extension AppModel {
         guard !operationBusy, !isRunning(id), let index = conversations.firstIndex(where: { $0.id == id }),
               !conversations[index].archived else { return }
         if let provider, provider != conversations[index].provider {
-            guard ["codex", "ollama", "mock", "claude"].contains(provider) else { return }
+            guard ["codex", "ollama", "mock", "claude", "api"].contains(provider) else { return }
             discardAgentGrants(for: id)
             limitContinuations.cancel(id)
             conversations[index].provider = provider
@@ -118,6 +118,7 @@ extension AppModel {
         let picker = NSOpenPanel()
         picker.canChooseDirectories = true; picker.canChooseFiles = false; picker.allowsMultipleSelection = false
         picker.prompt = L10n.text("Выбрать папку")
+        picker.directoryURL = original.workspacePath.map { URL(fileURLWithPath: $0) }
         presentFilePicker(picker, in: panel?.presentations) { [weak self] response in
             guard response == .OK, let url = picker.url, let self else { return }
             Task {

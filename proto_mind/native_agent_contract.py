@@ -12,11 +12,12 @@ from proto_mind.native_computer_use import COMPUTER_USE_TOOLS, REQUIRED_COMPUTER
 SCHEMA = "proto_mind.native_agent_contract.v2"
 WORKSPACE_SCHEMA = "proto_mind.native_agent_contract.v3"
 WORKSPACE_CAPABILITIES = ["tasks", "questions", "browser", "project_memory", "documents", "mcp", "worktrees"]
+_MEDIA_SCOPES = ((), ("pm_clip_frame",), ("pm_record_replay",), ("pm_clip_frame", "pm_record_replay"))
 LEGACY_SCHEMA = "proto_mind.native_agent_contract.v1"
 PROVIDER = "codex_subscription"
 ACCESS_MODE = "full_access"
 MAX_RETAINED_ITEMS = 64
-ALLOWED_EFFORTS = {"", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
+ALLOWED_EFFORTS = frozenset({"", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"})
 STOP_CONDITIONS = (
     "operator_stop",
     "provider_failure",
@@ -62,7 +63,8 @@ def _criteria_digest(criteria: list[str]) -> str:
 
 
 def build_agent_contract(workspace: Path, *, model: str, reasoning_effort: str,
-                         computer_use: bool, criteria: list[str] | None = None, version: int = 2) -> dict:
+                         computer_use: bool, criteria: list[str] | None = None, version: int = 2,
+                         media_tools: tuple[str, ...] = ()) -> dict:
     """Freeze authority, budgets and success semantics before provider startup."""
     requested_contract_version({"agent_contract_version": version})
     root = Path(workspace).resolve(strict=True)
@@ -110,8 +112,12 @@ def build_agent_contract(workspace: Path, *, model: str, reasoning_effort: str,
         },
         "stop_conditions": list(LEGACY_STOP_CONDITIONS if version == 1 else STOP_CONDITIONS),
     }
+    if media_tools not in _MEDIA_SCOPES or (media_tools and version != 3):
+        raise AgentContractError("Invalid media tool scope.")
     if version == 3:
         contract["tools"]["workspace"] = {"version": 1, "capabilities": list(WORKSPACE_CAPABILITIES)}
+        if media_tools:
+            contract["tools"]["workspace"]["media"] = list(media_tools)
     validate_agent_contract(contract)
     return contract
 
@@ -152,7 +158,11 @@ def validate_agent_contract(contract: object) -> dict:
     }
     if contract["schema"] == WORKSPACE_SCHEMA:
         tool_keys.add("workspace")
-        if tools.get("workspace") != {"version": 1, "capabilities": WORKSPACE_CAPABILITIES}:
+        # Preserve previously frozen v3 contracts byte for byte. A media turn
+        # must declare its precise, bounded subset in addition to the base list.
+        if not any(tools.get("workspace") == {"version": 1, "capabilities": WORKSPACE_CAPABILITIES,
+                                               **({"media": list(media)} if media else {})}
+                   for media in _MEDIA_SCOPES):
             raise AgentContractError("Native workspace tool authority drifted.")
     if not isinstance(tools, dict) or set(tools) != tool_keys:
         raise AgentContractError("Native agent tool contract is invalid.")

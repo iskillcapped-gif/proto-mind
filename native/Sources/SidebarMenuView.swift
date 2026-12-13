@@ -111,16 +111,16 @@ struct SidebarMenuView: View {
             : usage.summaryError != nil || usage.displaySnapshot?.limitsAreStale(at: date) != false
     }
 
-    private var menuContent: some View {
+    var menuContent: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 9) {
                 SubscriptionProviderPicker(provider: Binding(get: { provider }, set: { chosenProvider = $0 }))
                 HStack {
                     Text(isClaude ? "Claude" : "Codex").font(.system(size: 12, weight: .medium))
                     Spacer()
-                    Text(L10n.text("Осталось")).font(.system(size: 10)).foregroundStyle(.secondary)
+                    Text(L10n.text("Осталось")).font(.system(size: 11)).foregroundStyle(.secondary)
                 }
-                Text(isClaude ? [claude.snapshot?.email ?? "", claude.snapshot?.plan.capitalized ?? ""].filter { !$0.isEmpty }.joined(separator: " · ") : app.selectedCodexAccount.label).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(2)
+                Text(isClaude ? [claude.snapshot?.email ?? "", claude.snapshot?.plan.capitalized ?? ""].filter { !$0.isEmpty }.joined(separator: " · ") : app.selectedCodexAccount.label).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
                 if windows.isEmpty {
                     Text((isClaude ? claude.refreshing : usage.refreshingLimits) ? L10n.text("Обновляю…") : L10n.text("Данные пока недоступны"))
                         .font(.system(size: 12)).foregroundStyle(.secondary)
@@ -130,26 +130,26 @@ struct SidebarMenuView: View {
                             HStack {
                                 Text(window.title).foregroundStyle(.secondary)
                                 Spacer()
-                                Text(window.label).monospacedDigit()
+                                Text(window.label).fontWeight(.semibold).monospacedDigit()
                             }.font(.system(size: 12))
                             if let remaining = window.remaining {
                                 GeometryReader { geometry in
                                     Capsule().fill(Color.primary.opacity(0.08))
                                         .overlay(alignment: .leading) {
-                                            Capsule().fill(remaining <= 10 ? Color.orange : Color.primary.opacity(0.55))
-                                                .frame(width: geometry.size.width * remaining / 100)
+                                            Capsule().fill(remaining <= 10 ? Color.orange : PanelDesign.tint)
+                                                .frame(width: geometry.size.width * min(100, max(0, remaining)) / 100)
                                         }
-                                }.frame(height: 4)
+                                }.frame(height: 5)
                             }
                             if let reset = window.resetsAt, let spoken = QuotaResetTime.spoken(until: reset, now: Date()) {
                                 Text(L10n.pick("Обновится через ", "Renews in ") + spoken)
-                                    .font(.system(size: 10)).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                                    .font(.system(size: 11)).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                             }
                         }.accessibilityElement(children: .combine)
                     }
                 }
                 if stale(at: Date()), !windows.isEmpty {
-                    Label(L10n.text("Данные устарели"), systemImage: "clock").font(.system(size: 10)).foregroundStyle(.secondary)
+                    Label(L10n.text("Данные устарели"), systemImage: "clock").font(.system(size: 11)).foregroundStyle(.secondary)
                 }
             }.padding(.horizontal, 13).padding(.vertical, 11)
             Divider().padding(.horizontal, 10)
@@ -167,7 +167,7 @@ struct SidebarMenuView: View {
                     open = false
                     Task { @MainActor in await Task.yield(); app.desktop.toggleMode() }
                 }
-            }.padding(4)
+            }.padding(7)
         }
     }
 }

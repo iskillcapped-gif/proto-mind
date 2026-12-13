@@ -138,7 +138,7 @@ extension NativeChecks {
     }
 
     @MainActor
-    private static func awaitVoiceCondition(_ condition: () -> Bool) async throws {
+    static func awaitVoiceCondition(_ condition: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(20)
         while !condition(), Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
         guard condition() else { throw NativeError.message("Voice fixture did not reach the expected task boundary") }

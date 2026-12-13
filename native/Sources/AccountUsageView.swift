@@ -8,12 +8,12 @@ struct SubscriptionProviderPicker: View {
                 Button { provider = value } label: {
                     Text(value == "codex" ? "Codex" : "Claude").font(.system(size: 12, weight: .medium))
                         .frame(maxWidth: .infinity).padding(.vertical, 8)
-                        .background(provider == value ? NativeTheme.selection : .clear, in: RoundedRectangle(cornerRadius: 8))
+                        .background(provider == value ? NativeTheme.canvas : .clear, in: RoundedRectangle(cornerRadius: 8))
                         .contentShape(Rectangle())
-                }.buttonStyle(.plain).foregroundStyle(provider == value ? .primary : .secondary)
+                }.buttonStyle(.nativeHover).foregroundStyle(provider == value ? .primary : .secondary)
                     .accessibilityAddTraits(provider == value ? .isSelected : [])
             }
-        }.padding(4).background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 11))
+        }.padding(3).background(PanelDesign.fill, in: RoundedRectangle(cornerRadius: 11))
     }
 }
 
@@ -27,9 +27,9 @@ struct AccountUsageView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text(L10n.text("Лимиты")).font(.system(size: 22, weight: .semibold))
+                PanelHeading(title: L10n.text("Лимиты"), symbol: "gauge.with.dots.needle.50percent")
                 Spacer()
-                Button { app.showCodexUsage = false } label: { Image(systemName: "xmark") }
+                PanelDismissButton { app.showCodexUsage = false }
                     .keyboardShortcut(.cancelAction).disabled(usage.resetting)
             }
             SubscriptionProviderPicker(provider: $provider).disabled(usage.resetting)
@@ -63,14 +63,14 @@ struct ClaudeUsageView: View {
                                     Text(L10n.pick("Осталось \(window.remainingLabel)", "\(window.remainingLabel) remaining")).monospacedDigit()
                                 }.font(.callout)
                                 if let remaining = window.remainingPercent {
-                                    ProgressView(value: remaining, total: 100).tint(remaining <= 10 ? .orange : .primary)
+                                    ProgressView(value: remaining, total: 100).tint(remaining <= 10 ? .orange : PanelDesign.tint)
                                     Text(L10n.pick("Использовано \(window.usedLabel)", "\(window.usedLabel) used")).font(.caption).foregroundStyle(.secondary)
                                 }
                                 if let reset = window.resetsAt {
                                     Text(L10n.pick("Обновление: ", "Resets: ") + Date(timeIntervalSince1970: reset).formatted(.dateTime.locale(L10n.locale)))
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
-                            }.padding(16).background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+                            }.panelCard(padding: 16)
                         }
                         if value.windows.isEmpty {
                             Text(value.limitsError.isEmpty

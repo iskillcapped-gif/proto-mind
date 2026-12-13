@@ -8,18 +8,15 @@ struct SkillDecisionView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Image(systemName: "list.clipboard").font(.title2)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(L10n.text("Решение по результатам навыка")).font(.title2.weight(.semibold))
-                    Text(L10n.text("Ручной выбор, не изменение навыка и не разрешение на запуск")).font(.caption).foregroundStyle(.secondary)
-                }
+                PanelHeading(title: L10n.pick("Оценка навыка", "Review a skill"), symbol: "list.clipboard",
+                             subtitle: L10n.pick("Здесь сохраняется решение. Применить его можно отдельно.", "Record a decision here. Apply it in a separate step."), compact: true)
                 Spacer()
                 if model.loading || model.committing { ProgressView().controlSize(.small) }
-                Button { Task { await model.refresh() } } label: { Image(systemName: "arrow.clockwise") }
+                Button { Task { await model.refresh() } } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.nativeHover).accessibilityLabel(L10n.text("Обновить"))
                     .disabled(model.locked).help(L10n.text("Перепроверить основания; сбросить выбор и подтверждение"))
-                Button { model.close() } label: { Image(systemName: "xmark") }
+                PanelDismissButton { model.close() }
                     .disabled(model.committing).keyboardShortcut(.cancelAction)
-            }.padding(22)
+            }.buttonStyle(.nativeHover).padding(.horizontal, 20).padding(.vertical, 16)
             Divider()
             ScrollViewReader { scroll in
                 ScrollView {

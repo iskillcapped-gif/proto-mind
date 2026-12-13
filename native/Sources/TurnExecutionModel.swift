@@ -73,7 +73,7 @@ extension AppModel {
         await perform(action.text, execution: state, confirmed: true, operatorInput: true)
     }
 
-    func perform(_ text: String, execution state: ConversationExecution, confirmed: Bool, operatorInput: Bool, useDraft: Bool = true) async {
+    func perform(_ text: String, execution state: ConversationExecution, confirmed: Bool, operatorInput: Bool, useDraft: Bool = true, showMe: ShowMeTurn? = nil) async {
         let launch = state.takePreparation()
         let conversationID = state.conversationID
         guard let index = conversations.firstIndex(where: { $0.id == conversationID }) else { state.running = false; return }
@@ -99,7 +99,7 @@ extension AppModel {
         let automaticSkills = !operatorInput && conversation.provider == "codex" && conversation.autoSkillsEnabled && skillTask == nil
         let automaticRecall = !operatorInput && ["codex", "claude"].contains(conversation.provider) && conversation.autoProjectRecallEnabled && projectNotes.isEmpty
         let suggestMemory = !operatorInput && conversation.provider == "codex" && conversation.memorySuggestionsEnabled && conversation.workspacePath != nil
-        let grant = !operatorInput && cloudConsent && ["codex", "claude"].contains(conversation.provider)
+        let grant = showMe?.repair != false && !operatorInput && cloudConsent && ["codex", "claude"].contains(conversation.provider)
             && state.client.connected && agentGrants[conversationID]?.workspace == conversation.workspacePath
             ? agentGrants[conversationID] : nil
         let reviewedRecall = (selectedID == conversationID ? contextPreview : nil).flatMap { try? NativeProjectRecallReport($0.manifest["knowledge_context"]["project_recall"]) }
@@ -142,6 +142,8 @@ extension AppModel {
             state.running = false; state.startedAt = nil
             return
         }
+        // persist() includes provisional chats once they have a message.
+        if showMe != nil { provisionalPanelConversations.remove(conversationID) }
         attachmentLibrary.capture(libraryCandidates(images: images, pdfs: pdfs, files: files, conversation: conversation,
                                                     messageID: userMessage.id, sentAt: userMessage.createdAt))
         state.sourceMessageID = !operatorInput && Self.updatableProviders.contains(conversation.provider) ? userMessage.id : nil
@@ -161,6 +163,10 @@ extension AppModel {
                     params["api_workspace_tools"] = .bool(true)
                     params["workspace_tools_version"] = .number(1)
                 }
+            }
+            if let showMe {
+                guard showMe.repair == (grant != nil), state.showMeTurn === showMe else { throw ShowMeClip.invalid }
+                params["show_me"] = showMe.packet.ref
             }
             if confirmed { params["confirmed_text"] = .string(text) }
             if let requestedRunID {
@@ -191,6 +197,9 @@ extension AppModel {
                 params["files"] = .array(files)
             }
             let result = try await providerClient.request("process", params, id: launch, onID: { state.requestID = $0 })
+            if let showMe, result["show_me"] != showMe.packet.ref {
+                throw NativeError.message(L10n.pick("Ответ не подтвердил вложение. Проверьте журнал перед повтором.", "Media receipt missing. Check the log before retrying."))
+            }
             if usePersona {
                 state.personaReceipt = try NativePersonaTurnReceipt(result["persona_activation"])
             } else if !result["persona_activation"].isNull {
@@ -268,6 +277,7 @@ extension AppModel {
                                       memorySuggestions: suggestions, memorySuggestionSourceID: suggestions == nil ? nil : userMessage.id,
                                       turnReference: turnReference)
             append(message, to: conversationID)
+            showMe?.responseID = message.id
             if !operatorInput, useDraft, let current = conversations.firstIndex(where: { $0.id == conversationID }) {
                 conversations[current].pendingCriteria = []
                 projectNoteSelections[conversationID] = nil
@@ -284,12 +294,14 @@ extension AppModel {
                 conversations[current].messages[failed].isError = true
             }
             let caution = grant == nil && !apiWorkspaceToolsAllowed(conversation) ? "" : L10n.text("\nДействия могли уже изменить файлы. Проверьте журнал и результат перед повтором; автоматического отката нет.")
-            append(ChatMessage(role: "report", text: error.localizedDescription + caution, isError: true,
+            let failure = ChatMessage(role: "report", text: error.localizedDescription + caution, isError: true,
                                agentRun: state.agentReceipt.isNull ? nil : state.agentReceipt,
                                workLog: state.workLog.isNull ? nil : state.workLog, autoSkills: state.autoSkillsReport?.value,
                                limitResetsAt: (error as? ClaudeLimitError)?.resetsAt,
                                limitOrigin: conversation.provider == "claude" && Self.claudeLimitPrefixes.contains(where: error.localizedDescription.hasPrefix)
-                                   ? ClaudeLimitOrigin(workspace: conversation.workspacePath) : nil), to: conversationID)
+                                   ? ClaudeLimitOrigin(workspace: conversation.workspacePath) : nil)
+            append(failure, to: conversationID)
+            showMe?.errorID = failure.id
             if grant != nil { discardAgentGrants(for: conversationID, forgetSelection: false) }
             if useDraft, let current = conversations.firstIndex(where: { $0.id == conversationID }),
                conversations[current].pendingFiles.isEmpty, conversations[current].pendingImages.isEmpty,
@@ -310,9 +322,11 @@ extension AppModel {
         }
         closeTaskUpdateQueue(execution: state)
         stopWorkspaceTools(for: state)
+        if showMe?.repair == true { discardAgentGrants(for: conversationID, forgetSelection: false) }
         state.clearTurn()
         releaseIdleBridges()
         let saved = persist()
+        showMe?.saved = saved
         telegram.taskEnded(app: self, id: conversationID, source: userMessage.id, saved: saved)
         if selectedID == conversationID {
             await refreshCodexThreadStatus()

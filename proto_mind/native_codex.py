@@ -23,6 +23,7 @@ from proto_mind.native_progress import PublicMessages, WorkLog
 from proto_mind.native_workspace import file_context_message
 from proto_mind.native_knowledge import knowledge_context_message
 from proto_mind.native_review import criteria_context_message, validate_criteria
+from proto_mind.native_show_me import ShowMe
 from proto_mind.native_images import SelectedImage, image_input_items, image_context_message
 from proto_mind.native_pdf import SelectedPDF, pdf_context_message
 from proto_mind.native_codex_threads import CodexThreadStore, CodexThreadStoreError
@@ -32,7 +33,7 @@ from proto_mind.native_computer_use import (
     discover_computer_use,
     validate_computer_use_status,
 )
-from proto_mind.native_agent_contract import build_agent_contract
+from proto_mind.native_agent_contract import ALLOWED_EFFORTS, build_agent_contract
 from proto_mind.native_github import GitHubConnection
 from proto_mind.persona_activation import PersonaTurnActivation
 from proto_mind.native_instructions import (
@@ -57,7 +58,7 @@ DISABLED_CODEX_FEATURES = (
 MAX_RPC_LINE = 16 * 1024 * 1024
 MAX_ANSWER_CHARS = 200_000
 COMPUTER_USE_TOOL_TIMEOUT_SECONDS = 30
-REASONING_EFFORTS = frozenset({"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"})
+REASONING_EFFORTS = ALLOWED_EFFORTS - {""}
 INSTRUCTION_CONTRACT_SCHEMA = "proto_mind.native_codex_instruction_contract.v1"
 CHAT_DEVELOPER_INSTRUCTIONS = (
     "Chat only. Do not use tools, inspect files, execute commands, or claim actions were performed."
@@ -136,7 +137,7 @@ def model_options(data: object) -> list[dict]:
         modalities = item.get("inputModalities")
         result.append({"id": model, "name": name[:160] if isinstance(name, str) and name else model,
                        "default": item.get("isDefault") is True, "reasoning_efforts": efforts,
-                       "input_modalities": [value for value in ("text", "image") if isinstance(modalities, list) and value in modalities],
+                       "input_modalities": [value for value in ("text", "image", "audio") if isinstance(modalities, list) and value in modalities],
                        "default_reasoning_effort": default if isinstance(default, str) and default in effort_ids else ""})
     return result
 
@@ -681,7 +682,7 @@ class CodexSubscription:
         start = {**common, "ephemeral": False}
         if mode == "full_access" and self.workspace_tools is not None:
             from proto_mind.native_workspace_tools import TOOLS
-            start["dynamicTools"] = TOOLS
+            start["dynamicTools"] = TOOLS + getattr(self.workspace_tools, "media_tools", [])
         if binding is None:
             result = rpc.request("thread/start", start)
             provider_id = self._validate_thread_policy(result, None, runtime_workspace, mode)
@@ -736,12 +737,13 @@ class CodexSubscription:
 
     def answer(self, prompt: str, instructions: str, model: str, on_delta: Callable[[str], None],
                *, conversation: str, logical_workspace: dict | None, history: list[dict] | None = None,
-               on_progress=None, reasoning_effort: str = "", images: list[SelectedImage] | None = None) -> str:
+               on_progress=None, reasoning_effort: str = "", images: list[SelectedImage] | None = None,
+               media: ShowMe | None = None) -> str:
         progress = WorkLog(on_progress, "chat")
         status = "failed"
         try:
             answer = self._chat_answer(prompt, instructions, model, on_delta, progress, reasoning_effort, images or [],
-                                       conversation, logical_workspace, history or [])
+                                       conversation, logical_workspace, history or [], media)
             status = "completed"
             return answer
         except TurnCancelled:
@@ -817,7 +819,7 @@ class CodexSubscription:
 
     def _chat_answer(self, prompt: str, instructions: str, model: str, on_delta, progress: WorkLog, reasoning_effort: str,
                      images: list[SelectedImage], conversation: str, logical_workspace: dict | None,
-                     history: list[dict]) -> str:
+                     history: list[dict], media: ShowMe | None = None) -> str:
         if self.cancelled.is_set():
             raise TurnCancelled("Turn stopped before cloud processing.")
         if not self.account()["connected"]:
@@ -827,6 +829,8 @@ class CodexSubscription:
         if images:
             require_image_model(options, model)
         image_input = image_input_items(images)
+        if media:
+            image_input.extend(media.inputs(options, model))
         rpc = self.connect()
         if self.cancelled.is_set():
             raise TurnCancelled("Turn stopped before cloud processing.")
@@ -881,7 +885,7 @@ class CodexSubscription:
                      *, conversation: str, logical_workspace: dict | None, history: list[dict] | None = None,
                      workspace: Path, on_activity, on_progress=None, reasoning_effort: str = "",
                      images: list[SelectedImage] | None = None, criteria: list[str] | None = None,
-                     contract_version: int = 2) -> str:
+                     contract_version: int = 2, media: ShowMe | None = None) -> str:
         from proto_mind.native_agent import AGENT_INSTRUCTIONS, AgentRun, computer_use_turn_prompt, run_agent_turn
 
         progress = WorkLog(on_progress, "full_access")
@@ -904,11 +908,13 @@ class CodexSubscription:
             model, reasoning_effort = resolve_model_selection(options, model, reasoning_effort)
             if images:
                 require_image_model(options, model)
+            media_items = media.inputs(options, model) if media else []
             run.attach_contract(build_agent_contract(
                 workspace, model=model, reasoning_effort=reasoning_effort,
                 computer_use=computer_use.get("available") is True,
                 criteria=[] if criteria is None else criteria,
                 version=contract_version,
+                media_tools=tuple(tool["name"] for tool in getattr(self.workspace_tools, "media_tools", ())),
             ))
             run.publish()
             self.close()
@@ -938,7 +944,8 @@ class CodexSubscription:
                 if computer_use.get("available") is True else None
             return run_agent_turn(self.rpc, workspace, thread_id, prompt, self.cancelled,
                                   on_delta, run, self._set_main_turn, self.interrupt, progress,
-                                  reasoning_effort=reasoning_effort, images=images, end_computer_use=cleanup)
+                                  reasoning_effort=reasoning_effort, images=images, end_computer_use=cleanup,
+                                  media_items=media_items)
         finally:
             try:
                 if "finished_at" not in run.receipt:
@@ -963,7 +970,7 @@ class SubscriptionReasoner(BaseReasoner):
                  logical_workspace: dict | None, files: list[dict] | None = None,
                  agent_workspace: Path | None = None, on_activity=None, on_progress=None, reasoning_effort: str = "",
                  criteria: list[str] | None = None, images: list[SelectedImage] | None = None,
-                 pdfs: list[SelectedPDF] | None = None,
+                 pdfs: list[SelectedPDF] | None = None, media: ShowMe | None = None,
                  persona_activation: PersonaTurnActivation | None = None, project_notes: list[dict] | None = None,
                  skill_task: dict | None = None, before_provider_call=None, auto_skill_guidance: str = "",
                  project_notes_automatic: bool = False, project_note_history_boundary: bool = False,
@@ -972,6 +979,7 @@ class SubscriptionReasoner(BaseReasoner):
         self.conversation, self.logical_workspace = conversation, logical_workspace
         self.files = files or []
         self.images = images or []
+        self.media = media
         self.pdfs = pdfs or []
         self.criteria = validate_criteria([] if criteria is None else criteria)
         self.agent_workspace, self.on_activity = agent_workspace, on_activity
@@ -1021,6 +1029,9 @@ class SubscriptionReasoner(BaseReasoner):
             from proto_mind.native_project_recall import HISTORY_BOUNDARY
             prompt = HISTORY_BOUNDARY + prompt
         image_options = {"images": self.images} if self.images else {}
+        if self.media:
+            image_options["media"] = self.media
+            prompt = self.media.guidance(self.agent_workspace is not None) + prompt
         if self.agent_workspace is not None:
             return self.subscription.agent_answer(prompt, instructions, self.model, self.on_delta,
                                                   conversation=self.conversation, logical_workspace=self.logical_workspace,

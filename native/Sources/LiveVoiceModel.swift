@@ -22,6 +22,12 @@ final class LiveVoiceModel: ObservableObject {
     @Published private(set) var contextTitle = ""
     @Published private(set) var inputLevel = 0.0
     @Published private(set) var outputLevel = 0.0
+    @Published private(set) var mode: VoiceMode
+    @Published private(set) var sendMode: VoiceSendMode
+    @Published private(set) var voiceIdentifier: String?
+    private let defaults: UserDefaults
+    private let preference: String
+    let mac: MacVoiceConversation
     let keychain: LiveVoiceKeychain
     private let transport = LiveVoiceTransport()
     private let audio = LiveVoiceAudio()
@@ -35,11 +41,40 @@ final class LiveVoiceModel: ObservableObject {
     private(set) var generation = UUID()
     private weak var app: AppModel?
     var connected: Bool { phase == .active }
+    var micListening: Bool { connected && !muted && (mode == .live || mac.phase == .listening) }
+    var statusLabel: String {
+        if mode == .mac {
+            switch mac.phase {
+            case .waiting: return L10n.pick("Жду ответа модели…", "Waiting for a reply…")
+            case .finishing: return L10n.pick("Уточняю текст…", "Finishing transcription…")
+            case .review: return L10n.pick("Проверьте реплику", "Review your message")
+            case .speaking: return L10n.pick("Читаю ответ", "Reading the reply")
+            case .starting: return L10n.text("Подключаю микрофон…")
+            default: break
+            }
+        }
+        return muted ? L10n.text("Микрофон выключен") : connected ? L10n.text("Слушаю") : L10n.text("Подключаюсь…")
+    }
     var inCall: Bool { [.connecting, .active, .closing].contains(phase) }
 
-    init(stateDirectory: URL) {
+    init(stateDirectory: URL, defaults: UserDefaults = .standard, macVoice: MacVoiceConversation? = nil) {
         let keychain = LiveVoiceKeychain(stateDirectory: stateDirectory)
-        self.keychain = keychain; hasKey = keychain.hasKey
+        let existingKey = keychain.hasKey
+        self.keychain = keychain
+        hasKey = existingKey
+        self.defaults = defaults
+        let prefix = NativeUIPreference.key("voice", stateDirectory: stateDirectory)
+        preference = prefix
+        mode = defaults.string(forKey: prefix + ".mode").flatMap(VoiceMode.init) ?? (existingKey ? .live : .mac)
+        sendMode = defaults.string(forKey: prefix + ".send").flatMap(VoiceSendMode.init) ?? .standard
+        voiceIdentifier = defaults.string(forKey: prefix + ".speaker")
+        mac = macVoice ?? MacVoiceConversation()
+        mac.changed = { [weak self] in self?.objectWillChange.send() }
+        mac.input = { [weak self] level in self?.inputLevel = level }
+        mac.caption = { [weak self] role, text in
+            self?.addCaption(role: role, event: .object(["delta": .string(text)]))
+        }
+        mac.failure = { [weak self] message in self?.fail(message) }
         transport.onEvent = { [weak self] in self?.receive($0) }
         transport.onFailure = { [weak self] in self?.fail($0, connectionLost: true) }
         audio.onFailure = { [weak self] in self?.fail($0) }
@@ -56,6 +91,30 @@ final class LiveVoiceModel: ObservableObject {
         }
     }
 
+    func canStart(app: AppModel) -> Bool {
+        mode == .mac ? MacVoiceConversation.available(in: app) : (hasKey && app.cloudConsent)
+    }
+
+    func setMode(_ value: VoiceMode) {
+        guard !inCall, value != mode else { return }
+        mode = value
+        defaults.set(value.rawValue, forKey: preference + ".mode")
+        captions = []
+        action = ""
+        error = nil
+        phase = .idle
+    }
+    func setSendMode(_ value: VoiceSendMode) {
+        guard !inCall else { return }
+        sendMode = value
+        defaults.set(value.rawValue, forKey: preference + ".send")
+    }
+    func setSpeaker(_ value: String?) {
+        guard !inCall else { return }
+        voiceIdentifier = value
+        defaults.set(value, forKey: preference + ".speaker")
+    }
+
     func saveKey(_ key: String) throws {
         guard !inCall else { throw NativeError.message(L10n.text("Сначала завершите голосовой разговор.")) }
         try keychain.save(key); hasKey = true; error = nil
@@ -67,8 +126,9 @@ final class LiveVoiceModel: ObservableObject {
 
     func start(app: AppModel) async {
         guard !inCall else { return }
+        app.responseReader.stop()
         app.dictation.stop()
-        guard app.cloudConsent, !app.privateBackupRestartRequired, !app.operationBusy else {
+        guard canStart(app: app), !app.privateBackupRestartRequired, !app.operationBusy else {
             error = L10n.text("Разрешите облачную обработку в настройках и завершите восстановление данных."); phase = .failed; return
         }
         self.app = app; generation = UUID()
@@ -77,6 +137,14 @@ final class LiveVoiceModel: ObservableObject {
         calls = []; delegations = LiveVoiceDelegations(); opening = LiveVoiceOpening(); inputLevel = 0
         do {
             try PrivateStateAccess.requireAvailable(app.serviceClient.configuration.stateDirectory)
+            if mode == .mac {
+                contextTitle = app.selected?.displayTitle ?? L10n.text("Новый диалог")
+                try await mac.begin(app, mode: sendMode, identifier: voiceIdentifier)
+                guard self.generation == generation, phase == .connecting else { return }
+                startedAt = Date()
+                phase = .active
+                return
+            }
             let key = try keychain.read()
             hasKey = true
             let allowed = await LiveVoiceAudio.requestMicrophone()
@@ -111,6 +179,12 @@ final class LiveVoiceModel: ObservableObject {
         generation = UUID(); worker?.cancel(); worker = nil; calls = []
         connectionDeadline?.cancel(); connectionDeadline = nil
         audioMonitor?.cancel(); audioMonitor = nil; inputLevel = 0
+        if mode == .mac {
+            mac.stop()
+            phase = .idle
+            muted = false
+            return
+        }
         audio.stop()
         if wasActive { phase = .closing; transport.close() }
         else { transport.abort(); phase = .idle }
@@ -118,6 +192,7 @@ final class LiveVoiceModel: ObservableObject {
     }
 
     func shutdown() {
+        if mac.phase != .idle { mac.stop() }
         audio.stop(); transport.abort(); worker?.cancel(); connectionDeadline?.cancel(); audioMonitor?.cancel()
         inputLevel = 0
         calls = []; phase = .idle; generation = UUID()
@@ -127,10 +202,20 @@ final class LiveVoiceModel: ObservableObject {
         guard phase == .active else { return }
         muted.toggle()
         if muted { inputLevel = 0 }
+        if mode == .mac { mac.setMuted(muted); return }
         transport.send(.object(["type": .string(muted ? "session.input_audio.mute" : "session.input_audio.unmute")]))
     }
 
     func updateContext(app: AppModel) {
+        if mode == .mac {
+            if inCall, app.selectedID != mac.conversationID {
+                stop()
+                error = L10n.pick("Разговор завершён при смене чата.", "The voice session ended when the chat changed.")
+            }
+            if !inCall && contextTitle != app.selected?.displayTitle { captions = [] }
+            contextTitle = app.selected?.displayTitle ?? ""
+            return
+        }
         contextTitle = app.selected?.title ?? L10n.text("Новый диалог")
         guard phase == .active else { return }
         transport.send(.object(["type": .string("session.update"), "session": .object([
@@ -152,6 +237,7 @@ final class LiveVoiceModel: ObservableObject {
     }
 
     private func receive(_ event: JSONValue) {
+        guard mode == .live else { return }
         do {
             switch event["type"].text {
             case "session.started":
@@ -232,6 +318,10 @@ final class LiveVoiceModel: ObservableObject {
         phase = .failed; generation = UUID(); audio.stop()
         connectionDeadline?.cancel(); worker?.cancel(); worker = nil; calls = []
         audioMonitor?.cancel(); audioMonitor = nil; inputLevel = 0
+        if mode == .mac {
+            if mac.phase != .idle { mac.stop() }
+            return
+        }
         if wasActive && !connectionLost { transport.close() } else { transport.abort() }
     }
 }

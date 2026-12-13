@@ -17,6 +17,7 @@ final class ProjectLayouts: ObservableObject {
         let tabs: [Tab]
         let selected: UUID?
         let files, visible, expanded: Bool
+        var filesChatID: UUID?
     }
     struct Layout: Codable, Equatable {
         let main: UUID
@@ -85,15 +86,17 @@ final class ProjectLayouts: ObservableObject {
             case .pdf(let value): return file(value.conversationID, URL(fileURLWithPath: value.source.path))
             case .browser(let browser):
                 if let service = browser.messenger { return Tab(id: item.id, kind: .messenger, value: service.rawValue) }
-                return Tab(id: item.id, kind: .browser, value: Self.origin(browser.currentURL))
+                if let owner = browser.bookmarkChatID, !chats.contains(owner) { return nil }
+                return Tab(id: item.id, kind: .browser, chat: browser.bookmarkChatID, value: Self.origin(browser.currentURL))
             case .terminal(let shell):
                 guard let id = shell.conversationID, chats.contains(id) else { return nil }
                 return Tab(id: item.id, kind: .shell, chat: id)
             }
         }
         let surfaces = Self.panels(app).map { panel in
-            Panel(tabs: panel.tabs.compactMap(descriptor), selected: panel.selectedID, files: panel.filesSelected,
-                  visible: panel.visible, expanded: panel.expanded)
+            let files = panel.filesSelected && panel.selectedID == nil && (panel.filesChatID.map(chats.contains) ?? true)
+            return Panel(tabs: panel.tabs.compactMap(descriptor), selected: panel.selectedID, files: files,
+                         visible: panel.visible, expanded: panel.expanded, filesChatID: files ? panel.filesChatID : nil)
         }
         let panels = app.workspacePanels, companions = app.desktop.companions
         return Layout(main: main, panels: surfaces, placements: companions.placements, split: companions.topFraction,
@@ -167,7 +170,10 @@ final class ProjectLayouts: ObservableObject {
                 order.append(restored)
                 if record.selected == tab.id { selected = restored }
             }
-            panel.arrangeLayout(order, selected: selected, files: record.files && record.selected == nil)
+            let files = record.files && record.selected == nil
+            let validOwner = record.filesChatID == nil || chat(record.filesChatID) != nil
+            if files && !validOwner { missing = true }
+            panel.arrangeLayout(order, selected: selected, files: files && validOwner, filesChatID: record.filesChatID)
             panel.visible = record.visible
             panel.expanded = record.visible && record.expanded
         }
@@ -203,13 +209,14 @@ final class ProjectLayouts: ObservableObject {
             app.openMessenger(service, in: panel)
             return panel.tabs.first { if case .browser(let b) = $0.content { return b.messenger == service }; return false }?.id
         case .browser:
+            guard tab.chat == nil || owner != nil else { return nil }
             if let existing = panel.tabs.first(where: { item in
-                guard case .browser(let browser) = item.content, browser.messenger == nil, !used.contains(item.id) else { return false }
+                guard case .browser(let browser) = item.content, browser.messenger == nil, browser.bookmarkChatID == tab.chat, !used.contains(item.id) else { return false }
                 return item.id == tab.id || Self.origin(browser.currentURL) == tab.value
             }) { return existing.id }
             let url = tab.value.flatMap(URL.init(string:))
             guard tab.value == Self.origin(url), panel.tabs.count < WorkspacePanelModel.maximumTabs else { return nil }
-            panel.openBrowser(url)
+            panel.openBrowser(url, bookmarkChat: tab.chat)
             return panel.selectedID
         }
     }

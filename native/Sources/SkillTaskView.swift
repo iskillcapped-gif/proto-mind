@@ -6,10 +6,10 @@ struct SkillTaskView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Label(L10n.text("Задача с навыком"), systemImage: "list.bullet.clipboard").font(.title2.weight(.semibold))
+                PanelHeading(title: L10n.text("Задача с навыком"), symbol: "list.bullet.clipboard", compact: true)
                 Spacer()
                 if model.loading { ProgressView().controlSize(.small) }
-                Button { model.close() } label: { Image(systemName: "xmark") }.keyboardShortcut(.cancelAction)
+                PanelDismissButton { model.close() }.keyboardShortcut(.cancelAction)
             }.padding(22)
             Divider()
             ScrollView {

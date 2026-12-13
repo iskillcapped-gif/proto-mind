@@ -18,6 +18,7 @@ final class LiveTurnOutput: ObservableObject {
 final class ConversationExecution: ObservableObject {
     let conversationID: UUID
     let client: BridgeClient
+    var showMeTurn: ShowMeTurn?
     var observation: AnyCancellable?
     @Published var running = false
     let live = LiveTurnOutput()
@@ -102,6 +103,7 @@ final class ConversationExecution: ObservableObject {
     }
 
     func clearTurn() {
+        showMeTurn?.closeTools(); showMeTurn = nil
         for task in inputCalls.values { task.cancel() }
         inputCalls.removeAll()
         workspaceWorker?.shutdown(); workspaceWorker = nil; workspaceToolsAllowed = false
@@ -169,14 +171,17 @@ extension AppModel {
     }
 
     func shutdown() {
+        projectWindows.stop(self)
         idleConnectionSweep?.cancel()
         limitContinuations.cancelAll()
         appUpdate.stop()
+        responseReader.stop()
         closeClaudeAuthentication()
         telegram.stop()
         mobile.stop()
         workspaceServices.shutdown()
         workspacePanels.closeAll()
+        showMe.shutdown()
         dictation.shutdown()
         presentations.shutdown()
         desktop.shutdown()

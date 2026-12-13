@@ -8,7 +8,7 @@ struct ComposerView: View {
     @Environment(\.workspacePresentations) private var presentations
     private var context: ConversationComposerContext { ConversationComposerContext(app: model, id: conversationID ?? model.selectedID) }
     @Environment(\.desktopGlass) private var desktopGlass
-    private func openSettings() { model.openSettings(in: presentations) }
+    private func openSettings() { model.openSettings(in: presentations, conversationID: context.id) }
     @State private var optionsOpen = false
     @State private var editorDraft = ""
     @State private var editorRevision = 0
@@ -117,8 +117,8 @@ struct ComposerView: View {
                     }
                 }.padding(.horizontal, 12).padding(.top, 4).padding(.bottom, 12)
             }
-            .background(NativeTheme.composer, in: RoundedRectangle(cornerRadius: 20))
-            .overlay(RoundedRectangle(cornerRadius: 20).stroke(NativeTheme.hairline))
+            .background(NativeTheme.composer, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(PanelDesign.border).allowsHitTesting(false))
         }.frame(maxWidth: NativeTheme.columnWidth).frame(maxWidth: .infinity)
             .onAppear { editorDraft = context.draft; editorRevision += 1 }
             .onChange(of: context.draft) { _, value in
@@ -133,16 +133,24 @@ struct ComposerView: View {
         Button { attachmentsOpen.toggle() } label: { Image(systemName: "plus").font(.system(size: 18)).frame(width: 28, height: 32) }
             .buttonStyle(.nativeHover).help(L10n.text("Добавить вложение")).accessibilityLabel(L10n.text("Добавить вложение"))
             .disabled(!context.canEditAttachments)
-            .composerPopover(isPresented: $attachmentsOpen, width: 245) {
-                VStack(spacing: 2) {
-                    attachment(L10n.text("Изображение…"), icon: "photo", action: { chooseAttachment(.image) })
-                    attachment(L10n.text("Страницы PDF…"), icon: "doc.richtext", action: { chooseAttachment(.pdf) })
-                    attachment(L10n.text("Файл проекта…"), icon: "doc.text") { chooseAttachment(.file) }
-                    Divider().padding(.vertical, 4)
-                    attachment(L10n.text("Заметка проекта…"), icon: "brain.head.profile") { openMemory() }
-                        .disabled(context.busy)
-                }.padding(6)
+            .composerPopover(isPresented: $attachmentsOpen, width: 290) { attachmentChoices }
+    }
+
+    var attachmentChoices: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ComposerMenuRow(title: "Show Me", icon: "play.rectangle.on.rectangle",
+                            detail: L10n.pick("Запись экрана, видео или звук", "Screen recording, video or audio")) {
+                let id = context.id
+                attachmentsOpen = false
+                Task { @MainActor in await Task.yield(); model.showMe.open(id) }
             }
+            Divider().padding(.vertical, 4)
+            attachment(L10n.text("Изображение…"), icon: "photo", action: { chooseAttachment(.image) })
+            attachment(L10n.text("Страницы PDF…"), icon: "doc.richtext", action: { chooseAttachment(.pdf) })
+            attachment(L10n.text("Файл проекта…"), icon: "doc.text") { chooseAttachment(.file) }
+            attachment(L10n.text("Заметка проекта…"), icon: "brain.head.profile") { openMemory() }
+                .disabled(context.busy)
+        }.padding(8)
     }
 
     private func attachment(_ title: String, icon: String, action: @escaping @MainActor () -> Void) -> some View {
@@ -160,44 +168,48 @@ struct ComposerView: View {
             }.font(.system(size: 15)).frame(minWidth: 28, minHeight: 32)
         }.disabled(context.busy || context.conversation?.archived == true)
             .help(L10n.text("Контекст, критерии, память и навыки")).accessibilityLabel(L10n.text("Настройки запроса"))
-            .composerPopover(isPresented: $optionsOpen, width: 320) {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text(L10n.text("Настройки запроса")).font(.system(size: 15, weight: .semibold))
-                    Button { openOption { if sourceIsMain { model.showContextDesk = true } else { contextOpen = true } } } label: {
-                        option(L10n.text("Контекст запроса"), detail: L10n.text("Что увидит модель перед отправкой"), icon: "doc.text.magnifyingglass")
-                    }
-                    Button { openOption { criteriaOpen = true } } label: {
-                        option(L10n.text("Критерии результата"), detail: context.conversation?.pendingCriteria.isEmpty != false ? L10n.text("Как проверить, что задача решена") : L10n.format("Задано: \(context.conversation?.pendingCriteria.count ?? 0)"), icon: "checklist")
-                    }
-                    if context.conversation?.provider == "claude" {
-                        Divider()
-                        Toggle(L10n.text("Вспоминать автоматически"), isOn: setting(\.autoProjectRecallEnabled))
-                        Button(L10n.text("Заметки проекта…")) { openOption { openMemory() } }
-                    }
-                    if context.conversation?.provider == "codex" {
-                        Divider()
-                        DisclosureGroup(L10n.text("Навыки")) {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Toggle(L10n.text("Подбирать автоматически"), isOn: setting(\.autoSkillsEnabled))
-                                Text(L10n.text("Короткий запрос модели для подбора навыков")).font(.caption).foregroundStyle(.secondary)
-                                if sourceIsMain && model.pendingSkillTask != nil { Button(L10n.text("Убрать ручной выбор"), action: model.removeSkillTask) }
-                                Button(L10n.text("Встроенный набор…")) { openOption { starterSkillsOpen = true } }
-                                if sourceIsMain { Button(L10n.text("Личная библиотека…")) { openOption { Task { await model.showLibrary(.skills) } } } }
-                            }.padding(.top, 10)
-                        }
-                        DisclosureGroup(L10n.text("Память проекта")) {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Toggle(L10n.text("Вспоминать автоматически"), isOn: setting(\.autoProjectRecallEnabled))
-                                Toggle(L10n.text("Предлагать новые заметки"), isOn: setting(\.memorySuggestionsEnabled))
-                                Text(L10n.text("Только сохранённые заметки этой папки. Новые записи — после вашего подтверждения.")).font(.caption).foregroundStyle(.secondary)
-                                Button(L10n.text("Заметки проекта…")) { openOption { openMemory() } }
-                            }.padding(.top, 10)
-                        }
-                        Text(L10n.text("Выбор сохраняется для этого диалога. Заметки можно проверить в контексте запроса."))
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }.padding(20).font(NativeTheme.interfaceFont).buttonStyle(.nativeHover)
+            .composerPopover(isPresented: $optionsOpen, width: 324) { requestChoices }
+    }
+
+    var requestChoices: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text(L10n.text("Настройки запроса")).font(.system(size: 15, weight: .semibold))
+            Button { openOption { if sourceIsMain { model.showContextDesk = true } else { contextOpen = true } } } label: {
+                option(L10n.text("Контекст запроса"), detail: L10n.text("Что увидит модель перед отправкой"), icon: "doc.text.magnifyingglass")
             }
+            Button { openOption { criteriaOpen = true } } label: {
+                option(L10n.text("Критерии результата"), detail: context.conversation?.pendingCriteria.isEmpty != false ? L10n.text("Как проверить, что задача решена") : L10n.format("Задано: \(context.conversation?.pendingCriteria.count ?? 0)"), icon: "checklist")
+            }
+            if context.conversation?.provider == "claude" {
+                Divider()
+                Toggle(L10n.text("Вспоминать автоматически"), isOn: setting(\.autoProjectRecallEnabled))
+                Button(L10n.text("Заметки проекта…")) { openOption { openMemory() } }
+            }
+            if context.conversation?.provider == "codex" {
+                Divider()
+                DisclosureGroup(L10n.text("Навыки")) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Toggle(L10n.text("Подбирать автоматически"), isOn: setting(\.autoSkillsEnabled))
+                        Text(L10n.text("Короткий запрос модели для подбора навыков")).font(.caption).foregroundStyle(.secondary)
+                        if sourceIsMain && model.pendingSkillTask != nil { Button(L10n.text("Убрать ручной выбор"), action: model.removeSkillTask) }
+                        Button(L10n.text("Встроенный набор…")) { openOption { starterSkillsOpen = true } }
+                        if sourceIsMain { Button(L10n.text("Личная библиотека…")) { openOption { Task { await model.showLibrary(.skills) } } } }
+                    }.padding(.top, 10)
+                }
+                DisclosureGroup(L10n.text("Память проекта")) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Toggle(L10n.text("Вспоминать автоматически"), isOn: setting(\.autoProjectRecallEnabled))
+                        Toggle(L10n.text("Предлагать новые заметки"), isOn: setting(\.memorySuggestionsEnabled))
+                        Text(L10n.text("Только сохранённые заметки этой папки. Новые записи — после вашего подтверждения.")).font(.caption).foregroundStyle(.secondary)
+                        Button(L10n.text("Заметки проекта…")) { openOption { openMemory() } }
+                    }.padding(.top, 10)
+                }
+                Text(L10n.text("Выбор сохраняется для этого диалога. Заметки можно проверить в контексте запроса."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }.padding(14).font(.system(size: 13)).buttonStyle(.nativeHover)
+            .toggleStyle(.switch).controlSize(.small).tint(PanelDesign.tint)
+            .disclosureGroupStyle(NativeDisclosureStyle())
     }
 
     private func openOption(_ action: @escaping @MainActor () -> Void) {
@@ -207,13 +219,13 @@ struct ComposerView: View {
 
     private func option(_ title: String, detail: String, icon: String) -> some View {
         HStack(alignment: .top, spacing: 11) {
-            Image(systemName: icon).frame(width: 20).foregroundStyle(NativeTheme.accent)
+            PanelIcon(name: icon, size: 28)
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.system(size: 13, weight: .medium))
-                Text(detail).font(.system(size: 11)).foregroundStyle(.secondary)
+                Text(detail).font(.system(size: 12)).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
-        }.padding(.vertical, 5).frame(maxWidth: .infinity, alignment: .leading)
+        }.padding(5).frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// While the task runs, a ring turns around this button: the one moving indicator of a
@@ -279,22 +291,40 @@ struct ComposerAccessMenu: View {
             .disabled(context.busy || context.conversation?.archived == true)
             .accessibilityLabel(context.fullAccess ? L10n.text("Полный доступ к Mac включён") : L10n.text("Только чат, инструменты выключены"))
             .help(context.fullAccess ? L10n.text("Полный доступ к Mac. Stop и Esc не откатывают изменения.") : L10n.text("Модель отвечает без инструментов. Доступ к Mac включается отдельно."))
-            .composerPopover(isPresented: $open, width: 285) {
-                VStack(alignment: .leading, spacing: 6) {
-                    if context.fullAccess {
-                        Text(context.conversation?.provider == "codex" && model.computerUseAvailable ? L10n.text("Файлы, терминал, интернет и экран доступны") : L10n.text("Файлы, терминал и интернет доступны"))
-                            .font(.system(size: 12)).foregroundStyle(.secondary).padding(10)
-                        ComposerMenuRow(title: L10n.text("Выключить доступ к Mac"), icon: "lock.shield") {
-                            open = false; Task { await model.disableAgentAccess(conversationID: context.id) }
-                        }
-                    } else {
-                        ComposerMenuRow(title: L10n.text("Разрешить доступ к Mac…"), icon: "exclamationmark.shield") {
-                            open = false
-                            Task { @MainActor in await Task.yield(); model.requestAgentAccess(conversationID: context.id, in: presentations) }
-                        }
-                    }
-                }.padding(6)
+            .composerPopover(isPresented: $open, width: 301) { accessChoices }
+    }
+
+    var accessChoices: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 9) {
+                PanelIcon(name: context.fullAccess ? "exclamationmark.shield" : "lock.shield",
+                          size: 30, tint: context.fullAccess ? .orange : PanelDesign.tint)
+                Text(context.fullAccess ? L10n.text("Полный доступ к Mac включён") : L10n.text("Только чат"))
+                    .font(.system(size: 13, weight: .semibold))
+            }.padding(.horizontal, 6).padding(.top, 3)
+            Group {
+                if context.fullAccess {
+                    Text(context.conversation?.provider == "codex" && model.computerUseAvailable
+                         ? L10n.text("Файлы, терминал, интернет и экран доступны")
+                         : L10n.text("Файлы, терминал и интернет доступны"))
+                } else {
+                    Text(L10n.pick("Модель отвечает без управления Mac.", "The model replies without controlling your Mac."))
+                }
+            }.foregroundStyle(.secondary).font(.system(size: 12)).lineSpacing(2).padding(.horizontal, 7)
+            Divider()
+            if context.fullAccess {
+                ComposerMenuRow(title: L10n.text("Выключить доступ к Mac"), icon: "lock.shield") {
+                    let id = context.id
+                    open = false; Task { await model.disableAgentAccess(conversationID: id) }
+                }
+            } else {
+                ComposerMenuRow(title: L10n.text("Разрешить доступ к Mac…"), icon: "exclamationmark.shield", forward: true) {
+                    let id = context.id
+                    open = false
+                    Task { @MainActor in await Task.yield(); model.requestAgentAccess(conversationID: id, in: presentations) }
+                }
             }
+        }.padding(10)
     }
 }
 

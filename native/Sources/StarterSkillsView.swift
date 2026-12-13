@@ -51,7 +51,7 @@ struct StarterSkillsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack {
-                Label(L10n.text("Встроенные навыки"), systemImage: "square.stack.3d.up").font(.title3.weight(.semibold))
+                PanelHeading(title: L10n.text("Встроенные навыки"), symbol: "square.stack.3d.up", compact: true)
                 Spacer()
                 Button(L10n.text("Закрыть")) { dismiss() }.keyboardShortcut(.cancelAction)
             }

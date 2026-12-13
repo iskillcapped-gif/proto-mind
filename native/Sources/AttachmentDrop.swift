@@ -144,7 +144,7 @@ struct AttachmentDropPreviewView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Label(L10n.format("Прикрепить файлы · \(preview.count)"), systemImage: "paperclip").font(.title3.weight(.semibold))
+            PanelHeading(title: L10n.format("Прикрепить файлы · \(preview.count)"), symbol: "paperclip", compact: true)
             Text(L10n.text("Только локальный предпросмотр. Файлы не копируются, перетаскивание ничего не отправляет.")).foregroundStyle(.secondary)
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {

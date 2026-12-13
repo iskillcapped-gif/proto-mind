@@ -3,15 +3,15 @@
 <plist version="1.0">
 <dict>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Микрофон используется только при включённой диктовке или голосовом разговоре. Диктовку распознаёт Apple, голосовой разговор передаётся OpenAI.</string>
+    <string>Микрофон нужен для диктовки, разговора и записи Show Me. Apple распознаёт диктовку и голос Mac. GPT Live передаёт звук OpenAI. Запись Show Me передаётся в Codex только после отправки.</string>
     <key>NSSpeechRecognitionUsageDescription</key>
-    <string>Диктовка превращает речь в черновик сообщения. Если распознавание на устройстве недоступно для выбранного языка, звук обрабатывается Apple. Текст не отправляется в чат автоматически.</string>
+    <string>Диктовка создаёт черновик. Голос Mac может отправлять текст в текущий чат после паузы. Если язык не поддерживает распознавание на устройстве, звук обрабатывает Apple.</string>
   <key>CFBundleName</key><string>Proto-Mind Native</string>
   <key>CFBundleDisplayName</key><string>Proto-Mind Native</string>
   <key>CFBundleExecutable</key><string>ProtoMindNative</string>
   <key>CFBundleIdentifier</key><string>local.proto-mind.native</string>
-  <key>CFBundleVersion</key><string>143</string>
-  <key>CFBundleShortVersionString</key><string>0.76.0</string>
+  <key>CFBundleVersion</key><string>146</string>
+  <key>CFBundleShortVersionString</key><string>0.78.0</string>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleLocalizations</key><array><string>en</string><string>ru</string></array>
   <key>CFBundlePackageType</key><string>APPL</string>

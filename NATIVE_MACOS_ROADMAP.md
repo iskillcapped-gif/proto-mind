@@ -4,6 +4,29 @@ Decision date: 2026-08-31. This is post-contest work for the operator's personal
 
 For the current priority map, see [Current Direction](PROTO_MIND_EVOLUTION_ROADMAP.md). This file preserves release contracts and historical evidence; a limitation or proposal in an older section is scoped to that release.
 
+## Project tools — Native 0.78.0 (146)
+
+- The browser star stores project bookmarks in local UI preferences. The address bar matches titles and paths. No bookmark fetch runs in the background.
+- Read aloud plays a selected reply through macOS speech. Longer answers are split at phrase boundaries. A single player follows the user across chat windows and can be stopped in the sidebar.
+- Compare shows recorded file changes in columns or inline. PM prefers an unambiguous combined Codex patch and otherwise displays successful edit steps, including available Claude patches. Partial and missing previews are explicit.
+- Automatic per-project window positioning restores the main window and panel geometry independently of the named layout. Workspace tabs and running tasks keep their owners.
+- The portable beta includes the two local milestones below. Installation and the new project tools are described in [the Mac guide](INSTALL_MACOS.md#project-tools).
+
+## Mac voice and workspace refinements — Native 0.77.1 (145), local development
+
+- Mac voice uses Apple Speech and macOS voices with the current chat. Ordinary chats can send after a pause. Full Mac and API chats default to manual submission. The editor draft stays separate.
+- The cube now follows the Dock icon’s glass and lighting. Each file panel keeps its own origin, folder and filter. The address bar offers session-only site suggestions and a DuckDuckGo search row.
+- Portable builds check the project’s release list every six hours by default. Newer DMGs get a sidebar button. The operator installs the update manually.
+- Codex CLI 0.177.4 and Claude Agent SDK 0.2.193 with Claude Code 2.1.346. The Codex picker highlights Persistent when reported by the selected model’s catalog. Chat and agent turns pass the exact advertised effort through.
+- This entry describes a local build. Publication and verification on another Mac are separate steps.
+
+## Show Me and workspace interface — Native 0.77.0 (144), local development
+
+- [Show Me](native/SHOW_ME.md) offers screen recording with optional microphone, local video and audio, and media links. A selection is previewed in the native app. Codex receives timed images and optional audio through the chosen account after an explicit request.
+- An analysis turn has no Mac tools. A repair is a separate conversation on a managed Git worktree with an explicit one-turn grant. You can include selected local edits in the checkout. The patch excludes the original edits. Optional silent replay records an eligible test window. Apply requires a reviewed, revalidated text patch and confirmation.
+- The model and effort picker, settings search, side-panel tabs, launch screen, task center, account details, permissions and inspectors use shared controls adapted to narrow windows and both interface languages. Model settings keep the originating chat.
+- Test fixtures use generated media, temporary profiles and Git projects and a simulated Codex response. They do not certify external media hosts, user permissions, a live subscription response, or a successful visual reproduction for every project.
+
 ## Parallel Tasks — Native 0.76.0
 
 - The list button below the cube opens Task center. It shows projects, models, live work, pending replies, scheduled continuations and unread results. Stop and quick answers use the original turn ID.

@@ -621,6 +621,17 @@ class NativeBackend:
         files = []
         if not description["operator"] and "files" in params:
             files = self.workspace(params).context_files(params["files"])
+        media = None
+        if "show_me" in params:
+            from proto_mind.native_show_me import ShowMe
+            if (provider != "codex" or description["operator"] or files or params.get("images") or params.get("pdfs")):
+                raise ValueError("Show Me requires one reviewed media selection and the Codex provider.")
+            if mode == "full_access":
+                from proto_mind.native_show_me_review import check_checkout
+                if agent_contract_version != 3 or tools_version != 1:
+                    raise ValueError("Show Me repairs require the Native workspace tools contract.")
+                check_checkout(self.state_dir, agent_workspace)
+            media = ShowMe.read(self.state_dir, params["show_me"], conversation=session_id, mode=mode)
         images = []
         if not description["operator"] and params.get("images", []) != []:
             image_specifications(params["images"])
@@ -714,7 +725,7 @@ class NativeBackend:
             if params.get("workspace_tools_version") == 1 and not description["operator"] and (mode == "full_access" or provider == "api" and params.get("api_workspace_tools") is True):
                 # Claude with Full Mac also gets computer use; Codex has its own.
                 self.workspace_tools = WorkspaceTools(request_id, session_id, emit,
-                                                      computer_use=provider == "claude" and mode == "full_access")
+                                                      computer_use=provider == "claude" and mode == "full_access", media=media)
                 self.subscription.workspace_tools = self.workspace_tools
             self.active_request, self.active_provider = request_id, provider if not description["operator"] else "operator"
             if self.closing.is_set():
@@ -763,7 +774,7 @@ class NativeBackend:
                         agent_contract_version=agent_contract_version,
                         reasoning_effort=reasoning_effort,
                         criteria=criteria,
-                        images=images,
+                        images=images, media=media,
                         pdfs=pdfs,
                         persona_activation=persona_activation,
                         project_notes=project_notes,
@@ -888,6 +899,7 @@ class NativeBackend:
                     "work_session": saved_session,
                     "auto_skills": auto_skills.report if auto_skills else None,
                     "memory_suggestions": suggestions_report,
+                    **({"show_me": params["show_me"]} if media else {}),
                     "image_context": [image.metadata for image in images],
                     "pdf_context": [pdf.metadata for pdf in pdfs],
                     "knowledge_context": knowledge_metadata(project_notes, skill_task, recall=recall_report),
@@ -1328,7 +1340,7 @@ class NativeBackend:
             self.busy.release()
 
     def dispatch(self, method: str, params: dict, emit: Callable[[dict], None], request_id: str) -> Any:
-        if self.closing.is_set() and method in {"workspace_mcp", "workspace_worktree", "document_create"}:
+        if self.closing.is_set() and method in {"workspace_mcp", "workspace_worktree", "show_me_worktree", "show_me_apply", "document_create"}:
             raise ValueError("Native disconnected. No queued operation was started.")
         if method in PRIVATE_BACKUP_METHODS:
             if self.closing.is_set() or not self.busy.acquire(blocking=False):
@@ -1444,12 +1456,23 @@ class NativeBackend:
             reader = self.workspace(params)
             if method == "document_read": return native_documents.inspect(reader, params.get("path"))
             return native_documents.create(reader, params.get("path"), params.get("content"))
+        if method == "show_me_capabilities":
+            from proto_mind.native_show_me import CAPABILITIES
+            return CAPABILITIES
+        if method in {"show_me_preview", "show_me_apply"}:
+            from proto_mind.native_show_me_review import review
+            return review(self.state_dir, self.workspace(params).root, params, apply=method == "show_me_apply")
+        if method == "show_me_sources":
+            from proto_mind.native_show_me_sources import catalog
+            return catalog(self.workspace(params).root)
+        if method == "show_me_worktree":
+            from proto_mind.native_show_me_sources import include
+            from proto_mind.native_show_me_review import worktree_parent
+            return include(self.workspace(params), worktree_parent(self.state_dir), params)
         if method == "workspace_worktree":
             from proto_mind.native_worktrees import create
-            import hashlib
-            namespace = hashlib.sha256(str(self.state_dir.resolve()).encode()).hexdigest()[:16]
-            destination = self.state_dir.resolve().parent / "ProtoMindWorktrees" / namespace
-            return create(self.workspace(params), destination)
+            from proto_mind.native_show_me_review import worktree_parent
+            return create(self.workspace(params), worktree_parent(self.state_dir))
         if method == "account_status":
             return self.subscription.account()
         if method == "steer":

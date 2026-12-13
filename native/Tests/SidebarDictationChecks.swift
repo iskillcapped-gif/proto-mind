@@ -3,7 +3,7 @@ import AVFoundation
 import SwiftUI
 
 @MainActor
-private final class FixtureDictationSpeech: DictationRecognizing {
+final class FixtureDictationSpeech: DictationRecognizing {
     var onText: ((String, Bool) -> Void)?
     var onLevel: ((Double) -> Void)?
     var onFailure: ((String) -> Void)?
@@ -294,6 +294,7 @@ extension NativeChecks {
         try check(!dictation.active, "Leaving the chat stops dictation")
         app.section = .chat
         await dictation.start(app: app)
+        app.liveVoice.setMode(.live)
         app.presentLiveVoice(openSettings: {})
         try check(!dictation.active && app.settingsSection == .voice && !app.liveVoice.inCall,
                   "Opening the voice entry releases dictation before setup or a voice call")

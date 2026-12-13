@@ -9,18 +9,15 @@ struct SkillLifecycleApplyView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Image(systemName: "checkmark.shield").font(.title2)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(L10n.text("Применение решения по навыку")).font(.title2.weight(.semibold))
-                    Text(L10n.text("Отдельное подтверждение. Никакого запуска процедуры.")).font(.caption).foregroundStyle(.secondary)
-                }
+                PanelHeading(title: L10n.pick("Изменение навыка", "Update a skill"), symbol: "checkmark.shield",
+                             subtitle: L10n.pick("Подтвердите выбранное действие. Навык останется без запуска.", "Confirm the selected change. The skill will stay idle."), compact: true)
                 Spacer()
                 if model.loading || model.committing { ProgressView().controlSize(.small) }
-                Button { Task { await model.refresh() } } label: { Image(systemName: "arrow.clockwise") }
+                Button { Task { await model.refresh() } } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.nativeHover).accessibilityLabel(L10n.text("Обновить"))
                     .disabled(model.locked).help(L10n.text("Обновить источники; сбросить старое подтверждение"))
-                Button { model.close() } label: { Image(systemName: "xmark") }
+                PanelDismissButton { model.close() }
                     .disabled(model.committing).keyboardShortcut(.cancelAction)
-            }.padding(22)
+            }.buttonStyle(.nativeHover).padding(.horizontal, 20).padding(.vertical, 16)
             Divider()
             ScrollViewReader { scroll in
                 ScrollView {
@@ -150,6 +147,6 @@ struct SkillLifecycleApplyView: View {
 
 private extension View {
     func lifecycleCard() -> some View {
-        padding(16).frame(maxWidth: .infinity, alignment: .leading).background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
+        frame(maxWidth: .infinity, alignment: .leading).panelCard(padding: 16)
     }
 }

@@ -122,6 +122,15 @@ class PrivateBackupTests(unittest.TestCase):
         self.manager.export(target)
         self.assertNotIn(b"NEVER-COPY-CLAUDE", b"".join(p.read_bytes() for p in target.rglob("*") if p.is_file()))
 
+    def test_show_me_media_reviews_and_in_flight_packets_stay_on_the_mac(self):
+        self.write(self.state / "ShowMeClips/demo/review.json", {"project": "NEVER-COPY-SHOW-ME"})
+        (self.state / "ShowMeClips/demo/source.mov").write_bytes(b"NEVER-COPY-SHOW-ME")
+        self.write(self.state / "ShowMePackets/demo.json", {"audio": "NEVER-COPY-SHOW-ME"})
+        target = self.work / "recordings-excluded.protomind-backup"
+        self.manager.export(target)
+        self.assertNotIn(b"NEVER-COPY-SHOW-ME", b"".join(p.read_bytes() for p in target.rglob("*") if p.is_file()))
+        self.assertTrue((self.state / "ShowMeClips/demo/source.mov").is_file())
+
     def test_attachment_library_copies_stay_outside_private_backup(self):
         # Like the original attachments, the library's copies of sent pictures and files are not archived.
         self.write(self.state / ("attachment_library/" + "a" * 64 + "/entry.json"), {"name": "NEVER-COPY-LIBRARY"})

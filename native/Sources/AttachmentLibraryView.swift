@@ -54,9 +54,9 @@ struct AttachmentLibraryView: View {
 
     private var header: some View {
         HStack(alignment: .top, spacing: 13) {
-            Image(systemName: pictures ? "photo.on.rectangle.angled" : "doc.on.doc").font(.system(size: 26, weight: .light)).padding(.top, 3)
+            PanelIcon(name: pictures ? "photo.on.rectangle.angled" : "doc.on.doc", size: 42)
             VStack(alignment: .leading, spacing: 5) {
-                Text(pictures ? L10n.text("Изображения") : L10n.text("Файлы")).font(.system(size: 24, weight: .semibold))
+                Text(pictures ? L10n.text("Изображения") : L10n.text("Файлы")).font(.system(size: 21, weight: .semibold))
                 Text(pictures ? L10n.text("Картинки и скриншоты, которые вы отправляли в чаты. PM хранит копии, пока вы их не удалите.")
                               : L10n.text("PDF и текстовые файлы, которые вы отправляли в чаты. PM хранит копии, пока вы их не удалите."))
                     .font(.callout).foregroundStyle(.secondary)

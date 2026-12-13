@@ -183,12 +183,11 @@ struct SessionSpineReadinessView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Label("Session Spine · readiness", systemImage: "lock.shield")
-                    .font(.title3.weight(.semibold))
+                PanelHeading(title: L10n.pick("Подготовка ответа", "Prepare reply"), symbol: "lock.shield", compact: true)
                 Text(current.state).font(.caption2.weight(.semibold)).padding(.horizontal, 8).padding(.vertical, 4)
                     .background(statusColor.opacity(0.13), in: Capsule()).foregroundStyle(statusColor)
                 Spacer()
-                Button(L10n.text("Закрыть")) { dismiss() }.keyboardShortcut(.cancelAction)
+                PanelDismissButton { dismiss() }.keyboardShortcut(.cancelAction)
             }.padding(20)
             Divider()
             ScrollView {
@@ -197,8 +196,8 @@ struct SessionSpineReadinessView: View {
                         Text(title).font(.title2.weight(.medium))
                         Text(summary).foregroundStyle(.secondary)
                     }
-                    HStack(spacing: 10) {
-                        badge(L10n.text("writer выключен"), icon: "pencil.slash")
+                    PanelWrap(spacing: 7) {
+                        badge(L10n.pick("Запись отключена", "Saving off"), icon: "pencil.slash")
                         badge(L10n.text("только этот ход"), icon: "scope")
                         badge(L10n.text("до перезапуска"), icon: "arrow.clockwise")
                     }
@@ -212,7 +211,7 @@ struct SessionSpineReadinessView: View {
                     }.padding(14).background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
 
                     VStack(alignment: .leading, spacing: 9) {
-                        Text(L10n.text("Будущие обязательные предохранители")).font(.headline)
+                        Text(L10n.pick("Что потребуется перед записью", "Required before saving")).font(.headline)
                         ForEach(current.safeguards, id: \.self) { item in
                             Label(safeguardLabel(item), systemImage: "checkmark.shield")
                                 .font(.callout).foregroundStyle(.secondary)
@@ -223,16 +222,16 @@ struct SessionSpineReadinessView: View {
                         VStack(alignment: .leading, spacing: 7) {
                             Label(L10n.text("Нужна ручная проверка"), systemImage: "exclamationmark.triangle")
                                 .font(.headline).foregroundStyle(.orange)
-                            Text(L10n.text("Существующие identity-байты не прошли read-only проверку. Proto-Mind не исправлял, не удалял и не пересоздавал их."))
+                            Text(L10n.pick("Не удалось проверить локальный идентификатор установки. ПМ оставил файл без изменений.", "PM could not verify the local installation identifier. The file is unchanged."))
                             Text(current.identityPath).font(NativeTheme.codeFont).textSelection(.enabled)
                         }.padding(14).background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
                     } else if current.armed {
                         VStack(alignment: .leading, spacing: 10) {
                             Label(L10n.text("Локальная подготовка действует только для этого точного кандидата"), systemImage: "checkmark.circle")
                                 .foregroundStyle(.green)
-                            Text(L10n.text("Она не переживёт перезапуск и не включает writer. Следующий этап всё равно потребует отдельной персональной приёмки нового exact-linked хода."))
+                            Text(L10n.pick("Подготовка сбросится после перезапуска. Следующий шаг позволит проверить сохранение этого ответа без изменения данных.", "Preparation resets when you restart. Next you can simulate saving this response without changing any data."))
                                 .font(.callout).foregroundStyle(.secondary)
-                            Button(L10n.text("Открыть personal acceptance rehearsal…")) {
+                            Button(L10n.pick("Пробная проверка…", "Run a dry check…")) {
                                 model.openSessionSpineAcceptance(current)
                             }
                             .buttonStyle(.borderedProminent).nativeHoverSurface()
@@ -240,9 +239,9 @@ struct SessionSpineReadinessView: View {
                         }.padding(14).background(Color.green.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
                     } else {
                         VStack(alignment: .leading, spacing: 11) {
-                            Toggle(L10n.text("Понимаю: это только per-launch readiness, без записи Session Spine"), isOn: $acknowledged)
+                            Toggle(L10n.pick("Подготовить ответ до перезапуска без записи на диск", "Prepare this reply until restart without saving it"), isOn: $acknowledged)
                                 .toggleStyle(.checkbox)
-                            Button(L10n.text("Подготовить этот точный ход")) {
+                            Button(L10n.pick("Подготовить ответ", "Prepare reply")) {
                                 model.armSessionSpinePilot(candidateHash: current.candidateHash)
                                 acknowledged = false
                             }
@@ -251,7 +250,7 @@ struct SessionSpineReadinessView: View {
                         }.padding(14).background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
                     }
 
-                    Text(L10n.text("Readiness не создаёт installation identity, intent или Session Spine store, не вызывает модель, команды либо инструменты и не меняет историю, Work Session, разрешения или Context Injection. Legacy turns не становятся кандидатами и никогда не backfill-ятся по времени или соседству."))
+                    Text(L10n.pick("Проверка не создаёт записей, не меняет историю, контекст и разрешения, не вызывает модель и инструменты. Старые ответы без прямой связи с задачей пропускаются.", "This check creates no records, leaves history, context and permissions intact and calls no models or tools. Older replies without a direct task link are skipped."))
                         .font(.caption).foregroundStyle(.secondary)
                 }.padding(22).frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -268,18 +267,18 @@ struct SessionSpineReadinessView: View {
     }
 
     private var title: String {
-        if current.recoveryRequired { return L10n.text("Пилот заблокирован без автоматического ремонта") }
-        return current.armed ? L10n.text("Точный кандидат подготовлен") : L10n.text("Writer остаётся выключенным")
+        if current.recoveryRequired { return L10n.pick("Нужна ручная проверка", "Manual review needed") }
+        return current.armed ? L10n.pick("Ответ подготовлен", "Reply prepared") : L10n.pick("Запись отключена", "Saving is off")
     }
 
     private var summary: String {
         if current.recoveryRequired {
-            return L10n.text("Read-only inspection обнаружил неоднозначное recovery-состояние. Ни одна запись не выполнялась.")
+            return L10n.pick("Не удалось определить состояние после прерывания. Данные остались без изменений.", "The state after interruption is unclear. Nothing was written.")
         }
         if current.armed {
-            return L10n.text("Явный opt-in связан с одним проверенным turn receipt и исчезнет при смене контекста или перезапуске.")
+            return L10n.pick("Подготовка касается только этого ответа. Она сбросится при смене контекста или перезапуске.", "Only this reply is prepared. Changing context or restarting clears this step.")
         }
-        return L10n.text("Можно подготовить один уже завершённый exact-linked ход к отдельной будущей приёмке. Это не разрешение на запись.")
+        return L10n.pick("Выберите завершённый ответ для пробной проверки. Сохранение нужно будет подтвердить отдельно.", "Prepare one completed reply for a dry run. Saving will need separate confirmation.")
     }
 
     private func badge(_ text: String, icon: String) -> some View {
@@ -296,10 +295,10 @@ struct SessionSpineReadinessView: View {
 
     private func safeguardLabel(_ value: String) -> String {
         switch value {
-        case "exact_history_save_and_readback": return L10n.text("точное сохранение и readback истории")
-        case "stable_non_authorizing_installation_identity": return L10n.text("стабильная identity без полномочий")
-        case "durable_intent_before_spine_apply": return L10n.text("durable intent до любой записи")
-        case "lost_response_recovery_without_duplicate_write": return L10n.text("recovery без повторной записи")
+        case "exact_history_save_and_readback": return L10n.pick("Сохранить историю и сверить её с оригиналом", "Save history and verify it against the original")
+        case "stable_non_authorizing_installation_identity": return L10n.pick("Проверить идентификатор установки без изменения прав", "Verify the installation identifier without changing access")
+        case "durable_intent_before_spine_apply": return L10n.pick("Сохранить намерение перед записью события", "Save the intent before recording an event")
+        case "lost_response_recovery_without_duplicate_write": return L10n.pick("Восстановить результат без дублирования", "Recover the result without duplication")
         case "one_new_personal_exact_linked_turn_acceptance": return L10n.text("отдельная приёмка нового личного хода")
         case "manual_recovery_for_unknown_tail": return L10n.text("ручная проверка UNKNOWN tail")
         default: return value

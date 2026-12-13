@@ -101,11 +101,12 @@ struct TaskCenterView: View {
         let rows = TaskCenterEntry.list(app)
         VStack(spacing: 0) {
             HStack {
-                Text(L10n.pick("Центр задач", "Task center")).font(.headline)
-                Text(String(rows.count)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                PanelHeading(title: L10n.pick("Центр задач", "Task center"), symbol: "checklist", compact: true)
+                Text(String(rows.count)).font(.system(size: 12, weight: .semibold).monospacedDigit()).foregroundStyle(PanelDesign.tint)
+                    .padding(.horizontal, 7).padding(.vertical, 3).background(PanelDesign.tint.opacity(0.1), in: Capsule())
                 Spacer()
                 Button(action: close) { Image(systemName: "xmark").frame(width: 22, height: 22) }
-                    .buttonStyle(.plain).accessibilityLabel(L10n.pick("Закрыть", "Close"))
+                    .buttonStyle(.nativeHover(minSize: 26)).accessibilityLabel(L10n.pick("Закрыть", "Close"))
             }.padding(.horizontal, 16).padding(.vertical, 10)
             Divider()
             if let failure { Text(failure).foregroundStyle(.orange).font(.caption).padding(10) }
@@ -120,7 +121,7 @@ struct TaskCenterView: View {
                             if row.id != rows.last?.id { Divider().padding(.leading, 45) }
                         }
                     }
-                }.frame(height: min(440, CGFloat(rows.count * 86 + rows.reduce(0) { $0 + $1.questions.count } * 120)))
+                }.frame(height: min(440, CGFloat(rows.count * 86 + rows.reduce(0) { $0 + $1.questions.count } * 169)))
             }
         }.frame(width: 356)
     }
@@ -142,7 +143,7 @@ struct TaskCenterView: View {
             HStack(spacing: 8) {
                 Button { open(row) } label: {
                     HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: row.phase.icon).foregroundStyle(row.phase.tint).frame(width: 20, height: 18)
+                        PanelIcon(name: row.phase.icon, size: 29, tint: row.phase.tint)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(verbatim: row.chat.displayTitle).fontWeight(.medium)
                             Text(verbatim: row.subtitle(app)).font(.caption).foregroundStyle(.secondary)
@@ -158,14 +159,15 @@ struct TaskCenterView: View {
                             catch { failure = error.localizedDescription }
                         }
                     } label: { Image(systemName: "stop.circle").frame(width: 26, height: 26) }
-                        .buttonStyle(.plain).help(L10n.pick("Остановить задачу", "Stop task"))
+                        .buttonStyle(.nativeHover).help(L10n.pick("Остановить задачу", "Stop task"))
+                        .accessibilityLabel(L10n.pick("Остановить задачу", "Stop task"))
                 } else if row.phase == .scheduled {
                     Button(L10n.text("Отмена")) { limits.cancel(row.id) }.controlSize(.small)
                 }
             }
             ForEach(row.questions) { item in
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(verbatim: item.text).font(.callout).lineLimit(3)
+                    Text(verbatim: item.text).font(.callout).lineLimit(3).help(item.text)
                     ForEach(item.options, id: \.self) { option in
                         Button {
                             guard let state = app.executions[row.id] else { return }
@@ -174,10 +176,10 @@ struct TaskCenterView: View {
                                 failure = nil
                             } catch { failure = error.localizedDescription }
                         } label: { Text(verbatim: option).lineLimit(2).frame(maxWidth: .infinity) }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(PanelActionStyle())
                     }
-                    Button(L10n.pick("Ответить в чате", "Reply in chat")) { open(row) }.buttonStyle(.link)
-                }.padding(.leading, 30)
+                    Button(L10n.pick("Ответить в чате", "Reply in chat")) { open(row) }.buttonStyle(.plain).foregroundStyle(PanelDesign.tint).padding(.vertical, 4)
+                }.padding(.leading, 39)
             }
         }.padding(.horizontal, 15).padding(.vertical, 12)
     }

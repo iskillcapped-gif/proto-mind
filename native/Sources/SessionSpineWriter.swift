@@ -272,13 +272,12 @@ struct SessionSpineWriterView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Label("Session Spine · single-turn writer", systemImage: "pencil.and.outline")
-                    .font(.title3.weight(.semibold))
+                PanelHeading(title: L10n.pick("Сохранение ответа", "Save reply"), symbol: "pencil.and.outline", compact: true)
                 Text(receipt == nil ? preview.state : "CLOSED").font(.caption2.weight(.semibold))
                     .padding(.horizontal, 8).padding(.vertical, 4)
                     .background(statusColor.opacity(0.13), in: Capsule()).foregroundStyle(statusColor)
                 Spacer()
-                Button(L10n.text("Закрыть")) { dismiss() }.keyboardShortcut(.cancelAction)
+                PanelDismissButton { dismiss() }.keyboardShortcut(.cancelAction)
             }.padding(20)
             Divider()
             ScrollView {
@@ -308,13 +307,13 @@ struct SessionSpineWriterView: View {
                             Label(preview.recoveryReady ? L10n.text("Восстановление exact intent") : L10n.text("Первая личная запись Session Spine"),
                                   systemImage: "exclamationmark.shield")
                                 .font(.headline).foregroundStyle(.orange)
-                            Text(L10n.text("После финальной проверки могут быть затронуты только conversations.json и три private namespace: identity, intent и Session Spine. Каждый этап проверяется receipt/recovery-контрактом; Work Session останется read-only."))
+                            Text(L10n.pick("ПМ может сохранить историю conversations.json, идентификатор установки, намерение записи и событие диалога. Каждый шаг проверяется. Журнал задач останется без изменений.", "PM can save conversations.json, the installation identifier, the write intent and the conversation event. Each step is verified. The task log stays unchanged."))
                                 .font(.callout).foregroundStyle(.secondary)
-                            Toggle(L10n.text("Понимаю область записи и подтверждаю только этот exact-linked ход"), isOn: $acknowledged)
+                            Toggle(L10n.pick("Подтверждаю сохранение только этого ответа в указанных файлах", "Save only this reply in the listed files"), isOn: $acknowledged)
                                 .toggleStyle(.checkbox)
                             Text(preview.confirmationToken).font(NativeTheme.codeFont).textSelection(.enabled)
                             TextField(L10n.text("Введите точную фразу"), text: $token).textFieldStyle(.roundedBorder)
-                            Button(model.applyingSessionSpineWriter ? L10n.text("Проверяем и записываем…") : L10n.text("Записать один точный ход")) {
+                            Button(model.applyingSessionSpineWriter ? L10n.text("Проверяем и записываем…") : L10n.pick("Сохранить один ответ", "Save this reply")) {
                                 Task { await model.applySessionSpineWriter(preview, token: token, acknowledgement: acknowledged) }
                             }
                             .buttonStyle(.borderedProminent).nativeHoverSurface()
@@ -326,7 +325,7 @@ struct SessionSpineWriterView: View {
                               systemImage: preview.closed ? "checkmark.seal" : "hand.raised")
                             .padding(14).background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
                     }
-                    Text(L10n.text("P2l не вызывает модель, провайдера, команды или инструменты; не делает legacy backfill, repair или automatic retry; не меняет разрешения и Context Injection. Потерянный ответ восстанавливается только из точного durable intent и повторной ручной проверки."))
+                    Text(L10n.pick("Модель и инструменты не запускаются. Права и контекст не меняются. ПМ не исправляет и не повторяет запись автоматически. Восстановление требует ручной проверки того же намерения.", "No models or tools run. Access and context stay unchanged. PM will not automatically repair or retry a write. Recovery requires manual verification of the original intent."))
                         .font(.caption).foregroundStyle(.secondary)
                 }.padding(22).frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -336,10 +335,10 @@ struct SessionSpineWriterView: View {
 
     private var statusColor: Color { receipt != nil || preview.closed ? .green : preview.canApply ? .orange : .red }
     private var title: String { receipt != nil ? L10n.text("Проверяемая запись завершена") : preview.closed ? L10n.text("Ход уже записан")
-        : preview.recoveryReady ? L10n.text("Продолжить только подтверждённый durable intent") : preview.canApply ? L10n.text("Последний gate перед writer") : L10n.text("Writer заблокирован") }
+        : preview.recoveryReady ? L10n.pick("Завершить прерванную запись", "Complete an interrupted write") : preview.canApply ? L10n.pick("Подтверждение записи", "Confirm saving") : L10n.pick("Невозможно сохранить", "Cannot save") }
     private var summary: String { preview.recoveryReady
-        ? L10n.text("Существующий prepared intent точно совпал с этим turn; новый токен разрешает только его завершение.")
-        : L10n.text("Источник, история, Work Session, private paths и P2j/P2k evidence связаны одним self-hashed preview.") }
+        ? L10n.pick("Намерение совпало с этим ответом. Подтверждение разрешит только завершение прерванной записи.", "The saved intent matches this reply. Confirmation only authorizes completing the interrupted write.")
+        : L10n.pick("ПМ связывает источники ответа, историю, журнал задач и результаты проверок одной контрольной суммой.", "One checksum binds the response sources, history, task log and verification results.") }
 
     private func detail(_ label: String, _ value: String) -> some View {
         HStack(alignment: .firstTextBaseline) {

@@ -120,7 +120,7 @@ struct TaskCriteriaView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Label(L10n.text("Готово, когда…"), systemImage: "checklist").font(.title2.weight(.semibold))
+            PanelHeading(title: L10n.text("Готово, когда…"), symbol: "checklist", compact: true)
             Text(L10n.text("Как понять, что задача решена? До 8 пунктов, по одному на строку."))
                 .foregroundStyle(.secondary)
             TextEditor(text: $draft).font(NativeTheme.interfaceFont).padding(10)
@@ -170,7 +170,7 @@ struct TaskReviewView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                Label(L10n.text("Ручная приёмка"), systemImage: "person.crop.circle.badge.checkmark").font(.title3.weight(.semibold))
+                PanelHeading(title: L10n.text("Ручная приёмка"), symbol: "person.crop.circle.badge.checkmark", compact: true)
                 Text(NativeManualReview.label(run.value["acceptance"].text)).font(.headline)
                 Text(L10n.format("\(run.title). Автоматическая проверка достижения цели не выполнялась. Оценка ниже принадлежит оператору, а не модели."))
                     .foregroundStyle(.secondary)
@@ -275,7 +275,7 @@ struct TaskReviewView: View {
 
     private func confirmationSheet(_ preview: NativeManualReviewPreview) -> some View {
         VStack(alignment: .leading, spacing: 18) {
-            Label(L10n.text("Записать вашу оценку?"), systemImage: "hand.raised").font(.title2.weight(.semibold))
+            PanelHeading(title: L10n.text("Записать вашу оценку?"), symbol: "hand.raised", compact: true)
             Text(preview.selection["decision"].text == "accepted" ? L10n.text("Вы лично принимаете результат по заданным критериям.") : L10n.text("Вы отмечаете, что результат требует доработки."))
             Text(L10n.format("Отмечено выполненными: \(preview.selection["checks"].items.filter { $0.text == "met" }.count)/\(criteria.count). Наблюдаемых файлов: \(preview.value["observations"].items.count)."))
             ScrollView {

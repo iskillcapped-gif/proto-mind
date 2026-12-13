@@ -36,6 +36,7 @@ extension AppModel {
     static func delegatedTaskBody(_ text: String) -> String { delegatedTaskOrigin(text)?.body ?? text }
 
     func stopWorkspaceTools(for state: ConversationExecution) {
+        state.showMeTurn?.closeTools()
         state.workspaceToolsAllowed = false
         for task in state.inputCalls.values { task.cancel() }
         state.inputCalls.removeAll()
@@ -173,6 +174,12 @@ extension AppModel {
         guard case .object = args else { throw NativeError.message("Invalid workspace arguments.") }
         let panel = agentDestination(for: source.id)
         switch name {
+        case "pm_clip_frame", "pm_record_replay":
+            guard let media = state.showMeTurn, let path = source.workspacePath else { throw ShowMeClip.invalid }
+            let value = try await media.tool(name, args: args, workspace: path)
+            _ = try requireWorkspaceTurn(state, request)
+            guard state.showMeTurn === media else { throw CancellationError() }
+            return value
         case "pm_offer_continuation":
             let next = args["next_step"].text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !next.isEmpty, next.count <= 8000, let index = conversations.firstIndex(where: { $0.id == source.id }) else { throw NativeError.message("Use a short, concrete next step.") }
@@ -372,7 +379,9 @@ extension AppModel {
             let url = try NativeBrowserURL.parse(args["url"].text)
             let browser = NativeBrowserTab()
             guard panel.open(.browser(browser)) != nil else { throw NativeError.message("Close a panel tab first.") }
-            browser.openTab = { [weak panel] url in panel?.openBrowser(url) }
+            let owner = state.conversationID
+            browser.bookmarkChatID = owner
+            browser.openTab = { [weak panel] url in panel?.openBrowser(url, bookmarkChat: owner) }
             browser.navigate(url.absoluteString)
             return .object(["browser_id": .string(browser.id.uuidString), "status": .string("loading"), "url": .string(url.absoluteString)])
         case "pm_browser_inspect", "pm_browser_action", "pm_browser_navigate", "pm_browser_screenshot":

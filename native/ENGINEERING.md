@@ -109,6 +109,18 @@ inert. An open presentation page or VoiceOver gets the regular content. Keep the
 models and presentations when changing display modes. In normal mode, use normal window levels.
 Minimizing or closing the group preserves enabled preferences.
 
+- **Project windows.** `ProjectWindowMemory` observes frames, splits and visibility for the main
+  selection. It saves before switching roots or modes and debounces resizing. Use the preferred
+  uncompressed frame when docked. Restore after attaching the window and avoid moving fullscreen
+  or sheet-bound windows. Only `ProjectLayouts` can explicitly restore tab contents.
+- **Project bookmarks.** `ProjectBookmarks` uses hashed project scopes in profile UI defaults.
+  Folderless chats get an isolated list. A browser opened from a side chat retains its origin.
+  Suggestions are local. Only a deliberate save stores a title and sanitized path.
+- **Read aloud.** `ResponseReader` snapshots a single reply and guards synthesizer completion
+  callbacks by generation. Stop it before capturing microphone input. This path has no provider.
+- **Compare.** `native_file_changes.py` indexes bounded previews by UTF-8 bytes and extracts
+  unambiguous turn patches. `FileComparison` parses saved hunks only when the user requests them.
+  Never use the current working tree as a substitute for a missing task baseline.
 - **Docking and size.** Attached panels occupy fixed upper and lower slots with small gaps and a
   saved height split. Reattachment and return-to-position reset the column width and split.
   Content-derived hosting constraints must respect slot geometry. Attached expansion uses the
@@ -168,10 +180,16 @@ animation have independent state.
 
 `AppUpdateMonitor` detects a different build in the running bundle. The operator can request a
 relaunch, with confirmation if tasks are active. Its separate release check reads the public GitHub
-feed, including betas.
+feed, including betas. Only the portable edition defaults to periodic checks.
+The six-hour cache stores the check time, validated version tag and installer
+availability. Reconstruct URLs from the fixed project repository. A replacement
+on disk takes priority over a public download offer.
 
 ## Files and documents
 
+`WorkspaceFileBrowser` owns each panel’s location, filter and latest listing request.
+Revalidate the conversation and root on return. A file list opened from a side chat
+keeps its origin even after a preview replaces the list or main selection changes.
 `WorkspaceFileOpening` opens project links and previews through the service bridge.
 `WorkspaceAnswerPreview` is a transient document bound to the original conversation.
 `native_documents.py` provides bounded project reads and atomic create-only writes. Quick Look
@@ -196,6 +214,13 @@ symlinks. Library → Images/Files keeps the entry until the operator deletes it
 thumbnails and picture/PDF previews can use the verified copy if the original moves, changes or
 disappears. Reattaching goes through a temporary copy and normal checks so the bridge never reads
 PM's state as an attachment. The library is excluded from private backups.
+
+### Show Me
+
+- [Usage and limits](SHOW_ME.md). `ShowMeStudio` owns the one active recording or preview. `ShowMeLinks`, `ShowMeMedia` and `ShowMeRecording` handle imports, time bounds, audio, sampled frames and display/window capture. `ShowMeTurn` captures the origin and short-lived permission. Keep replay identity and response ID bound to the original task.
+- `native_show_me.py` validates the private media packet before dispatch. Optional local edits go through `native_show_me_sources.py` using per-file fingerprints, without staging or committing. `native_show_me_review.py` rebuilds the patch and checks its digest and source against the managed worktree before application. Keep the preview read-only and never auto-apply a model result.
+- Run `python3 -m unittest proto_mind.tests.test_native_show_me` and `bash scripts/test_native.sh --show-me-only`. The integration check uses a generated movie, local Git repositories, the bridge and a fixture provider. The gallery exercises preview and compact layouts. To exercise a real replay, run `bash scripts/test_native.sh --show-me-only --show-me-replay` on macOS 15+ with existing screen capture permission. This optional check launches a temporary, non-activating test window. It records the synthetic animation in that window alone. It never requests a microphone or sends data to a provider.
+- Shared panel controls are in `PanelDesign.swift`. `SettingsNavigation` indexes both interface languages. `NativeSettingsView.context` holds the originating composer for model controls. `ComposerPopover` measures the current page against the parent window bounds.
 
 ## Model providers and live updates
 
@@ -335,6 +360,10 @@ carry. A page-world script reports modal WebAuthn requests and leaves conditiona
 The tab offers the default browser at the page where sign-in started. Take the host from WebKit
 frame info.
 
+`BrowserSuggestions` builds rows locally from a bounded in-memory site list and
+shortcuts. Only completed non-messenger web navigations contribute an origin.
+Keep keystrokes, paths and URL parameters out of history and suggestion requests.
+
 `BrowserContext` captures explicit, bounded page or selection text in WebKit's isolated world.
 Revalidate navigation and preserve the URL, partial marker and untrusted-source boundary through
 user messages and steering. Draft handoff preserves text and attachments. Voice captures the exact
@@ -357,6 +386,13 @@ tests.
 
 ### Voice, dictation and iPhone
 
+`MacVoiceConversation` alternates Apple Speech and system synthesis with a normal
+chat turn. Snapshot the conversation, project, account, model and access mode.
+On change, reject unsent work and suppress stale callbacks. A local Ollama or mock
+turn can run without cloud consent. Every other provider retains its consent check.
+Never reuse a running task as a new Mac voice turn. The preview-only dictation
+button remains independent of the voice auto-send preference.
+
 `LiveVoiceModel`, `LiveVoiceTransport` and `LiveVoiceAudio` own the explicit GPT Live API call.
 `LiveVoiceProtocol` validates completed Responses function items. `LiveVoiceTools` routes commands
 through captured executions and preserves editor drafts and attachments. Hanging up closes audio
@@ -367,7 +403,7 @@ in preferences v3 and issues fresh bridge tokens. Private restore clears the sel
 `DictationModel` and `DictationSpeech` insert Apple Speech results into the captured draft. Use
 utterance delegate boundaries to retain completed speech separately from the revisable partial.
 Apple may reset `bestTranscription` after a pause in the same task. Preserve manual edits and other
-conversations when results arrive late. The operator submits the draft. Dictation and GPT Live have
+conversations when results arrive late. The operator submits the draft. Dictation, Mac voice and GPT Live have
 exclusive microphone ownership.
 
 `MobileRemoteModel` starts disabled on each PM launch. `MobileRemoteHTTP` listens on IPv4 loopback

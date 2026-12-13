@@ -173,7 +173,7 @@ struct BrowserContextView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text(L10n.pick("Передать в задачу", "Use in a task")).font(.title2.weight(.semibold))
+            PanelHeading(title: L10n.pick("Передать в задачу", "Use in a task"), symbol: "arrowshape.turn.up.right", compact: true)
             Text(snapshot.title).font(.headline).lineLimit(2)
             Text(snapshot.url.absoluteString).font(.caption).foregroundStyle(.secondary).textSelection(.enabled).lineLimit(3)
             Picker(L10n.pick("Диалог", "Conversation"), selection: $destination) {

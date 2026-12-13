@@ -562,6 +562,17 @@ class CodexAdapterTests(unittest.TestCase):
         self.assertNotIn("reasoning_effort", calls["turn/start"])
         self.assertNotIn("serviceTier", calls["turn/start"])
 
+    def test_persistent_requires_live_catalog_and_reaches_turn_unchanged(self):
+        rpc = self.client.connect()
+        rpc.model_data.append({"model": "gpt-6.3-astra", "supportedReasoningEfforts": [
+            {"reasoningEffort": "persistent"}, {"reasoningEffort": "unknown"}]})
+        self.assertEqual([x["id"] for x in self.client.models()[-1]["reasoning_efforts"]], ["persistent"])
+        with self.assertRaisesRegex(codex.CodexConnectionError, "not supported"):
+            self.answer(model="fixture-model", reasoning_effort="persistent")
+        self.answer(model="gpt-6.3-astra", reasoning_effort="persistent")
+        self.assertEqual(dict(rpc.calls)["turn/start"]["effort"], "persistent")
+        self.assertEqual(dict(rpc.calls)["thread/start"]["sandbox"], "read-only")
+
     def test_defaults_bind_catalog_model_and_its_default_effort(self):
         self.answer()
         calls = dict(self.client.rpc.calls)

@@ -7,10 +7,10 @@ struct ProjectMemoryView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Label(L10n.text("Память проекта"), systemImage: "brain.head.profile").font(.title2.weight(.semibold))
+                PanelHeading(title: L10n.text("Память проекта"), symbol: "brain.head.profile", compact: true)
                 Spacer()
-                Button { Task { await model.refresh(recall: searching) } } label: { Image(systemName: "arrow.clockwise") }.disabled(model.locked)
-                Button { model.close() } label: { Image(systemName: "xmark") }.disabled(model.saving).keyboardShortcut(.cancelAction)
+                Button { Task { await model.refresh(recall: searching) } } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.nativeHover).accessibilityLabel(L10n.text("Обновить")).disabled(model.locked)
+                PanelDismissButton { model.close() }.disabled(model.saving).keyboardShortcut(.cancelAction)
             }.padding(22)
             Divider()
             ScrollView {

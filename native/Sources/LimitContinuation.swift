@@ -132,6 +132,7 @@ extension AppModel {
             conversations[index].messages[last].limitOrigin = ClaudeLimitOrigin(workspace: chat.workspacePath)
         }
         conversations[index].workspacePath = path
+        if chat.id == selectedID { projectWindows.projectChanged(self) }
     }
 
     /// The bridge reports the usage limit in the interface language.

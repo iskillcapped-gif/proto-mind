@@ -194,6 +194,7 @@ extension NativeChecks {
         try check(playbackLevel == 0 && audio.capturedFrames == 0,
                   "Stopped playback clears the desktop glow without starting an audio device")
         var settingsOpened = false
+        app.liveVoice.setMode(.live)
         app.presentLiveVoice { settingsOpened = true }
         try check(settingsOpened && app.settingsSection == .voice && !app.showLiveVoice
                   && !app.liveVoice.inCall && !app.cloudConsent,

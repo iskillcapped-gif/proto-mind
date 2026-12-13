@@ -8,18 +8,15 @@ struct SkillAuthoringView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Image(systemName: "books.vertical").font(.title2)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(L10n.text("Из урока в навык")).font(.title2.weight(.semibold))
-                    Text(L10n.text("Опишите процедуру, проверьте и сохраните отдельно")).font(.caption).foregroundStyle(.secondary)
-                }
+                PanelHeading(title: L10n.pick("Из урока в навык", "Create a skill"), symbol: "books.vertical",
+                             subtitle: L10n.pick("Опишите шаги и проверьте их перед сохранением.", "Describe the steps and review them before saving."), compact: true)
                 Spacer()
                 if model.loading || model.committing { ProgressView().controlSize(.small) }
-                Button { Task { await model.refresh() } } label: { Image(systemName: "arrow.clockwise") }
+                Button { Task { await model.refresh() } } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.nativeHover).accessibilityLabel(L10n.text("Обновить"))
                     .disabled(model.locked).help(L10n.text("Перечитать источник и библиотеку; старое подтверждение будет сброшено"))
-                Button { model.close() } label: { Image(systemName: "xmark") }
+                PanelDismissButton { model.close() }
                     .disabled(model.committing).keyboardShortcut(.cancelAction)
-            }.padding(22)
+            }.buttonStyle(.nativeHover).padding(.horizontal, 20).padding(.vertical, 16)
             Divider()
             ScrollViewReader { scroll in
                 ScrollView {

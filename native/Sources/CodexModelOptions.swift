@@ -1,7 +1,7 @@
 import Foundation
 
 enum CodexReasoningEffort: String, CaseIterable, Identifiable {
-    case none, minimal, low, medium, high, xhigh, max, ultra
+    case none, minimal, low, medium, high, xhigh, max, ultra, persistent
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -13,6 +13,7 @@ enum CodexReasoningEffort: String, CaseIterable, Identifiable {
         case .xhigh: return L10n.text("Очень высокое")
         case .max: return L10n.text("Макс.")
         case .ultra: return L10n.text("Ультра")
+        case .persistent: return L10n.pick("Непрерывный", "Persistent")
         }
     }
 }
@@ -21,6 +22,8 @@ struct CodexModelOption: Identifiable, Equatable {
     let id: String
     let name: String
     let isDefault: Bool
+    let acceptsAudio: Bool
+    let acceptsImages: Bool
     let efforts: [CodexReasoningEffort]
     let defaultEffort: CodexReasoningEffort?
 
@@ -29,6 +32,8 @@ struct CodexModelOption: Identifiable, Equatable {
         guard !identifier.isEmpty, identifier.count <= 160 else { return nil }
         id = identifier
         name = value["name"].text.isEmpty ? identifier : value["name"].text
+        acceptsAudio = value["input_modalities"].items.contains(.string("audio"))
+        acceptsImages = value["input_modalities"].items.contains(.string("image"))
         isDefault = value["default"].flag
         let supported = Set(value["reasoning_efforts"].items.compactMap { CodexReasoningEffort(rawValue: $0["id"].text) })
         efforts = CodexReasoningEffort.allCases.filter { supported.contains($0) }

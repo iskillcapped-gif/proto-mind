@@ -49,22 +49,71 @@ Click its colored icon to restore the layout. Right-click the folder to update
 or forget it. New browser tabs reopen the site origin without paths or query
 parameters. A restored terminal needs an explicit click on **Start shell**.
 
+## Project tools
+
+- **Window positions.** Changing the project in the main chat restores its
+  window geometry and panel visibility, including detached windows. Open
+  tabs remain in place. To keep the same positions across projects, disable
+  **Settings → Appearance → Remember windows per project**. Manual layouts
+  still work separately.
+- **Bookmarks.** Click the star in a browser tab, check the displayed URL
+  and save the page. You can search by title in the address field. Use the
+  star again to rename or delete an entry. The local list holds up to 100
+  links per project. Chats without a folder each have their own list.
+  Bookmarks keep titles and paths. Query strings and fragments are removed
+  except for the video ID of a YouTube watch page. The saved URL may reopen
+  a more general page. Clearing recent sites leaves bookmarks intact.
+- **Read aloud.** Click the speaker below a reply. macOS reads the answer
+  using system speech. No microphone, model request or voice API key is
+  needed. Click again or use Stop in the sidebar. Starting dictation or
+  a voice conversation ends playback.
+- **Compare.** After a task ends, use **Compare** beside a filename. The
+  wide view lines up the two sides. Smaller panels show inline edits.
+  Codex may provide a combined patch. Otherwise PM lists the saved edit
+  steps. The task log can contain excerpts of edited files. Older logs,
+  shell-only changes and binary files may have no text comparison. The
+  view never reads your current files or resets any changes.
+
 ## Browser material and results
+
+Starting in 0.77.1, the browser suggests recent sites and common destinations
+locally. PM remembers up to 40 site origins in memory for this session, shared
+between ordinary browser windows. Recent sites exclude paths, queries,
+fragments, sign-in details and messenger tabs. Use **Clear recent sites** to
+forget the list. Typing does not contact a search service. Selecting the search
+row or submitting a multi-word query opens DuckDuckGo.
+
+The folder icon in a panel opens that conversation’s project. Use the folder path
+to go up or return to the root. Reopening the folder preserves your filter.
+Right-click a file to copy its path or show it in Finder. Opening a document
+previews it. Choose the paperclip to attach supported files to the original chat.
 
 Open a page in a panel, optionally select a passage, then choose **Use in a task**.
 Review the captured text and destination, add it to a draft and send. The source
 link and bounded text snapshot are saved in the message. Forms, images and
 embedded frames are excluded; no page is continuously shared. The same explicit
-workflow is available by voice. A completed response can be opened beside chat.
+workflow is available through GPT Live. A completed response can be opened beside chat.
 
 The DMG includes `DemoProject`, a fictional brief and a walkthrough. It contains
 no account, API key or pre-generated answer.
 
 ## Optional features
 
-- **Voice:** Menu → Settings → Voice. Connect your own OpenAI API key; API
-  usage is billed separately from ChatGPT. macOS asks for microphone permission
-  when voice is first enabled. Opening setup does not activate the microphone.
+- **Mac voice (0.77.1 and later).** Choose **Menu → Settings → Voice** and use
+  the waveform button by the menu or the microphone on the cube. Apple Speech
+  transcribes what you say and macOS reads the reply. For languages without
+  on-device recognition Apple can process audio on its servers. The selected
+  chat receives the text and retains the exchange in history. No separate voice
+  fee or OpenAI voice key is required. The model’s usage limits and charges still
+  apply. For a local model choose Ollama. By default, PM sends after a pause in
+  ordinary chats and waits for **Send** with Full Mac access or API models.
+  Switching chats ends Mac voice. Ending voice leaves accepted tasks running.
+  The composer microphone still dictates a draft that you send yourself.
+- **GPT Live.** Choose this mode in **Settings → Voice** for OpenAI’s real-time
+  conversation and task controls. Audio is sent to OpenAI. This requires your
+  own API key and is billed separately from ChatGPT. Existing profiles with a
+  saved voice key keep this mode until you choose another one. Opening settings
+  does not start the microphone.
 - **Mac access:** use the access selector in the composer. Chat-only is the
   default. Full access allows operations on this Mac, including outside a
   selected project, and can be remembered when you explicitly choose it.
@@ -75,7 +124,7 @@ no account, API key or pre-generated answer.
   the conversation. API/local routes do not inherit those screen tools.
 - **Claude:** uses the unmodified Claude Code sign-in and the account's available
   models and usage limits. PM supports one Claude login; multiple ChatGPT
-  accounts remain independent. See [Claude setup](https://github.com/iskillcapped-gif/proto-mind/blob/v0.76.0-beta/CLAUDE_CONNECTION.md).
+  accounts remain independent. See [Claude setup](https://github.com/iskillcapped-gif/proto-mind/blob/v0.78.0-beta/CLAUDE_CONNECTION.md).
 - **Connected tools:** add your own MCP connections in Settings → Connections.
   Enabled services can perform actions on your behalf in authorized tasks.
 - **Saved attachments:** Library → Images / Files keeps copies of sent pictures,
@@ -84,7 +133,7 @@ no account, API key or pre-generated answer.
 - **iPhone preview:** the optional PM Remote connection starts off. PM Remote 0.2.0 supports replies to active questions in shared chats. The separate
   iOS project needs Xcode installation and private Tailscale pairing; no iPhone
   app is included in this DMG or published on the App Store. Physical-phone
-  verification is still pending. See [PM Remote setup](https://github.com/iskillcapped-gif/proto-mind/blob/v0.76.0-beta/ios/README.md).
+  verification is still pending. See [PM Remote setup](https://github.com/iskillcapped-gif/proto-mind/blob/v0.78.0-beta/ios/README.md).
 - **GitHub:** connect your own account in Settings → Connections. GitHub CLI
   (`gh`) is currently a separate prerequisite; follow the connection screen.
 - **Local models:** install and run Ollama separately, then select it in
@@ -100,9 +149,13 @@ The portable app keeps its profile in
 
 The application bundle contains code and runtimes, never the maker's dialogs,
 memory, login or API key. Replacing the app in Applications leaves your profile
-in place. Choose **Proto-Mind → Check for Updates…** to see the latest published
-release. When a newer version is available, download the DMG, finish running
-tasks and quit Proto-Mind before replacing it in Applications.
+in place. Choose **Proto-Mind → Check for Updates…** for a manual check.
+From 0.77.1, the portable app checks the public GitHub release list on launch
+and every six hours while running, reusing a recent check across restarts.
+Turn this off in **Settings → Advanced**. The sidebar **Update** button opens
+the release details when a newer Mac DMG is available. Download it, finish
+running tasks, quit PM and replace the copy in Applications. An older release
+needs one manual installation to gain this feature.
 
 Use Settings → Data and backups to create a private backup before an update.
 Recovery currently requires the same profile paths; automatic migration to a

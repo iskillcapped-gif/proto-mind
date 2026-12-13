@@ -14,13 +14,34 @@ For current development guidance, see [`AGENTS.md`](AGENTS.md). The [current pri
 
 ## Native macOS Direction
 
-The current native workspace is **Native 0.76.0 / PM Remote 0.2.0 Preview**, built with SwiftUI/AppKit over the existing Python cognitive core. Models can work with PM projects, conversations, browser pages, documents and explicitly connected services. This development line is separate from the earlier submitted Build Week baseline. [Download the 0.76.0 portable beta for Apple Silicon](https://github.com/iskillcapped-gif/proto-mind/releases/tag/v0.76.0-beta).
+The current native workspace is **Native 0.78.0 / PM Remote 0.2.0 Preview**, built with SwiftUI/AppKit over the existing Python cognitive core. Models can work with PM projects, conversations, browser pages, documents and explicitly connected services. This development line is separate from the earlier submitted Build Week baseline. [Download the 0.78.0 portable beta for Apple Silicon](https://github.com/iskillcapped-gif/proto-mind/releases/tag/v0.78.0-beta).
+
+**New in 0.78.0** — switch projects and your window positions come back. Use
+the browser star to save a project bookmark, the speaker under a reply to hear
+it read aloud, or **Compare** next to an edited file to review the recorded
+changes. PM labels incomplete excerpts and keeps the file on disk untouched.
+[Where to find these controls](INSTALL_MACOS.md#project-tools).
+
+**Mac voice.** The sidebar and cube voice button can use
+**Mac voice** without a voice API key. Choose the language, system voice and when
+to send in **Settings → Voice**. It transcribes a turn, sends text to the current
+chat and reads the model’s reply. Model usage still applies. With Full Mac access
+or an API model the default is to press **Send**. The separate GPT Live mode remains
+available. See [installation and privacy notes](INSTALL_MACOS.md).
+
+The address bar suggests sites locally. Each file panel keeps its own project,
+folder and filter. Portable users get a sidebar **Update** offer when GitHub
+lists a newer Mac installer. The current pins are Codex 0.177.4 and Claude Code
+2.1.346 (SDK 0.2.193). **Persistent** appears in violet only when Codex advertises
+it for the selected model.
 
 **PM Remote for iPhone (development):** a native iOS client and optional Mac connection for selected projects/chats, reading replies, sending tasks and live updates, exact-turn Stop and new chats. It uses private HTTPS with local pairing approval, preserves Mac drafts and never automatically retries an uncertain command. [Build, setup and verification boundaries](ios/README.md). iOS installation is a separate step from building the Mac app.
 
 **Claude Code:** sign in through **Settings → Connections → Claude**, then select Claude in any chat. The official SDK/CLI supports the user's own Claude Code subscription or explicit API login. Claude shares PM's editor, memory and journal; tools require the conversation's Mac access. Each conversation resumes its exact saved Claude session, including tool history. New sessions bootstrap from up to 300,000 characters of local conversation with explicit omissions; the former 12 × 2,000 limit no longer applies to Claude. While Claude works, a message typed in the chat reaches it as an update, as with Codex. [Setup and current limits](CLAUDE_CONNECTION.md).
 
 **Claude continuity (0.74.2):** a resumed Claude session receives current memory and Observer labels on every turn, and an interrupted session continues on the next message. A failed or stopped request stays visible to every model, marked incomplete. Long pastes no longer become automatic memories, and isolated worktree tasks share their project's memory. [Release details](NATIVE_MACOS_ROADMAP.md#claude-continuity-and-memory-bounds--native-0742).
+
+**[Show Me](native/SHOW_ME.md) (included in 0.78.0).** Record a screen from the cube, open a video or audio clip with **+**, or bring in a media link. Ask Codex to analyze the selected part, or let it investigate a bug in a separate Git checkout. Review the patch, command results and any captured test replay before applying changes. The model picker, settings search, side windows and review dialogs also share an updated interface.
 
 **Managing parallel tasks (0.76.0).** Hover over the cube and choose the list button to see which chat needs an answer, is running or is waiting for a scheduled continuation. You can reply to workspace questions in that list or from [PM Remote](ios/README.md). In the sidebar, hover over the current project folder to save its layout. Click the saved layout icon to restore it, or right-click to update or forget it. [Release details](NATIVE_MACOS_ROADMAP.md#parallel-tasks--native-0760)
 

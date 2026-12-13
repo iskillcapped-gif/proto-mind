@@ -56,6 +56,42 @@ class FileChangeDisplayTests(unittest.TestCase):
         self.assertTrue(bounded["file_changes_truncated"])
         self.assertLessEqual(sum(len(item["path"].encode("utf-8")) for item in bounded["file_changes"]), 8192)
 
+    def test_edit_ranges_are_utf8_bounded_for_multiple_files(self):
+        run = AgentRun(Path("/fixture"), lambda _: None)
+        run.record({"type": "fileChange", "id": "multi", "status": "completed", "changes": [
+            {"path": "first", "kind": {"type": "add"}, "diff": "🙂 и текст\n"},
+            {"path": "second", "diff": "@@ -1 +1 @@\n-рано\n+поздно"},
+            {"path": "third", "diff": "x" * 7000},
+            {"path": "fourth", "diff": "must not leak into third"}]}, True)
+        row = run.items["multi"]
+        raw, parts = row["diff_preview"].encode(), row["diff_parts"]
+        self.assertEqual(len(parts), 3)
+        self.assertEqual(parts[0]["kind"], "add")
+        self.assertTrue(parts[2]["partial"])
+        self.assertNotIn("must not leak", row["diff_preview"])
+        second = parts[1]
+        self.assertEqual(raw[second["offset"]:][:second["bytes"]].decode(), "@@ -1 +1 @@\n-рано\n+поздно")
+        self.assertNotIn("diff_parts", public_tool(row))
+
+    def test_turn_comparison_rejects_ambiguous_paths_failed_edits_and_invalid_hunks(self):
+        def review(patch, status="completed"):
+            run = AgentRun(Path("/fixture"), lambda _: None)
+            run.record({"type": "fileChange", "id": "edit", "status": status,
+                        "changes": [{"path": "main.py"}]}, True)
+            run.update_diff(patch)
+            run.finish("completed")
+            return run.receipt.get("file_comparisons", [])
+        valid = "diff --git a/main.py b/main.py\n--- a/main.py\n+++ b/main.py\n@@ -1 +1 @@\n-old\n+new\n"
+        self.assertTrue(review(valid))
+        self.assertFalse(review(valid, "failed"))
+        self.assertFalse(review(valid + valid))
+        self.assertFalse(review(valid.replace("b/main.py", "b/other.py")))
+        self.assertFalse(review(valid.replace("main.py", "sub/main.py")))
+        self.assertFalse(review(valid.replace("@@ -1", "@@ -1,2")))
+        self.assertFalse(review(valid + "\x00binary"))
+        long = review(valid.replace("+new", "+" + "x" * 50000))
+        self.assertTrue(long[0]["partial"])
+        self.assertLess(len(long[0]["patch"]), 12100)
 
 
 if __name__ == "__main__":

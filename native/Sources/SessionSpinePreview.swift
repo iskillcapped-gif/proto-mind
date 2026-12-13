@@ -240,22 +240,21 @@ struct SessionSpinePreviewView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Label("Live Session Spine", systemImage: "point.3.connected.trianglepath.dotted")
-                    .font(.title3.weight(.semibold))
-                Text(L10n.text("ТОЛЬКО ЧТЕНИЕ")).font(.caption2.weight(.semibold)).padding(.horizontal, 8).padding(.vertical, 4)
+                PanelHeading(title: L10n.pick("События диалога", "Conversation events"), symbol: "point.3.connected.trianglepath.dotted", compact: true)
+                Text(L10n.pick("Просмотр", "Read only")).font(.caption2.weight(.semibold)).padding(.horizontal, 8).padding(.vertical, 4)
                     .background(Color.green.opacity(0.12), in: Capsule()).foregroundStyle(.green)
                 Spacer()
-                Button(L10n.text("Закрыть")) { dismiss() }.keyboardShortcut(.cancelAction)
+                PanelDismissButton { dismiss() }.keyboardShortcut(.cancelAction)
             }.padding(20)
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     VStack(alignment: .leading, spacing: 7) {
-                        Text(L10n.text("Точная проекция одного хода")).font(.title2.weight(.medium))
-                        Text(L10n.text("Сообщение, исходный ответ и сохранённый запуск повторно сверены через Turn Lineage. Ниже временная карта существующего P1-контракта, а не новая история."))
+                        Text(L10n.pick("Как был получен ответ", "How this reply was produced")).font(.title2.weight(.medium))
+                        Text(L10n.pick("ПМ сверил сообщение, ответ и запись о запуске. Ниже события этой задачи из локальной истории.", "PM matched the message and reply to the saved run. The events below come from local history."))
                             .foregroundStyle(.secondary)
                     }
-                    HStack(spacing: 10) {
+                    PanelWrap(spacing: 7) {
                         badge(L10n.format("\(preview.events.count) событий"), icon: "list.number")
                         badge(L10n.format("\(preview.projection["spine"]["surface_nodes"].items.count) на поверхности"), icon: "rectangle.stack")
                         badge(L10n.format("\(preview.projection["tools"]["count"].integer) инструментов"), icon: "wrench.and.screwdriver")
@@ -263,8 +262,8 @@ struct SessionSpinePreviewView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         metadata(L10n.text("Запуск"), preview.source["run_id"].text)
                         metadata(L10n.text("Провайдер и режим"), "\(preview.source["provider"].text) · \(preview.source["mode"].text)")
-                        metadata("Turn receipt", preview.source["turn_receipt_hash"].text)
-                        metadata("Surface fingerprint", preview.projection["spine"]["fingerprint"].text)
+                        metadata(L10n.pick("Квитанция ответа", "Turn receipt"), preview.source["turn_receipt_hash"].text)
+                        metadata(L10n.pick("Отпечаток интерфейса", "Surface fingerprint"), preview.projection["spine"]["fingerprint"].text)
                         metadata("Preview SHA-256", preview.value["preview_hash"].text)
                     }.padding(14).background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
                     VStack(alignment: .leading, spacing: 12) {
@@ -282,19 +281,19 @@ struct SessionSpinePreviewView: View {
                             }
                         }
                     }
-                    Label(L10n.text("Текст сообщения и ответа не возвращался вторым payload-ом; в preview есть только размеры, SHA-256, типы и provenance событий."), systemImage: "checkmark.shield")
+                    Label(L10n.pick("Для проверки используются размеры, контрольные суммы и источники событий. Текст сообщения и ответа повторно не загружается.", "This check uses sizes, checksums and event sources. It does not load the message or response text again."), systemImage: "checkmark.shield")
                         .font(.callout).foregroundStyle(.secondary)
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(L10n.text("Следующий безопасный рубеж")).font(.headline)
-                            Text(L10n.text("Проверить opt-in и recovery-состояние для этого точного хода, не включая writer."))
+                            Text(L10n.pick("Подготовка к сохранению", "Prepare to save")).font(.headline)
+                            Text(L10n.pick("Проверьте, можно ли сохранить связь этого ответа с задачей. На этом этапе данные не меняются.", "Check whether this response can be linked to the task. This step makes no changes."))
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Button(L10n.text("Проверить readiness…")) { model.openSessionSpineReadiness(preview) }
+                        Button(L10n.pick("Проверить…", "Check…")) { model.openSessionSpineReadiness(preview) }
                             .buttonStyle(.bordered).nativeHoverSurface()
                     }.padding(14).background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
-                    Text(L10n.text("Открытие и закрытие этого окна не пишет Session Spine, не экспортирует данные, не вызывает модель или команды, не повторяет инструменты и не меняет разрешения либо Context Injection. Проекция не доказывает выполнение задачи или доставку ответа провайдером."))
+                    Text(L10n.pick("Просмотр не меняет данные, контекст и разрешения. ПМ не вызывает модель и не повторяет действия. По этой записи нельзя судить об успешном выполнении задачи или доставке ответа.", "Viewing leaves data, context and permissions unchanged. PM does not call a model or repeat actions. This record alone cannot confirm task success or delivery."))
                         .font(.caption).foregroundStyle(.secondary)
                 }.padding(22).frame(maxWidth: .infinity, alignment: .leading)
             }

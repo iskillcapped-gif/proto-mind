@@ -43,17 +43,17 @@ struct WorkspaceView: View {
         }
         .workspaceSheet(item: $model.pendingAction) { action in
             VStack(alignment: .leading, spacing: 20) {
-                Label(L10n.text("Подтвердить команду"), systemImage: "hand.raised").font(.title2.weight(.semibold))
-                Text(L10n.text("Эта команда меняет состояние или требует повышенного внимания. Модель не запрашивала её выполнение: ниже именно ваш ввод."))
+                PanelHeading(title: L10n.text("Подтвердить команду"), symbol: "hand.raised")
+                Text(L10n.pick("Эта команда может изменить данные. Проверьте введённый текст перед запуском.", "This command can change data. Review your input before running it."))
                     .foregroundStyle(.secondary)
                 ScrollView { Text(action.text).font(.system(.body, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
                     .frame(maxHeight: 100).padding(12).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
                 Text(action.summary).font(.callout).textSelection(.enabled)
-                Text(L10n.text("Внутренние approval/token/preview-гейты Proto-Mind по-прежнему действуют.")).font(.caption).foregroundStyle(.secondary)
+                Text(L10n.pick("Для отдельных действий Proto-Mind может запросить ещё одно подтверждение.", "Proto-Mind may ask you to confirm individual actions separately.")).font(.caption).foregroundStyle(.secondary)
                 HStack {
                     Button(L10n.text("Отмена")) { model.pendingAction = nil }.keyboardShortcut(.cancelAction)
                     Spacer()
-                    Button(L10n.text("Выполнить мой ввод")) { Task { await model.confirmPending() } }.buttonStyle(.borderedProminent).nativeHoverSurface()
+                    Button(L10n.pick("Выполнить команду", "Run command")) { Task { await model.confirmPending() } }.buttonStyle(PanelActionStyle(prominent: true))
                 }
             }.padding(28).workspacePageSize(width: 560)
         }
@@ -344,7 +344,7 @@ struct ChatView: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         VStack(spacing: 0) {
-                            if messages.isEmpty { welcome.padding(.top, desktopGlass ? 12 : 60).padding(.bottom, 24) }
+                            if messages.isEmpty { welcome.padding(.top, desktopGlass ? 12 : min(54, max(15, viewport.size.height * 0.07))).padding(.bottom, 24) }
                             // Variable-height selectable rows can enter a retained layout loop
                             // in macOS SwiftUI's lazy stack after a long-lived window resumes.
                             VStack(alignment: .leading, spacing: 34) {
@@ -652,6 +652,8 @@ struct MessageView: View {
                 HStack(spacing: 2) {
                     ResponseCopyButton { model.copy(message.text) }
                     if message.role == "assistant", let sourceID = conversationID ?? model.selectedID {
+                        ReadResponseButton(app: model, reader: model.responseReader, chatID: sourceID,
+                                           messageID: message.id, text: message.text)
                         Button {
                             model.openAnswerBesideChat(message, conversationID: sourceID, sourcePanel: targetPanel)
                         } label: { Image(systemName: "rectangle.trailinghalf.inset.filled") }
@@ -680,7 +682,7 @@ struct MessageView: View {
                                 if message.turnReference != nil {
                                     Button(L10n.text("Ход этой задачи"), systemImage: "clock.arrow.circlepath") { Task { await model.openWorkSession(for: message, in: presentations) } }
                                         .disabled(model.busy || model.loadingWorkSessions)
-                                    Button(L10n.text("Цепочка диалога · Session Spine"), systemImage: "point.3.connected.trianglepath.dotted") { Task { await model.openSessionSpine(for: message, in: presentations) } }
+                                    Button(L10n.pick("События диалога", "Conversation events"), systemImage: "point.3.connected.trianglepath.dotted") { Task { await model.openSessionSpine(for: message, in: presentations) } }
                                         .disabled(model.busy || model.loadingWorkSessions || model.loadingSessionSpinePreview)
                                 }
                             }

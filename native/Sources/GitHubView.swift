@@ -7,16 +7,13 @@ struct GitHubConnectionView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
-                Image(systemName: "point.3.connected.trianglepath.dotted").font(.system(size: 24)).foregroundStyle(.secondary)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("GitHub").font(.system(size: 17, weight: .semibold))
-                    Text(github.connected ? L10n.format("Подключён · @\(github.status["login"].text)") : L10n.text("Репозитории, pull requests и задачи"))
-                        .font(.system(size: 12)).foregroundStyle(.secondary)
-                }
+                PanelHeading(title: "GitHub", symbol: "point.3.connected.trianglepath.dotted",
+                             subtitle: github.connected ? L10n.format("Подключён · @\(github.status["login"].text)") : L10n.text("Репозитории, pull requests и задачи"),
+                             compact: true)
                 Spacer()
                 if github.loading { ProgressView().controlSize(.small) }
             }
-            HStack(spacing: 12) { GitHubConnectionActions(app: app, github: github) }
+            PanelWrap(spacing: 8) { GitHubConnectionActions(app: app, github: github) }
             if !github.status["notice"].text.isEmpty {
                 Text(github.status["notice"].text).font(.system(size: 12)).foregroundStyle(.secondary)
             }

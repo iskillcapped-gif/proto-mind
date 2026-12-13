@@ -7,10 +7,10 @@ struct SkillHistoryView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Label(L10n.text("История обучения"), systemImage: "clock.arrow.circlepath").font(.title2.weight(.semibold))
+                PanelHeading(title: L10n.text("История обучения"), symbol: "clock.arrow.circlepath", compact: true)
                 Spacer()
-                Button { Task { await model.refresh() } } label: { Image(systemName: "arrow.clockwise") }.disabled(model.locked)
-                Button { model.close() } label: { Image(systemName: "xmark") }.disabled(model.saving).keyboardShortcut(.cancelAction)
+                Button { Task { await model.refresh() } } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.nativeHover).accessibilityLabel(L10n.text("Обновить")).disabled(model.locked)
+                PanelDismissButton { model.close() }.disabled(model.saving).keyboardShortcut(.cancelAction)
             }.padding(22)
             Divider()
             ScrollView {
@@ -49,7 +49,7 @@ struct SkillHistoryView: View {
                             DisclosureGroup(L10n.text("Запись, исходные квитанции и события")) { Text(detail["record"].pretty).font(.caption.monospaced()) }
                         }.padding(16).background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
                     }
-                    Text(L10n.text("Только отдельный личный архив learning_history. Без записи в общую память/навыки, модели, запуска задач, миграции или автоматического восстановления.")).font(.caption).foregroundStyle(.secondary)
+                    Text(L10n.pick("Просмотр личного архива обучения. Задачи не запускаются, память и навыки остаются без изменений.", "Browsing your private learning history leaves tasks, memory and skills unchanged.")).font(.caption).foregroundStyle(.secondary)
                 }.padding(22).textSelection(.enabled)
             }
         }.workspacePageSize(width: 850, height: 720).buttonStyle(.nativeHover).workspaceDismissDisabled(model.saving)

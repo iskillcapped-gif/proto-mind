@@ -10,7 +10,8 @@ extension WorkspacePanelModel {
         case .document(let document): return document.conversationID
         case .terminal(let terminal): return terminal.conversationID
         case .answer(let answer): return answer.conversationID
-        default: return nil
+        case .browser(let browser): return browser.bookmarkChatID
+        case nil: return filesSelected ? filesChatID : nil
         }
     }
 
@@ -27,7 +28,7 @@ extension AppModel {
     func openWorkspaceLink(_ url: URL, relativeTo directory: URL? = nil, in targetPanel: WorkspacePanelModel? = nil,
                            conversationID: UUID? = nil) -> Task<Void, Never>? {
         let panel = targetPanel ?? workspacePanel
-        if NativeBrowserURL.isWebURL(url) { panel.openBrowser(url); return nil }
+        if NativeBrowserURL.isWebURL(url) { panel.openBrowser(url, bookmarkChat: conversationID); return nil }
         guard let chat = conversations.first(where: { $0.id == (conversationID ?? selectedID) }), let root = chat.workspacePath else {
             panel.visible = true; panel.error = L10n.text("Для просмотра файла выберите папку проекта.")
             return nil
@@ -43,7 +44,7 @@ extension AppModel {
     }
 
     func openWorkspaceTextLink(_ url: URL, from file: WorkspaceTextPreview, in panel: WorkspacePanelModel) {
-        if NativeBrowserURL.isWebURL(url) { panel.openBrowser(url); return }
+        if NativeBrowserURL.isWebURL(url) { panel.openBrowser(url, bookmarkChat: file.conversationID); return }
         guard conversations.contains(where: { $0.id == file.conversationID && $0.workspacePath == file.root }),
               !file.requiresSelectedConversation || selectedID == file.conversationID else {
             panel.error = L10n.text("Для файла нужна папка исходного диалога."); return
@@ -61,7 +62,11 @@ extension AppModel {
         picker.prompt = L10n.text("Открыть")
         picker.message = L10n.pick("Текст и документы Office из проекта, изображения PNG и JPEG или PDF.",
                                    "Project text and Office documents, PNG and JPEG images, or PDFs.")
-        picker.directoryURL = panel.workingDirectory(in: self)
+        let root = panel.workingDirectory(in: self)
+        if panel.selectedID == nil, panel.filesSelected, let location = panel.files.location,
+           location == WorkspaceFileBrowser.Location(chat) {
+            picker.directoryURL = root.appendingPathComponent(panel.files.directory, isDirectory: true)
+        } else { picker.directoryURL = root }
         let tab = panel.selectedID
         presentFilePicker(picker, in: panel.presentations) { [weak self] response in
             guard response == .OK, let url = picker.url, panel.selectedID == tab, let self else { return }

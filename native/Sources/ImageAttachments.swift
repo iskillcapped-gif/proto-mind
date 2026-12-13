@@ -124,37 +124,43 @@ struct ImageAttachmentPreviewView: View {
     @StateObject private var zoom = ImageZoomModel()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Label(preview.source.name, systemImage: "photo").font(.headline).lineLimit(1)
-                Spacer()
-                ImageZoomControls(zoom: zoom)
-                Text(L10n.text("Локальный просмотр")).font(.caption).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 12) {
+            GeometryReader { box in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        AttachmentHeading(name: preview.source.name, symbol: "photo", summary:
+                            "\(preview.source.value["width"].integer) × \(preview.source.value["height"].integer) · \(ByteCountFormatter.string(fromByteCount: Int64(preview.source.value["size_bytes"].integer), countStyle: .binary))",
+                            path: preview.source.path, sha: preview.source.sha256)
+                        ZoomableImage(preview: preview, zoom: zoom, inset: 10, label: L10n.format("Локальный предпросмотр \(preview.source.name)"))
+                            .frame(maxWidth: .infinity).frame(height: max(160, box.size.height - (box.size.width < 440 ? 236 : 194)))
+                            .background(PanelDesign.fill, in: RoundedRectangle(cornerRadius: 12))
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                        ImageZoomControls(zoom: zoom).frame(maxWidth: .infinity)
+                        Text(preview.canAttach ? model.imageDestinationNotice(for: preview.conversationID) : L10n.pick("Оригинал проверен по контрольной сумме. Это локальный просмотр.", "The original matches the saved checksum. This is a local preview."))
+                            .font(.callout).foregroundStyle(.secondary)
+                        if preview.canAttach {
+                            Text(L10n.pick("При отправке модель получит оригинал с метаданными. Проверьте, нет ли в нём личных данных.", "The model receives the original image with its metadata when you send. Check for sensitive details."))
+                                .font(.caption).foregroundStyle(.secondary)
+                            Text(L10n.pick("PNG или JPEG · до 4 МиБ на файл · до 3 файлов и 8 МиБ всего", "PNG or JPEG · up to 4 MiB per file · 3 files and 8 MiB total"))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }.scrollBounceBehavior(.basedOnSize)
             }
-            ZoomableImage(preview: preview, zoom: zoom, inset: 10, label: L10n.format("Локальный предпросмотр \(preview.source.name)"))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-            Text("\(preview.source.value["width"].integer) × \(preview.source.value["height"].integer) · \(ByteCountFormatter.string(fromByteCount: Int64(preview.source.value["size_bytes"].integer), countStyle: .binary)) · SHA \(preview.source.sha256.prefix(12))")
-                .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-            Text(preview.source.path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled).lineLimit(2)
-            Text(preview.canAttach ? model.imageDestinationNotice(for: preview.conversationID) : L10n.text("Исходный файл проверен по сохранённому SHA-256. Этот просмотр ничего не отправляет и не прикрепляет повторно."))
-                .font(.callout).foregroundStyle(.secondary)
-            Text(L10n.text("Превью уменьшено для экрана; при отправке передаётся исходный файл, включая встроенные метаданные. Автоматического скрытия личных данных нет."))
-                .font(.caption).foregroundStyle(.secondary)
             if let error { Text(error).font(.callout).foregroundStyle(.orange) }
-            HStack {
-                Text(L10n.text("PNG / JPEG · до 4 МиБ каждый · до 3 файлов / 8 МиБ всего")).font(.caption).foregroundStyle(.tertiary)
-                Spacer()
+            Divider()
+            PanelWrap(trailing: true) {
                 Button(preview.canAttach ? L10n.text("Отмена") : L10n.text("Готово")) { dismiss() }.keyboardShortcut(.cancelAction)
+                    .buttonStyle(PanelActionStyle())
                 if preview.canAttach {
-                    Button(L10n.text("Прикрепить к сообщению")) {
+                    Button(L10n.pick("Прикрепить", "Attach")) {
                         do { try model.attachImage(preview); dismiss() }
                         catch { self.error = error.localizedDescription }
-                    }.keyboardShortcut(.defaultAction).disabled(!model.canEditAttachments(for: preview.conversationID))
+                    }.keyboardShortcut(.defaultAction).buttonStyle(PanelActionStyle(prominent: true))
+                        .disabled(!model.canEditAttachments(for: preview.conversationID))
                 }
             }
-        }.padding(22).workspacePageSize(width: 740, height: 620).buttonStyle(.nativeHover)
+        }.padding(18).workspacePageSize(width: 740, height: 620)
     }
 }
 

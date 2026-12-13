@@ -112,7 +112,7 @@ struct ConnectionsOverview: View {
             Section(group.title) {
                 ForEach(group.kinds) { kind in
                     Button { app.settingsConnection = kind } label: { ConnectionStatusRow(app: app, kind: kind) }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.nativeHover)
                         .accessibilityHint(L10n.pick("Открыть настройки подключения", "Open connection settings"))
                 }
             }
@@ -150,13 +150,13 @@ struct ConnectionHeader: View {
         VStack(alignment: .leading, spacing: 10) {
             Button { app.settingsConnection = nil } label: {
                 Label(L10n.pick("Подключения", "Connections"), systemImage: "chevron.left").font(.system(size: 12, weight: .medium))
-            }.buttonStyle(.plain).foregroundStyle(NativeTheme.accent).keyboardShortcut("[", modifiers: .command)
+            }.buttonStyle(.nativeHover).foregroundStyle(PanelDesign.tint).keyboardShortcut("[", modifiers: .command)
                 .help(L10n.pick("Назад к списку подключений (⌘[)", "Back to all connections (⌘[)"))
             HStack(spacing: 12) {
                 ConnectionIcon(kind: kind, size: 38)
                 VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 10) {
-                        Text(kind.title).font(.system(size: 21, weight: .semibold)).lineLimit(1)
+                    PanelWrap(spacing: 8) {
+                        Text(kind.title).font(.system(size: 20, weight: .semibold))
                         ConnectionStatusBadge(app: app, kind: kind)
                     }
                     Text(kind.summary).font(.system(size: 13)).foregroundStyle(.secondary)
@@ -174,16 +174,18 @@ struct ConnectionStatusRow: View {
 
     var body: some View {
         ConnectionStateReader(app: app, kind: kind) { state in
-            HStack(spacing: 11) {
-                ConnectionIcon(kind: kind)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(kind.title).font(.system(size: 13, weight: .medium)).lineLimit(1)
-                    Text(state.detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+            HStack(spacing: 10) {
+                ConnectionIcon(kind: kind, size: 30)
+                SettingsPairLayout(textWidth: 190, spacing: 5) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(kind.title).font(.system(size: 13, weight: .medium))
+                        Text(state.detail).font(.system(size: 12)).foregroundStyle(.secondary)
+                            .lineLimit(2).truncationMode(.middle)
+                    }.multilineTextAlignment(.leading)
+                    HStack { if !state.text.isEmpty { ConnectionBadge(state: state) } }
                 }
-                Spacer(minLength: 8)
-                if !state.text.isEmpty { ConnectionBadge(state: state) }
                 Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary)
-            }.padding(.vertical, 3).contentShape(Rectangle())
+            }.padding(.vertical, 5).padding(.horizontal, 3).contentShape(Rectangle())
         }
     }
 }

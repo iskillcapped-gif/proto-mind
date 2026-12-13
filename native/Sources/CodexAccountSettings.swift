@@ -29,9 +29,9 @@ struct ConversationAccountPicker: View {
             HStack(spacing: 7) {
                 Image(systemName: "person.crop.circle")
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(current.name).lineLimit(1)
+                    Text(current.name).fontWeight(.medium).lineLimit(1)
                     Text(current.account["email"].text.isEmpty ? L10n.pick("Аккаунт ChatGPT", "ChatGPT account") : current.account["email"].text)
-                        .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+                        .font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 }
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.up.chevron.down").font(.system(size: 8))
@@ -53,9 +53,9 @@ struct CodexAccountsPage: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text(L10n.pick("Аккаунты ChatGPT", "ChatGPT accounts")).font(.system(size: 21, weight: .semibold))
+                PanelHeading(title: L10n.pick("Аккаунты ChatGPT", "ChatGPT accounts"), symbol: "person.2")
                 Spacer()
-                Button { dismiss() } label: { Image(systemName: "xmark") }.keyboardShortcut(.cancelAction)
+                PanelDismissButton { dismiss() }.keyboardShortcut(.cancelAction)
             }.padding(22)
             Form { CodexAccountSettings(app: app, accounts: app.codexAccounts, conversationID: conversationID) }
                 .formStyle(.grouped).scrollContentBackground(.hidden)
@@ -101,8 +101,8 @@ struct CodexAccountSettings: View {
             }
             if let error { SettingsNotice(text: error) }
         } header: { Text(L10n.pick("Аккаунты ChatGPT", "ChatGPT accounts")) } footer: {
-            SettingsFooter(L10n.pick("Для каждого чата можно выбрать свою подписку. Входы, модели и лимиты разделены; история чатов и память Proto-Mind остаются в этом приложении.", "Choose a subscription for each chat. Sign-ins, models and limits are separate; chat history and Proto-Mind memory remain in this app.")
-                           + " " + L10n.pick("При входе выберите нужный логин на странице ChatGPT. Подключение сохраняется после перезапуска. При смене аккаунта чата модель и доступ к Mac выбираются заново; новая сессия получает последние сообщения этого чата. Аккаунт выполняющейся задачи менять нельзя.", "Choose the intended login on the ChatGPT sign-in page. Sign-ins survive restart. Changing a chat's account clears its model and Mac access; a new session receives the chat's recent messages. An active task's account cannot be changed."))
+            SettingsFooter(L10n.pick("У каждого аккаунта свои модели и лимиты. История и память остаются в PM. Смена аккаунта передаст новой сессии последние сообщения чата и сбросит выбор модели и доступ к Mac. Переключиться можно после завершения задачи.",
+                                     "Each account has its own models and limits. History and memory stay in PM. Switching shares recent chat messages with the new session and resets the model and Mac access. Wait for the current task to finish before switching."))
         }
         Section {
             Toggle(L10n.text("Разрешить облачную обработку"), isOn: $app.cloudConsent).disabled(app.globalBusy)

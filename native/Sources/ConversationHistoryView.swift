@@ -21,9 +21,9 @@ struct ConversationHistoryView: View {
             let split = compact ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
         VStack(spacing: 0) {
             HStack {
-                Label(L10n.text("История диалогов"), systemImage: "clock.arrow.circlepath").font(.title3.weight(.semibold))
+                PanelHeading(title: L10n.text("История диалогов"), symbol: "clock.arrow.circlepath", compact: true)
                 Spacer()
-                Button { model.showConversationHistory = false } label: { Image(systemName: "xmark") }
+                PanelDismissButton { model.showConversationHistory = false }
                     .keyboardShortcut(.cancelAction).accessibilityLabel(L10n.text("Закрыть историю"))
             }.padding(20)
             (compact ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 14))) {

@@ -5,6 +5,38 @@ import SwiftUI
 extension NativeChecks {
     @MainActor
     static func workspacePanelContracts(root: URL) throws {
+        let sites = BrowserSites()
+        for address in ["file:///tmp/hidden", "https://private:untrusted@example.org", "mailto:member@example.org",
+                        "https://Project.example.org/work?q=term#fragment", "https://project.example.org/other"] {
+            sites.visited(URL(string: address)!)
+        }
+        try check(sites.recent.map(\.absoluteString) == ["https://project.example.org"],
+                  "Only unique HTTP origins survive local navigation, without credentials or paths")
+        let options = BrowserSuggestion.options(for: "pro", recent: sites.recent)
+        try check(options.first?.kind == .recent && options.first?.label == "project.example.org" &&
+                  options.last?.kind == .search && BrowserSuggestion.options(for: "", recent: sites.recent).count == 1,
+                  "Address suggestions place matching sites before an explicit search option")
+        try check(BrowserSuggestion.options(for: "git", recent: []).first?.url.host == "github.com" &&
+                  BrowserSuggestion.options(for: "https://project.example.org", recent: sites.recent).count == 1 &&
+                  BrowserSuggestion.options(for: "localhost:8888", recent: []).first?.kind == .typed,
+                  "Address completion offers common sites, de-duplicates an exact origin and preserves local URLs")
+        for input in ["file:///home/me", "javascript:alert(1)", "data:text/plain,hello", "https://user:pw@example.org",
+                      "people@example.org", "/Users/work/review", "a\nb", String(repeating: "z", count: 8193)] {
+            try check(BrowserSuggestion.options(for: input, recent: []).isEmpty,
+                      "Private or invalid input never becomes a search suggestion")
+        }
+        let query = BrowserSuggestion.options(for: "дизайн кубика", recent: [])
+        try check(query.count == 1 && query.first?.kind == .search && query.first?.url.host == "duckduckgo.com" &&
+                  URLComponents(url: query[0].url, resolvingAgainstBaseURL: false)?.queryItems?.first?.value == "дизайн кубика",
+                  "Multi-word queries are offered with the original Unicode text")
+        try check(BrowserSuggestion.move(nil, by: 1, count: 2) == 0 && BrowserSuggestion.move(0, by: -1, count: 2) == 1 &&
+                  BrowserSuggestion.move(nil, by: -1, count: 2) == 1 && BrowserSuggestion.move(nil, by: -1, count: 0) == nil,
+                  "Up and down wrap through suggestions including an empty list")
+        for index in 1...50 { sites.visited(URL(string: "https://site\(index).example.org/path")!) }
+        try check(sites.recent.count == BrowserSites.capacity && sites.recent.first?.host == "site50.example.org",
+                  "Recent sites are bounded and most recent first")
+        sites.clear()
+        try check(sites.recent.isEmpty, "Recent browser sites can be cleared")
         let panel = WorkspacePanelModel()
         let conversationID = UUID()
         let file = WorkspaceTextPreview(conversationID: conversationID, root: root.path,
@@ -144,6 +176,44 @@ extension NativeChecks {
         panel.open(.conversation(side.id))
         try check(panel.workingDirectory(in: app).path == b.path && app.selected?.workspacePath == a.path,
                   "Terminal and CLI directory follows the panel chat in B while the main editor is in A")
+        app.showProjectFiles(in: panel)
+        let mainFiles = app.workspacePanel
+        await app.refreshWorkspace(in: mainFiles)
+        await app.refreshWorkspace(in: panel)
+        guard let sideOrigin = panel.files.location, let docs = panel.files.entries.first(where: { $0["name"].text == "docs" }) else {
+            throw NativeError.message(panel.files.error ?? "No side files")
+        }
+        try check(mainFiles !== panel && panel.sourceConversationID == side.id && sideOrigin.root == b.path
+                    && mainFiles.files.location?.root == a.path && mainFiles.filesChatID == nil,
+                  "A side project browser keeps the chat that opened it while main files follow selection")
+        await app.openWorkspaceEntry(docs, in: panel, origin: sideOrigin)
+        panel.files.filter = "NOTES"
+        try check(panel.files.entries.count == 1 && panel.files.directory == "docs" && mainFiles.files.directory.isEmpty &&
+                  mainFiles.files.filter.isEmpty, "Folder and search state are independent even with identical filenames")
+        await app.openWorkspaceEntry(panel.files.entries[0], in: panel, origin: sideOrigin)
+        guard case .text(let notes) = panel.selected?.content else { throw NativeError.message("Missing side preview") }
+        try check(notes.value["preview"].text == "project-B" && notes.conversationID == side.id && app.canAttachWorkspaceText(notes),
+                  "A side folder opens files in its own panel and targets the originating composer")
+        app.attachWorkspaceText(notes, in: panel)
+        try check(app.conversations.first { $0.id == side.id }?.pendingFiles.first?["path"].text == "docs/notes.md"
+                    && app.selected?.pendingFiles.isEmpty == true, "Attaching nested side text leaves the main draft untouched")
+        app.showProjectFiles(in: panel)
+        await app.refreshWorkspace(in: panel)
+        try check(panel.files.directory == "docs" && panel.files.filter == "NOTES" && panel.files.entries.count == 1,
+                  "Returning from preview preserves folder and filter")
+        let testList = WorkspaceFileBrowser()
+        await testList.load(sideOrigin, current: { true }) { _ in
+            await testList.load(sideOrigin, path: "docs", current: { true }) { _ in
+                .object(["root": .string(b.path), "directory": .string("docs")])
+            }
+            return .object(["root": .string(b.path), "directory": .string(".")])
+        }
+        try check(testList.directory == "docs" && !testList.loading, "An old directory response cannot replace a later listing")
+        await testList.load(sideOrigin, path: "", current: { true }) { _ in
+            .object(["root": .string(a.path), "directory": .string(".")])
+        }
+        try check(testList.directory == "docs" && testList.error != nil, "Mismatched project data cannot replace a valid listing")
+        panel.open(.conversation(side.id))
         panel.openTerminal(in: app, executable: "/bin/pwd", arguments: [])
         guard case .terminal(let terminal) = panel.selected?.content else { throw NativeError.message("Terminal tab missing") }
         try check(terminal.directory.path == b.path && panel.sourceConversationID == side.id,

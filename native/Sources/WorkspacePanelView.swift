@@ -21,7 +21,21 @@ struct WorkspacePanelView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 5) {
-                if panel.tabs.isEmpty {
+                if !panel.tabs.isEmpty || panel.filesSelected {
+                    Button {
+                        activate()
+                        model.showProjectFiles(in: panel)
+                    } label: {
+                        let selected = panel.selectedID == nil && panel.filesSelected
+                        Image(systemName: selected ? "folder.fill" : "folder")
+                            .foregroundStyle(selected ? PanelDesign.tint : .secondary)
+                            .frame(width: 27, height: 28)
+                            .background(selected ? PanelDesign.tint.opacity(0.11) : .clear, in: RoundedRectangle(cornerRadius: 8))
+                            .contentShape(Rectangle())
+                    }.buttonStyle(.nativeHover)
+                        .help(L10n.text("Файлы проекта")).accessibilityLabel(L10n.text("Файлы проекта"))
+                }
+                if panel.tabs.isEmpty && !panel.filesSelected {
                     Text(controls?.title ?? position.title).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
                         .padding(.leading, 5)
                 }
@@ -32,16 +46,18 @@ struct WorkspacePanelView: View {
                                 HStack(spacing: 6) {
                                     Button { activate(); panel.selectedID = tab.id } label: {
                                         HStack(spacing: 6) {
-                                            Image(systemName: tab.symbol)
+                                            Image(systemName: tab.symbol).foregroundStyle(panel.selectedID == tab.id ? PanelDesign.tint : .secondary)
                                             if case .browser(let browser) = tab.content {
                                                 BrowserTabTitle(browser: browser, titleChanged: {})
                                             } else { Text(title(tab)).lineLimit(1) }
-                                        }.frame(maxWidth: 170)
+                                        }.frame(maxWidth: 170, minHeight: 26).contentShape(Rectangle())
                                     }
-                                    Button { close(tab) } label: { Image(systemName: "xmark").font(.system(size: 9)) }
+                                    Button { close(tab) } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary) }
+                                        .buttonStyle(.nativeHover(minSize: 21))
                                         .help(L10n.text("Закрыть вкладку")).accessibilityLabel(L10n.pick("Закрыть вкладку \(title(tab))", "Close tab \(title(tab))"))
-                                }.font(.system(size: 11)).padding(8)
-                                    .background(panel.selectedID == tab.id ? NativeTheme.composer : .clear, in: RoundedRectangle(cornerRadius: 8))
+                                }.font(.system(size: 12, weight: panel.selectedID == tab.id ? .medium : .regular))
+                                    .padding(.leading, 9).padding(.trailing, 5).padding(.vertical, 2)
+                                    .background(panel.selectedID == tab.id ? PanelDesign.tint.opacity(0.11) : .clear, in: RoundedRectangle(cornerRadius: 8))
                                     .id(tab.id)
                             }
                         }
@@ -70,6 +86,7 @@ struct WorkspacePanelView: View {
                     Text(error).font(.system(size: 12)).textSelection(.enabled)
                     Spacer()
                     Button { panel.error = nil } label: { Image(systemName: "xmark") }
+                        .buttonStyle(.nativeHover(minSize: 24)).accessibilityLabel(L10n.pick("Закрыть", "Close"))
                 }.foregroundStyle(.orange).padding(12)
             }
             ZStack {
@@ -118,33 +135,35 @@ struct WorkspacePanelView: View {
     }
 
     private var welcome: some View {
-        ViewThatFits {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(L10n.text("Откройте рядом")).font(.system(size: 18, weight: .medium))
-                Text(L10n.text("Диалог, страницу или инструменты для работы.")).font(.system(size: 12)).foregroundStyle(.secondary)
-                HStack(spacing: 8) {
-                    launcher(L10n.text("Диалог PM"), icon: "bubble.left.and.bubble.right") { model.newPanelConversation(in: panel) }
-                    launcher(L10n.text("Браузер"), icon: "globe") { panel.openBrowser() }
-                    launcher(L10n.text("Терминал"), icon: "terminal") { panel.openTerminal(in: model) }
-                }.padding(.top, 5)
-            }.padding(24)
-            VStack(spacing: 10) {
-                launcher(L10n.text("Диалог PM"), icon: "bubble.left.and.bubble.right") { model.newPanelConversation(in: panel) }
-                HStack {
-                    launcher(L10n.text("Браузер"), icon: "globe") { panel.openBrowser() }
-                    launcher(L10n.text("Терминал"), icon: "terminal") { panel.openTerminal(in: model) }
+        ViewThatFits(in: .vertical) {
+            VStack(alignment: .leading, spacing: 16) {
+                PanelHeading(title: L10n.pick("Открыть рядом", "Open alongside"), symbol: "rectangle.split.2x1", compact: true)
+                VStack(spacing: 9) {
+                    HStack(spacing: 9) { newChat; web }
+                    HStack(spacing: 9) { files; terminal }
                 }
-            }.padding(16)
+            }.frame(maxWidth: 370).padding(18)
+            HStack(spacing: 5) { newChat; web; files; terminal }.padding(8)
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+
+    private var newChat: some View {
+        launcher(L10n.pick("Чат", "Chat"), icon: "bubble.left.and.bubble.right") { model.newPanelConversation(in: panel) }
+    }
+    private var web: some View { launcher(L10n.text("Браузер"), icon: "globe") { panel.openBrowser() } }
+    private var files: some View {
+        launcher(L10n.pick("Файлы", "Files"), icon: "folder") { model.showProjectFiles(in: panel) }
+    }
+    private var terminal: some View { launcher(L10n.text("Терминал"), icon: "terminal") { panel.openTerminal(in: model) } }
 
     private func launcher(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
         Button { activate(); action() } label: {
             VStack(spacing: 9) {
-                Image(systemName: icon).font(.system(size: 19, weight: .light))
-                Text(title).font(.system(size: 11))
-            }.padding(14).frame(minWidth: 65).background(NativeTheme.composer.opacity(0.75), in: RoundedRectangle(cornerRadius: 12))
-        }.buttonStyle(.nativeHover)
+                Image(systemName: icon).font(.system(size: 18, weight: .medium)).foregroundStyle(PanelDesign.tint).frame(height: 22)
+                Text(title).font(.system(size: 12, weight: .medium)).lineLimit(1).minimumScaleFactor(0.82)
+            }.frame(maxWidth: .infinity).padding(.vertical, 13).panelCard(padding: 2)
+                .contentShape(RoundedRectangle(cornerRadius: PanelDesign.radius))
+        }.buttonStyle(.nativeHover(minSize: 0, cornerRadius: PanelDesign.radius))
     }
 
     @ViewBuilder private func tabContent(_ tab: WorkspacePanelTab) -> some View {
@@ -152,7 +171,24 @@ struct WorkspacePanelView: View {
         case .text(let file): WorkspaceTextView(model: model, panel: panel, file: file)
         case .image(let image): WorkspaceImageView(model: model, panel: panel, preview: image)
         case .pdf(let pdf): WorkspacePDFView(model: model, panel: panel, preview: pdf, tabID: tab.id).id(pdf.id)
-        case .document(let document): WorkspaceDocumentView(document: document)
+        case .document(let document):
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Text(document.url.lastPathComponent).font(.callout).lineLimit(1).truncationMode(.middle).help(document.url.path)
+                    Spacer(minLength: 0)
+                    if let root = model.conversations.first(where: { $0.id == document.conversationID })?.workspacePath,
+                       (try? NativeAttachmentDrop.relativePath(document.url, workspace: root)) != nil {
+                        Button {
+                            model.openWorkspaceLink(document.url, in: panel, conversationID: document.conversationID)
+                        } label: { Image(systemName: "arrow.clockwise") }
+                            .disabled(model.operationBusy).help(L10n.text("Обновить файл")).accessibilityLabel(L10n.text("Обновить файл"))
+                    }
+                    Button { NSWorkspace.shared.activateFileViewerSelecting([document.url]) } label: { Image(systemName: "folder") }
+                        .help(L10n.text("Показать в Finder")).accessibilityLabel(L10n.text("Показать в Finder"))
+                }.panelToolbar()
+                Divider().workspacePanelHeader()
+                WorkspaceDocumentView(document: document).id(document.sha256)
+            }
         case .browser(let browser): BrowserView(browser: browser, app: model, sourcePanel: panel)
         case .conversation(let id): ConversationPaneView(app: model, conversationID: id, panel: panel)
         case .terminal(let terminal): WorkspaceTerminalView(terminal: terminal)
@@ -194,6 +230,8 @@ private struct WorkspaceAnswerView: View {
                 Text(answer.title).font(.callout).lineLimit(1).help(answer.title)
                 Spacer(minLength: 0)
                 ResponseCopyButton { model.copy(answer.text) }
+                ReadResponseButton(app: model, reader: model.responseReader, chatID: answer.conversationID,
+                                   messageID: answer.messageID, text: answer.text)
                 Button {
                     responseExport.save(ResponseDocument(text: answer.text, conversationTitle: answer.title), using: model, in: presentations)
                 } label: { Image(systemName: "square.and.arrow.down").frame(width: 28, height: 28) }
@@ -229,22 +267,35 @@ private struct WorkspaceTextView: View {
     @State private var showSource = false
     private var markdown: Bool { ["md", "markdown"].contains(file.url.pathExtension.lowercased()) }
     private var canAttach: Bool { model.canAttachWorkspaceText(file) }
+    private var owner: Conversation? {
+        model.conversations.first { $0.id == file.conversationID && $0.workspacePath == file.root }
+    }
+    private var attached: Bool {
+        owner?.pendingFiles.contains { $0["path"].text == file.path && $0["sha256"].text == file.value["sha256"].text } == true
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Text(file.path).font(.system(size: 12)).lineLimit(1).truncationMode(.middle).help(file.url.path)
+                Text(file.path).font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(.middle).help(file.url.path)
                 Spacer(minLength: 0)
                 if markdown {
-                    Button(showSource ? L10n.text("Просмотр") : L10n.text("Исходник")) { showSource.toggle() }.font(.caption)
+                    Button { showSource.toggle() } label: {
+                        Image(systemName: showSource ? "doc.richtext" : "chevron.left.forwardslash.chevron.right")
+                    }.help(showSource ? L10n.text("Просмотр") : L10n.text("Исходник"))
+                        .accessibilityLabel(showSource ? L10n.text("Просмотр") : L10n.text("Исходник"))
                 }
                 Button { model.openWorkspaceTextLink(file.url, from: file, in: panel) } label: {
                     Image(systemName: "arrow.clockwise")
                 }.disabled(model.operationBusy).help(L10n.text("Обновить файл")).accessibilityLabel(L10n.text("Обновить файл"))
-                Button { model.attachWorkspaceText(file, in: panel) } label: { Image(systemName: "paperclip") }
-                    .disabled(!canAttach).help(L10n.text("Прикрепить к сообщению")).accessibilityLabel(L10n.text("Прикрепить файл к сообщению"))
+                Button { model.attachWorkspaceText(file, in: panel) } label: {
+                    Image(systemName: attached ? "checkmark.circle.fill" : "paperclip")
+                        .foregroundStyle(attached ? PanelDesign.tint : .primary)
+                }.disabled(!canAttach || attached)
+                    .help(attached ? L10n.pick("Прикреплено", "Attached") : L10n.text("Прикрепить к сообщению"))
+                    .accessibilityLabel(attached ? L10n.pick("Прикреплено", "Attached") : L10n.text("Прикрепить файл к сообщению"))
                 documentMenu(file.url, text: true)
-            }.padding(14).workspacePanelHeader()
+            }.panelToolbar()
             Divider().workspacePanelHeader()
             if markdown && !showSource {
                 ScrollView {
@@ -262,8 +313,12 @@ private struct WorkspaceTextView: View {
                 Text(L10n.text("Показаны первые 12 000 символов. Полный файл доступен через «Открыть»."))
                     .font(.caption).foregroundStyle(.secondary).padding(10)
             }
-            if model.selectedID != file.conversationID || model.selected?.workspacePath != file.root {
+            if owner == nil || (file.requiresSelectedConversation && model.selectedID != file.conversationID) {
                 Text(L10n.text("Файл открыт из другого диалога или папки.")).font(.caption).foregroundStyle(.secondary).padding(10)
+            } else if let owner, !file.requiresSelectedConversation || attached {
+                Label((attached ? L10n.pick("Прикреплено · ", "Attached · ") : L10n.pick("Чат · ", "Chat · ")) + owner.displayTitle,
+                      systemImage: attached ? "checkmark.circle" : "bubble.left")
+                    .lineLimit(1).font(.caption).foregroundStyle(.secondary).padding(10)
             }
         }.id(file.url.path)
     }
@@ -277,7 +332,7 @@ private struct WorkspaceImageView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text(preview.source.name).font(.callout).lineLimit(1)
+                Text(preview.source.name).font(.callout).lineLimit(1).truncationMode(.middle).help(preview.source.name)
                 Spacer()
                 ImageZoomControls(zoom: zoom)
                 if preview.canAttach {
@@ -288,7 +343,7 @@ private struct WorkspaceImageView: View {
                         .help(L10n.text("Прикрепить к сообщению")).accessibilityLabel(L10n.text("Прикрепить изображение к сообщению"))
                 }
                 documentMenu(URL(fileURLWithPath: preview.source.path))
-            }.padding(14).workspacePanelHeader()
+            }.panelToolbar()
             Divider().workspacePanelHeader()
             ZoomableImage(preview: preview, zoom: zoom, inset: 20, label: L10n.format("Изображение \(preview.source.name)"))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -304,7 +359,12 @@ func documentMenu(_ url: URL, text: Bool = false) -> some View {
             let application = URL(fileURLWithPath: text ? "/System/Applications/TextEdit.app" : "/System/Applications/Preview.app")
             NSWorkspace.shared.open([url], withApplicationAt: application, configuration: NSWorkspace.OpenConfiguration())
         }
+        Button(L10n.pick("Скопировать полный путь", "Copy full path")) {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(url.path, forType: .string)
+        }
         Button(L10n.text("Показать в Finder")) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-    } label: { Label(L10n.text("Открыть"), systemImage: "arrow.up.right.square") }
-        .menuStyle(.borderlessButton).fixedSize().font(.caption).help(url.path)
+    } label: { Image(systemName: "arrow.up.right.square").frame(width: 27, height: 27) }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help(L10n.text("Открыть") + " · " + url.lastPathComponent)
+        .accessibilityLabel(L10n.pick("Открыть файл в другом приложении", "Open file in another app"))
 }

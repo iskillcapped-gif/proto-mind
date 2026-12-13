@@ -17,7 +17,7 @@ from uuid import uuid4
 
 from proto_mind.native_codex import CodexConnectionError, MAX_ANSWER_CHARS, TurnCancelled, safe_turn_error
 from proto_mind.native_computer_use import COMPUTER_USE_TOOLS, SERVER_NAME
-from proto_mind.native_file_changes import file_change_metadata
+from proto_mind.native_file_changes import MAX_TURN_PATCH, file_change_metadata, indexed_preview, turn_comparisons
 from proto_mind.native_agent_contract import (
     MAX_RETAINED_ITEMS,
     LEGACY_SCHEMA,
@@ -133,6 +133,7 @@ class AgentRun:
         self.items: dict[str, dict] = {}
         self._early_edits: dict[str, dict] = {}
         self._early_bytes = 0
+        self._turn_patch = None
         self.receipt = {"schema": "proto_mind.native_agent_run.v1", "run_id": str(uuid4()),
                         "access_mode": "full_access", "workspace_root": str(workspace),
                         "started_at": timestamp(), "status": "starting", "items": [],
@@ -141,6 +142,9 @@ class AgentRun:
                         "computer_use_available": computer_use_available,
                         "computer_use_performed": False,
                         "screen_access_performed": False}
+
+    def update_diff(self, value: object) -> None:
+        self._turn_patch = value if isinstance(value, str) and len(value) <= MAX_TURN_PATCH else None
 
     def attach_contract(self, contract: dict) -> None:
         if "contract" in self.receipt:
@@ -190,8 +194,9 @@ class AgentRun:
             row["paths"] = [preview(change.get("path"), 400) for change in changes[:8] if isinstance(change, dict)]
             row["change_count"] = len(changes)
             row.update(file_change_metadata(changes))
-            row["diff_preview"] = preview("\n".join(
-                preview(change.get("diff"), 3000) for change in changes[:8] if isinstance(change, dict)), 3000)
+            if not completed:
+                self._turn_patch = None
+            row.update(indexed_preview(changes, preview))
             self.receipt["execution_may_have_occurred"] = True
         elif kind == "imageView":
             row["path"] = preview(item.get("path"), 1024)
@@ -242,7 +247,11 @@ class AgentRun:
                                 screen_access_performed=True)
         elif kind == "dynamicToolCall":
             from proto_mind.native_workspace_tools import CATALOG
-            if item.get("tool") not in CATALOG or self.receipt.get("contract", {}).get("schema") != "proto_mind.native_agent_contract.v3":
+            contract = self.receipt.get("contract", {})
+            scoped = contract.get("tools", {}).get("workspace", {}).get("media", ())
+            tool = item.get("tool")
+            if (contract.get("schema") != "proto_mind.native_agent_contract.v3" or not isinstance(tool, str)
+                    or (tool not in CATALOG and tool not in scoped)):
                 raise CodexConnectionError("Unknown workspace tool activity.")
             row["tool"] = item["tool"]
             row["note"] = "Workspace operation; arguments and returned private content omitted."
@@ -269,6 +278,12 @@ class AgentRun:
         self.emit({"event": "agent_activity", "item": row})
 
     def finish(self, status: str, warning: str = "") -> None:
+        if self._turn_patch:
+            snapshot = {**self.receipt, "items": list(self.items.values()), "early_file_changes": list(self._early_edits.values())}
+            comparisons = turn_comparisons(self._turn_patch, snapshot, preview)
+            if comparisons:
+                self.receipt["file_comparisons"] = comparisons
+        self._turn_patch = None
         self.receipt.update(status=status, finished_at=timestamp(), activity_count=len(self.items),
                             command_count=sum(item["kind"] == "commandExecution" for item in self.items.values()),
                             web_search_count=sum(item["kind"] == "webSearch" for item in self.items.values()),
@@ -341,7 +356,7 @@ def computer_use_turn_prompt(prompt: str) -> str:
 def run_agent_turn(rpc, workspace: Path, thread_id: str, prompt: str,
                    cancelled, on_delta, run: AgentRun, set_active, interrupt, progress: WorkLog | None = None,
                    *, reasoning_effort: str = "", images: list[SelectedImage] | None = None,
-                   end_computer_use=None) -> str:
+                   end_computer_use=None, media_items: list[dict] | None = None) -> str:
     """Use official built-in Codex tools; never dispatch model text via Proto-Mind."""
     run.publish()
     final_status, failure = "failed", ""
@@ -349,7 +364,7 @@ def run_agent_turn(rpc, workspace: Path, thread_id: str, prompt: str,
     try:
         if cancelled.is_set():
             raise TurnCancelled("Agent turn stopped before generation.")
-        image_input = image_input_items(images or [])
+        image_input = image_input_items(images or []) + (media_items or [])
         if cancelled.is_set():
             raise TurnCancelled("Agent turn stopped before generation.")
         # A lost start response/event stream cannot prove that no tool ran.
@@ -387,6 +402,9 @@ def run_agent_turn(rpc, workspace: Path, thread_id: str, prompt: str,
             if method == "proto_mind/tool_refused":
                 raise CodexConnectionError("An unsupported approval/tool request was declined. Inspect any earlier actions.")
             if params.get("threadId") != thread_id or params.get("turnId") not in {None, turn_id}:
+                continue
+            if method == "turn/diff/updated" and params.get("turnId") == turn_id:
+                run.update_diff(params.get("diff"))
                 continue
             if method in {"item/started", "item/completed"}:
                 item = params.get("item") or {}

@@ -31,7 +31,9 @@ struct ModelSelectionMenu: View {
             ? "\(localModelLabel) · \(ClaudeSelection.effortTitle(context.conversation?.reasoningEffort ?? ""))" : localModelLabel
     }
     private var styledTitle: Text {
-        let effort = Text(" · \(context.effortLabel)").foregroundColor(.secondary)
+        let override = context.conversation?.reasoningEffort ?? ""
+        let persistent = override.isEmpty ? context.selectedModel?.defaultEffort == .persistent : override == "persistent"
+        let effort = Text(" · \(context.effortLabel)").foregroundColor(persistent ? NativeTheme.persistentEffort : .secondary)
         let account = Text(accountPrefix).foregroundColor(.secondary)
         return isCodex
             ? Text("\(account)\(context.modelLabel)\(effort)")
@@ -51,7 +53,7 @@ struct ModelSelectionMenu: View {
                 .contentShape(Rectangle())
         }.buttonStyle(.nativeHover).fixedSize(horizontal: false, vertical: true).help(title).disabled(context.busy)
             .accessibilityLabel(isCodex ? L10n.pick("Модель \(context.modelLabel), усилие \(context.effortLabel)", "Model \(context.modelLabel), effort \(context.effortLabel)") : L10n.pick("Модель \(localModelLabel)", "Model \(localModelLabel)"))
-            .composerPopover(isPresented: $open, width: 326, trailing: true) {
+            .composerPopover(isPresented: $open, width: 346, trailing: true) {
                 ModelSelectionChoices(model: model, conversationID: context.id, open: $open, openSettings: openSettings)
             }
             .task(id: context.conversation?.provider) {
@@ -69,125 +71,199 @@ struct ModelSelectionChoices: View {
     private var context: ConversationComposerContext { ConversationComposerContext(app: model, id: conversationID ?? model.selectedID) }
     @Binding var open: Bool
     let openSettings: () -> Void
-    @State private var section = "model"
-    init(model: AppModel, conversationID: UUID? = nil, open: Binding<Bool>, openSettings: @escaping () -> Void) {
+    @State private var effortTab: Bool
+    @State private var sources: Bool
+    @State private var accounts = false
+    @Environment(\.workspacePresentations) private var presentations
+    @State private var query = ""
+    init(model: AppModel, conversationID: UUID? = nil, open: Binding<Bool>, effortTab: Bool = false,
+         sources: Bool = false, openSettings: @escaping () -> Void) {
         self.model = model; self.claude = model.claudeAccount; self.conversationID = conversationID
         self._open = open; self.openSettings = openSettings
+        _effortTab = State(initialValue: effortTab); _sources = State(initialValue: sources)
     }
-    private var isCodex: Bool { context.conversation?.provider == "codex" }
-    private var localModelLabel: String { context.localLabel }
+    private var provider: String { context.conversation?.provider ?? "" }
+    private var isCodex: Bool { provider == "codex" }
+    private var selected: String { context.conversation?.model ?? "" }
+    private var filter: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var connection: CodexAccountConnection { model.codexAccount(for: context.id) }
+    private var count: Int { isCodex ? context.models.count : claude.snapshot?.models.count ?? 0 }
+    private var currentName: String { isCodex ? context.modelLabel : context.localLabel }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(isCodex ? "ChatGPT" : context.providerLabel).font(.system(size: 14, weight: .semibold))
-                    Text(L10n.text("Для этого диалога")).font(.system(size: 11)).foregroundStyle(.secondary)
-                }
-                Spacer()
-                if isCodex {
-                    Button { Task { await model.refreshAccount( model.codexAccount(for: context.id)) } } label: {
-                        Image(systemName: "arrow.clockwise").frame(width: 28, height: 28)
-                    }.buttonStyle(.nativeHover).foregroundStyle(.secondary)
-                        .disabled(model.connecting).help(L10n.text("Обновить доступные модели"))
-                } else if context.conversation?.provider == "claude" {
-                    Button { Task { await claude.refresh(app: model, minimumInterval: 0) } } label: {
-                        Image(systemName: "arrow.clockwise").frame(width: 28, height: 28)
-                    }.buttonStyle(.nativeHover).foregroundStyle(.secondary)
-                        .disabled(claude.refreshing || model.claudeAuthenticating).help(L10n.text("Обновить доступные модели"))
-                }
-            }.padding(.horizontal, 8).padding(.top, 6)
-            if isCodex, let id = context.id {
-                ConversationAccountPicker(app: model, conversationID: id) { open = false }
-            }
-            if isCodex {
-                HStack(spacing: 4) {
-                    tab(L10n.text("Модель"), icon: "sparkle", id: "model")
-                    tab(L10n.text("Усилие"), icon: "slider.horizontal.3", id: "effort")
-                }.padding(4).background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 11))
-            }
-            VStack(spacing: 3) {
-                if isCodex && section == "effort" {
-                    choice(L10n.text("По умолчанию"), subtitle: context.selectedModel?.defaultEffort?.title,
-                           selected: (context.conversation?.reasoningEffort ?? "").isEmpty) {
-                        context.setEffort(""); open = false
-                    }
-                    ForEach((context.selectedModel?.efforts ?? [])) { effort in
-                        choice(effort.title, selected: context.conversation?.reasoningEffort == effort.rawValue, effort: effort) {
-                            context.setEffort(effort.rawValue); open = false
-                        }
-                    }
-                    if let selected = context.conversation?.reasoningEffort, !selected.isEmpty,
-                       !(context.selectedModel?.efforts ?? []).contains(where: { $0.rawValue == selected }) {
-                        Text(L10n.text("Выбранное усилие сейчас недоступно")).font(.caption).foregroundStyle(.secondary).padding(10)
-                    }
-                } else if isCodex {
-                    choice(L10n.text("Автоматически"), subtitle: L10n.text("По умолчанию для аккаунта"), selected: (context.conversation?.model ?? "").isEmpty) {
-                        context.setModel(""); open = false
-                    }
-                    ForEach(context.models) { item in
-                        choice(item.displayName, selected: context.conversation?.model == item.id) {
-                            context.setModel(item.id); open = false
-                        }
-                    }
-                    if let selected = context.conversation?.model, !selected.isEmpty, context.selectedModel == nil {
-                        Text(L10n.format("\(selected) · недоступна")).font(.caption).foregroundStyle(.secondary).padding(10)
-                    }
-                } else if context.conversation?.provider == "claude" {
-                    ClaudeModelChoices(app: model, account: claude, conversationID: context.id) { open = false }
-                    ComposerMenuRow(title: L10n.pick("Подключение Claude…", "Claude connection…"), icon: "person.crop.circle") {
-                        open = false
-                        Task { @MainActor in await Task.yield(); model.settingsConnection = .claude; model.settingsSection = .services; openSettings() }
-                    }
-                } else {
-                    choice(localModelLabel, selected: true) { open = false }
-                }
-            }.disabled(context.busy)
-            Divider().opacity(0.5)
-            if let id = context.id {
+        VStack(alignment: .leading, spacing: 8) {
+            if accounts, let id = context.id {
+                accountPage(id)
+            } else if sources, let id = context.id {
+                Button { sources = false } label: {
+                    Label(L10n.text("Источник модели"), systemImage: "chevron.left")
+                        .font(.system(size: 14, weight: .semibold)).padding(.horizontal, 8).padding(.vertical, 6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }.buttonStyle(.nativeHover).help(L10n.pick("Назад к моделям", "Back to models"))
                 ConversationProviderChoices(app: model, connections: model.apiConnections, conversationID: id) { open = false }
+            } else {
+                header
+                if isCodex, let id = context.id {
+                    let current = model.codexAccount(for: id)
+                    ComposerMenuRow(title: current.name, icon: "person.crop.circle",
+                                    detail: current.account["email"].text.isEmpty ? nil : current.account["email"].text,
+                                    forward: true) { accounts = true }
+                        .background(PanelDesign.fill, in: RoundedRectangle(cornerRadius: 9))
+                        .help(L10n.pick("Сменить аккаунт этого чата", "Switch account for this chat"))
+                        .disabled(context.busy)
+                        .task(id: current.id) {
+                            if model.cloudConsent && current.account.isNull { await model.refreshAccount(current) }
+                        }
+                }
+                if isCodex || provider == "claude" {
+                    ModelTabs(effort: $effortTab)
+                    if !effortTab && (count > 7 || !filter.isEmpty) {
+                        PanelSearch(prompt: L10n.pick("Найти модель", "Find a model"), query: $query)
+                    }
+                }
+                Group {
+                    if isCodex { codexChoices }
+                    else if provider == "claude" {
+                        ClaudeModelChoices(app: model, account: claude, conversationID: context.id,
+                                           effortTab: effortTab, filter: filter) { open = false }
+                    } else { otherChoices }
+                }.disabled(context.busy)
+                Divider().opacity(0.6)
+                VStack(spacing: 1) {
+                    if context.id != nil {
+                        ComposerMenuRow(title: L10n.text("Источник модели"), icon: "square.stack.3d.up", forward: true) { sources = true }
+                    }
+                    if provider == "claude" {
+                        ComposerMenuRow(title: L10n.pick("Подключение Claude…", "Claude connection…"), icon: "person.crop.circle") {
+                            open = false
+                            Task { @MainActor in await Task.yield(); model.settingsSection = .services; model.settingsConnection = .claude; openSettings() }
+                        }
+                    }
+                    ComposerMenuRow(title: L10n.text("Настройки модели"), icon: "gearshape") {
+                        open = false
+                        Task { @MainActor in await Task.yield(); model.settingsSection = .models; openSettings() }
+                    }
+                }
             }
-            ComposerMenuRow(title: L10n.text("Настройки модели"), icon: "slider.horizontal.3") {
-                open = false
-                Task { @MainActor in await Task.yield(); model.settingsSection = .models; openSettings() }
-            }.foregroundStyle(.secondary)
         }.padding(10)
     }
 
-    private func tab(_ title: String, icon: String, id: String) -> some View {
-        Button { section = id } label: {
-            Label(title, systemImage: icon).font(.system(size: 12, weight: .medium))
-                .frame(maxWidth: .infinity).padding(.vertical, 9)
-                .background(section == id ? NativeTheme.selection : .clear, in: RoundedRectangle(cornerRadius: 8))
-        }.buttonStyle(.plain).foregroundStyle(section == id ? .primary : .secondary)
-            .accessibilityAddTraits(section == id ? .isSelected : [])
+    private func accountPage(_ id: UUID) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Button { accounts = false } label: {
+                Label(L10n.pick("Аккаунт этого чата", "Account for this chat"), systemImage: "chevron.left")
+                    .font(.system(size: 14, weight: .semibold)).padding(8).frame(maxWidth: .infinity, alignment: .leading)
+            }.buttonStyle(.nativeHover).help(L10n.pick("Назад к моделям", "Back to models"))
+            ForEach(model.codexAccounts.items) { account in
+                ComposerMenuRow(title: account.name, icon: "person.crop.circle", selected: connection === account,
+                                detail: account.account["email"].text.isEmpty ? nil : account.account["email"].text) {
+                    model.selectCodexAccount(account.accountID, conversationID: id)
+                    open = false
+                }.disabled(context.busy)
+            }
+            if model.codexAccounts.items.count > 1 {
+                Text(L10n.pick("При смене аккаунта начнётся новая сессия с последними сообщениями чата. Модель и доступ к Mac нужно будет выбрать заново.",
+                               "Switching accounts starts a new session with recent chat messages. Choose the model and Mac access again."))
+                    .font(.system(size: 12)).foregroundStyle(.secondary).padding(8)
+            }
+            Divider()
+            ComposerMenuRow(title: L10n.pick("Управлять аккаунтами…", "Manage accounts…"), icon: "person.2") {
+                let destination = presentations
+                open = false
+                Task { @MainActor in
+                    await Task.yield()
+                    model.presentations.prepare("codexAccounts", in: destination ?? model.presentations)
+                    model.codexAccountsConversationID = id
+                    model.showCodexAccounts = true
+                }
+            }
+        }
     }
 
-    private func choice(_ title: String, subtitle: String? = nil, selected: Bool,
-                        effort: CodexReasoningEffort? = nil, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title).font(.system(size: 13, weight: selected ? .medium : .regular))
-                    if let subtitle { Text(subtitle).font(.system(size: 11)).foregroundStyle(.secondary) }
-                }
-                Spacer(minLength: 8)
-                if let effort, let rank = CodexReasoningEffort.allCases.firstIndex(of: effort) {
-                    HStack(spacing: 3) {
-                        ForEach(0..<CodexReasoningEffort.allCases.count, id: \.self) { step in
-                            Capsule().fill(.primary.opacity(step <= rank ? 0.5 : 0.1)).frame(width: 3, height: 10)
-                        }
-                    }.accessibilityHidden(true)
-                }
-                Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold))
-                    .opacity(selected ? 1 : 0).frame(width: 14)
-            }.padding(.horizontal, 11).padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading)
-                .background(selected ? NativeTheme.selection : .clear, in: RoundedRectangle(cornerRadius: 9))
-                .contentShape(RoundedRectangle(cornerRadius: 9))
-        }.buttonStyle(.nativeHover).accessibilityAddTraits(selected ? .isSelected : [])
+    private var header: some View {
+        HStack(spacing: 10) {
+            PanelIcon(name: "sparkles", size: 32)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(isCodex ? "ChatGPT" : context.providerLabel).font(.system(size: 14, weight: .semibold))
+                Text(currentName).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            }
+            Spacer(minLength: 2)
+            if isCodex || provider == "claude" || provider == "ollama" {
+                let busy = isCodex ? connection.connecting : provider == "claude" ? claude.refreshing || model.claudeAuthenticating : model.busy
+                Button {
+                    if isCodex {
+                        let account = connection
+                        Task { await model.refreshAccount(account) }
+                    } else if provider == "claude" { Task { await claude.refresh(app: model, minimumInterval: 0) } }
+                    else { Task { await model.checkOllama() } }
+                } label: {
+                    if busy { ProgressView().controlSize(.small) }
+                    else { Image(systemName: "arrow.clockwise") }
+                }.buttonStyle(.nativeHover).foregroundStyle(.secondary).disabled(busy)
+                    .accessibilityLabel(L10n.text("Обновить доступные модели")).help(L10n.text("Обновить доступные модели"))
+            }
+        }.padding(.horizontal, 5).padding(.vertical, 4)
     }
 
+    @ViewBuilder private var codexChoices: some View {
+        if effortTab {
+            ModelEffortChoices(levels: context.selectedModel?.efforts.map(\.rawValue) ?? [],
+                               selected: context.conversation?.reasoningEffort ?? "",
+                               defaultTitle: context.selectedModel?.defaultEffort?.title) {
+                context.setEffort($0); open = false
+            }
+        } else {
+            let visible = context.models.filter { filter.isEmpty || ($0.displayName + " " + $0.id).localizedStandardContains(filter) }
+            VStack(spacing: 3) {
+                ModelChoiceRow(title: L10n.text("Автоматически"),
+                               detail: context.models.first(where: \.isDefault)?.displayName ?? L10n.text("По умолчанию для аккаунта"),
+                               selected: selected.isEmpty) { context.setModel(""); open = false }
+                ForEach(visible) { item in
+                    ModelChoiceRow(title: item.displayName, selected: selected == item.id,
+                                   acceptsImages: item.acceptsImages, acceptsAudio: item.acceptsAudio) {
+                        context.setModel(item.id); open = false
+                    }.help(item.id)
+                }
+                if !selected.isEmpty && context.selectedModel == nil {
+                    SettingsNotice(text: L10n.format("\(selected) · недоступна")).padding(7)
+                }
+                if !filter.isEmpty && visible.isEmpty {
+                    Text(L10n.pick("Модель не найдена", "No matching model")).font(.callout).foregroundStyle(.secondary).padding(6)
+                } else if context.models.isEmpty && !connection.connecting {
+                    Text(L10n.pick("Обновите список или проверьте вход в аккаунт.", "Refresh the list or check your sign-in."))
+                        .font(.callout).foregroundStyle(.secondary).padding(6)
+                }
+            }
+        }
+    }
 
+    @ViewBuilder private var otherChoices: some View {
+        if provider == "ollama" {
+            let names = model.ollamaStatus["models"].items.map(\.text).filter { !$0.isEmpty }
+            ModelChoiceRow(title: L10n.text("Автоматически"), selected: selected.isEmpty) { context.setModel(""); open = false }
+            ForEach(names, id: \.self) { name in
+                ModelChoiceRow(title: name, selected: name == selected) { context.setModel(name); open = false }
+            }
+            if !selected.isEmpty && !names.contains(selected) {
+                ModelChoiceRow(title: selected, selected: true) { open = false }
+            }
+            if names.isEmpty {
+                Text(L10n.pick("Обновите список моделей на этом Mac.", "Refresh the list of models on this Mac."))
+                    .font(.callout).foregroundStyle(.secondary).padding(6)
+            }
+        } else if provider == "api", let conversation = context.conversation {
+            ForEach(model.apiConnections.items) { item in
+                ModelChoiceRow(title: item.model, detail: item.name, selected: item.id == conversation.apiConnectionID) {
+                    model.selectAPIConnection(item, conversationID: conversation.id); open = false
+                }
+            }
+            if !model.apiConnections.items.contains(where: { $0.id == conversation.apiConnectionID }) {
+                SettingsNotice(text: L10n.text("Выберите подключение")).padding(7)
+            }
+        } else {
+            ModelChoiceRow(title: currentName, selected: true) { open = false }
+        }
+    }
 }
 
 struct CodexModelPicker: View {
@@ -210,7 +286,9 @@ struct CodexEffortPicker: View {
     var body: some View {
         Picker(L10n.text("Усилие рассуждения"), selection: Binding(get: { model.selected?.reasoningEffort ?? "" }, set: model.setReasoningEffort)) {
             Text(model.selectedCodexModel?.defaultEffort.map { L10n.format("По умолчанию · \($0.title)") } ?? L10n.text("По умолчанию")).tag("")
-            ForEach(model.availableReasoningEfforts) { effort in Text(effort.title).tag(effort.rawValue) }
+            ForEach(model.availableReasoningEfforts) { effort in
+                Text(effort.title).foregroundColor(effort == .persistent ? NativeTheme.persistentEffort : nil).tag(effort.rawValue)
+            }
             if let selected = model.selected?.reasoningEffort, !selected.isEmpty,
                !model.availableReasoningEfforts.contains(where: { $0.rawValue == selected }) {
                 Text(L10n.format("\(selected) · недоступно")).tag(selected)

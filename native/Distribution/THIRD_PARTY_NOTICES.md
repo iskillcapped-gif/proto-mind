@@ -10,7 +10,7 @@ are recorded in `distribution-manifest.json` next to this directory.
 - CPython 3.12.14, assembled by Astral's python-build-standalone (20260901).
   Python and its native dependency licenses are preserved here as `Python-LICENSE*`.
   Python's own `LICENSE.txt` and pip's vendor licenses also remain in the runtime.
-- OpenAI Codex 0.177.1, official Apple Silicon package. Apache 2.0 license and
+- OpenAI Codex 0.177.4, official Apple Silicon package. Apache 2.0 license and
   upstream NOTICE are included as `Codex-LICENSE.txt` and `Codex-NOTICE.txt`.
   The package includes its code-mode host, execution server, ripgrep and native
   voice resources. Ripgrep 16.0.0 notices and its PCRE2 10.45 license are included
@@ -24,8 +24,8 @@ are recorded in `distribution-manifest.json` next to this directory.
 
 ## Document libraries (0.72.0)
 
-Claude integration (0.73.0) includes the official Claude Agent SDK 0.2.165 and
-unmodified Claude Code 2.1.294. Their wheel metadata and license files remain
+Claude integration (0.73.0) includes the official Claude Agent SDK 0.2.193 and
+unmodified Claude Code 2.1.346. Their wheel metadata and license files remain
 under `../core/claude_packages/`; `claude-requirements.txt` records all dependency
 versions and accepted hashes. The Claude Code executable retains Anthropic's
 signature. Claude Code is subject to Anthropic's terms:

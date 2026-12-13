@@ -28,6 +28,16 @@ struct NativeChecks {
         }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("proto-native-checks-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
+        if CommandLine.arguments.contains("--release-checks-only") {
+            try await appUpdateDetection(root: root)
+            return
+        }
+        if CommandLine.arguments.contains("--panel-layout-only") {
+            try modelMenuLayout(root: root)
+            try await menuResizeProbe()
+            return
+        }
+        if CommandLine.arguments.contains("--show-me-only") { try await showMeChecks(root: root); return }
         if let gallery = LaunchConfiguration.argument("--ui-gallery") {
             try await interfaceGallery(directory: URL(fileURLWithPath: gallery, isDirectory: true), root: root); return
         }
@@ -76,6 +86,7 @@ struct NativeChecks {
             try liveVoiceContracts(root: root)
             try await liveVoiceAudioConversion()
             try await projectlessAccess(fixture: URL(fileURLWithPath: fixture), python: URL(fileURLWithPath: python), root: root)
+            try await macVoiceIntegration(fixture: URL(fileURLWithPath: fixture), python: URL(fileURLWithPath: python), root: root)
             try await liveVoiceIntegration(fixture: URL(fileURLWithPath: fixture), service: URL(fileURLWithPath: service),
                                            python: URL(fileURLWithPath: python), root: root)
             print("Native Live voice checks: \(passed) OK")
@@ -174,6 +185,7 @@ struct NativeChecks {
             try await liveWorkRendering(root: root)
             try await attachmentPictures(root: root.appendingPathComponent("attachment-pictures"))
             try await imageZoom()
+            try await showMeChecks(root: root)
             try await attachmentLibrary(root: root.appendingPathComponent("attachment-library"))
             try connectionsSettings(root: root)
             try await browserPasskeyHint()
@@ -181,6 +193,7 @@ struct NativeChecks {
             try workflowConveniences(root: root)
             try chatFindContracts(root: root)
             try workspacePanelContracts(root: root)
+            try await projectTools(root: root)
             try interfaceLanguage(root: root)
             try await workspacePanelsContracts(root: root)
             if let fixture = LaunchConfiguration.argument("--fixture"), let python = LaunchConfiguration.argument("--python") {
@@ -268,6 +281,7 @@ struct NativeChecks {
         try await liveVoiceAudioConversion()
         if let fixture = LaunchConfiguration.argument("--fixture"), let python = LaunchConfiguration.argument("--python"),
            let service = LaunchConfiguration.argument("--steering-service") {
+            try await macVoiceIntegration(fixture: URL(fileURLWithPath: fixture), python: URL(fileURLWithPath: python), root: root)
             try await liveVoiceIntegration(fixture: URL(fileURLWithPath: fixture), service: URL(fileURLWithPath: service),
                                            python: URL(fileURLWithPath: python), root: root)
             try await telegramRemote(fixture: URL(fileURLWithPath: fixture), service: URL(fileURLWithPath: service), python: URL(fileURLWithPath: python), root: root)
@@ -324,6 +338,7 @@ struct NativeChecks {
         try await liveWorkRendering(root: root)
         try await attachmentPictures(root: root.appendingPathComponent("attachment-pictures"))
         try await imageZoom()
+        try await showMeChecks(root: root)
         try await attachmentLibrary(root: root.appendingPathComponent("attachment-library"))
         try connectionsSettings(root: root)
         try await browserPasskeyHint()
@@ -331,6 +346,7 @@ struct NativeChecks {
         try workflowConveniences(root: root)
         try chatFindContracts(root: root)
         try workspacePanelContracts(root: root)
+        try await projectTools(root: root)
         try interfaceLanguage(root: root)
         try hoverFeedback()
         try transcriptLayout(root: root)
@@ -357,8 +373,16 @@ struct NativeChecks {
 
     @MainActor
     static func modelMenuLayout(root: URL) throws {
+        try check(SettingsDestination.matches("English").contains(.page(.appearance)) &&
+                  SettingsDestination.matches("русский").contains(.page(.appearance)) &&
+                  SettingsDestination.matches("TELEGRAM  бот") == [.connection(.telegramBot)] &&
+                  SettingsDestination.matches("  ").count == NativeSettingsSection.allCases.count &&
+                  SettingsDestination.matches("no-such-page").isEmpty, "Settings search supports both languages, combined terms and empty results")
         let state = root.appendingPathComponent("model-menu-layout")
-        let app = AppModel(configuration: LaunchConfiguration(projectRoot: root, python: root, stateDirectory: state))
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let app = AppModel(configuration: LaunchConfiguration(projectRoot: root, python: root, stateDirectory: state), uiDefaults: defaults)
         let menu = NSHostingController(rootView: ModelSelectionMenu(model: app, openSettings: {}))
         let size = menu.sizeThatFits(in: CGSize(width: 700, height: 100))
         try check(size.width < 250 && size.height >= 32, "Model menu hover fits its label with a full-height target, not the empty row")
@@ -374,6 +398,33 @@ struct NativeChecks {
         try check(menuSize.width <= 311 && menuSize.height < 600,
                   "Model choices keep long catalog names, tabs and settings inside the upward menu")
         try check(!FileManager.default.fileExists(atPath: state.path), "Measuring model menu never writes state or connects a provider")
+        let primary = app.conversations[0]
+        var side = Conversation()
+        side.provider = "ollama"; side.model = "first"
+        app.conversations.append(side)
+        app.openSettings(in: app.workspacePanels.upper.presentations, conversationID: side.id)
+        let context = NativeSettingsView(model: app).context
+        context.setModel("side model")
+        try check(app.conversations[0] == primary && app.conversations.last?.model == "side model" && app.selectedID == primary.id,
+                  "Side panel settings change only their own chat")
+        context.setProvider("api")
+        try check(context.conversation?.provider == "api" && context.conversation?.apiConnectionID == nil && context.conversation?.apiWorkspaceToolsEnabled != true,
+                  "Switching the side chat to API requires its own connection and tools choice")
+        try check(app.pdfDestinationNotice(for: side.id).contains("API") && !app.pdfDestinationNotice(for: side.id).contains("Ollama"),
+                  "An unconfigured API chat never labels PDF delivery as local")
+        context.setProvider("claude")
+        let beforeConsent = app.pdfDestinationNotice(for: side.id)
+        app.cloudConsent = true
+        try check(beforeConsent.contains("Claude") && app.pdfDestinationNotice(for: side.id).contains("Claude") &&
+                  app.pdfDestinationNotice(for: side.id) != beforeConsent && app.pdfDestinationNotice(for: primary.id).contains("OpenAI"),
+                  "The PDF destination follows the side chat provider, cloud consent and main account independently")
+        context.setProvider("ollama")
+        try check(app.pdfDestinationNotice(for: side.id).contains("Ollama") && !app.pdfDestinationNotice(for: UUID()).contains("Ollama"),
+                  "Only an actual Ollama chat offers local PDF analysis")
+        app.cloudConsent = false
+        app.openSettings()
+        try check(NativeSettingsView(model: app).context.id == primary.id, "Reopening main settings clears the side target")
+        app.shutdown()
     }
 
     @MainActor
@@ -818,6 +869,15 @@ struct NativeChecks {
         app.setReasoningEffort("high")
         app.setProvider("ollama")
         try check(app.selected?.reasoningEffort.isEmpty == true, "Codex reasoning overrides do not carry into local providers")
+        let astra = option("gpt-6.3-astra", name: "GPT-6.3-Astra", efforts: ["medium", "persistent", "unknown"])
+        app.models = [primary, smaller, astra]
+        sideContext.setModel("gpt-6.3-astra")
+        sideContext.setEffort("persistent")
+        try check(sideContext.selectedModel?.efforts == [.medium, .persistent] && sideContext.effortLabel == "Непрерывный",
+                  "Persistent is distinct, catalog gated and available to side chats")
+        sideContext.setModel("fixture-smaller")
+        sideContext.setEffort("persistent")
+        try check(sideContext.conversation?.reasoningEffort == "", "A model without Persistent cannot inherit or select it")
         let future = CodexModelOption(option("fixture-future", name: "GPT-5.6-Sol", efforts: ["max", "ultra"]))!
         try check(future.efforts == [.max, .ultra] && future.defaultEffort == nil, "Future levels require explicit catalog support and no invented default")
     }

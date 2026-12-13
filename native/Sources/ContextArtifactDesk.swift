@@ -329,12 +329,12 @@ struct ContextDeskView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Label(L10n.text("Контекст перед отправкой"), systemImage: "doc.text.magnifyingglass").font(.title3.weight(.semibold))
+                PanelHeading(title: L10n.text("Контекст перед отправкой"), symbol: "doc.text.magnifyingglass", compact: true)
                 Spacer()
                 if loading { ProgressView().controlSize(.small) }
-                Button { Task { await refresh() } } label: { Image(systemName: "arrow.clockwise") }
+                Button { Task { await refresh() } } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.nativeHover).accessibilityLabel(L10n.text("Обновить"))
                     .disabled(busy || loading).help(L10n.text("Перепроверить файлы локально"))
-                Button { dismiss() } label: { Image(systemName: "xmark") }.keyboardShortcut(.cancelAction)
+                PanelDismissButton { dismiss() }.keyboardShortcut(.cancelAction)
             }.padding(20)
             Divider()
             ScrollView {
@@ -655,10 +655,10 @@ struct ArtifactDeskView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 HStack {
-                    Text(L10n.text("Файлы и проверка")).font(.title3.weight(.semibold))
+                    PanelHeading(title: L10n.text("Файлы и проверка"), symbol: "doc.text.magnifyingglass", compact: true)
                     Spacer()
                     if loading || previewLoading { ProgressView().controlSize(.small) }
-                    Button { Task { await refresh() } } label: { Image(systemName: "arrow.clockwise") }
+                    Button { Task { await refresh() } } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.nativeHover).accessibilityLabel(L10n.text("Обновить"))
                         .help(L10n.text("Перечитать сведения о результате")).disabled(model.busy || loading)
                 }
                 if let error { Text(error).foregroundStyle(.orange).textSelection(.enabled) }

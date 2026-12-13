@@ -34,9 +34,12 @@ final class AppModel: ObservableObject {
     @Published var provisionalPanelConversations: Set<UUID> = []
     @Published var selectedID: UUID? {
         didSet {
-            if !initializing, oldValue != selectedID { dictation.stop(for: oldValue) }
-            if !initializing, let id = selectedID {
-                _ = execution(for: id)
+            if !initializing, oldValue != selectedID {
+                dictation.stop(for: oldValue)
+                projectWindows.projectChanged(self)
+            }
+            if !initializing {
+                if let id = selectedID { _ = execution(for: id) }
                 liveVoice.updateContext(app: self)
             }
             if !initializing, let oldValue, oldValue != selectedID { finishPanelDraft(oldValue) }
@@ -65,11 +68,14 @@ final class AppModel: ObservableObject {
     let telegram: TelegramRemoteModel
     let mobile: MobileRemoteModel
     let liveVoice: LiveVoiceModel
+    let responseReader = ResponseReader()
     let dictation: DictationModel
+    lazy var showMe = ShowMeStudio(app: self)
     let responseAttention: ResponseAttention
     let replyNotifications: ReplyNotifications
     let limitContinuations = LimitContinuations()
     let projectLayouts: ProjectLayouts
+    let projectWindows: ProjectWindowMemory
     @Published var questionDestination: UUID?
     let chatFind = ChatFindModel()
     private var attentionObservation: AnyCancellable?
@@ -77,11 +83,15 @@ final class AppModel: ObservableObject {
     let desktop: DesktopPresentation
     /// Copies of the pictures and files sent to chats, kept until the operator deletes them.
     let attachmentLibrary: AttachmentLibraryModel
-    let appUpdate = AppUpdateMonitor()
+    let browserSites = BrowserSites()
+    let bookmarks: ProjectBookmarks
+    let appUpdate: AppUpdateMonitor
     let computerUse = ComputerUseController()
     let presentations = WorkspacePresentations()
     let conversationRouting = ConversationRouting()
     @Published var showSettings = false
+    // Model settings belong to the originating composer even in a detached window.
+    @Published var settingsConversationID: UUID?
     @Published var showFirstLaunch = false
     @Published var exitPrompt: WorkspaceExitPrompt?
     var discardUnsavedOnExit = false
@@ -220,7 +230,6 @@ final class AppModel: ObservableObject {
     @Published var conversationSearch = ""
     @Published var showArchived = false
     @Published var workspaceStatus: JSONValue = .null
-    @Published var workspaceListing: JSONValue = .null
     @Published var filePreview: JSONValue = .null
     @Published var loadingWorkspace = false
     @Published var workspaceError: String?
@@ -270,17 +279,21 @@ final class AppModel: ObservableObject {
 
     init(configuration: LaunchConfiguration = .load(), historyStore: ChatStore? = nil,
          uiDefaults: UserDefaults = .standard, dictationSpeech: DictationRecognizing? = nil,
-         telegram: TelegramRemoteModel? = nil, claudeAccount: ClaudeAccountModel? = nil) {
+         telegram: TelegramRemoteModel? = nil, claudeAccount: ClaudeAccountModel? = nil,
+         macVoice: MacVoiceConversation? = nil, desktop: DesktopPresentation? = nil) {
         self.claudeAccount = claudeAccount ?? ClaudeAccountModel()
+        appUpdate = AppUpdateMonitor(stateDirectory: configuration.stateDirectory, defaults: uiDefaults, automaticDefault: configuration.isPortable)
+        bookmarks = ProjectBookmarks(directory: configuration.stateDirectory, defaults: uiDefaults)
         projectLayouts = ProjectLayouts(directory: configuration.stateDirectory, defaults: uiDefaults)
+        projectWindows = ProjectWindowMemory(directory: configuration.stateDirectory, defaults: uiDefaults)
         workspacePanels = WorkspacePanels(stateDirectory: configuration.stateDirectory, defaults: uiDefaults)
         apiConnections = ModelAPIConnections(stateDirectory: configuration.stateDirectory, defaults: uiDefaults)
         workspaceServices = WorkspaceServices(configuration: configuration, defaults: uiDefaults)
         messengers = MessengerConnections(profile: configuration.stateDirectory)
         self.telegram = telegram ?? TelegramRemoteModel(profile: configuration.stateDirectory)
         self.mobile = MobileRemoteModel(profile: configuration.stateDirectory)
-        desktop = DesktopPresentation(stateDirectory: configuration.stateDirectory, defaults: uiDefaults)
-        liveVoice = LiveVoiceModel(stateDirectory: configuration.stateDirectory)
+        self.desktop = desktop ?? DesktopPresentation(stateDirectory: configuration.stateDirectory, defaults: uiDefaults)
+        liveVoice = LiveVoiceModel(stateDirectory: configuration.stateDirectory, defaults: uiDefaults, macVoice: macVoice)
         dictation = DictationModel(stateDirectory: configuration.stateDirectory, defaults: uiDefaults, speech: dictationSpeech)
         responseAttention = ResponseAttention(stateDirectory: configuration.stateDirectory, defaults: uiDefaults)
         replyNotifications = ReplyNotifications(stateDirectory: configuration.stateDirectory, defaults: uiDefaults)
@@ -326,11 +339,15 @@ final class AppModel: ObservableObject {
             self.dictation.stop()
             self.desktop.revealMainContent()
         }
+        for panel in [workspacePanels.upper, workspacePanels.lower] + self.desktop.companions.surfaces.map(\.panel) {
+            panel.browserSites = browserSites
+        }
         if !historyPersistence.blocksSubmission { responseAttention.prune(conversations) }
         attentionObservation = responseAttention.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         accountsObservation = codexAccounts.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
         for chat in conversations { _ = codexAccounts.connection(chat.codexAccountID) }
         initializing = false
+        projectWindows.start(self)
         idleConnectionSweep = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(60)) } catch { return }
@@ -825,28 +842,8 @@ final class AppModel: ObservableObject {
         } catch { workspaceError = error.localizedDescription }
         loadingWorkspace = false
         if selectedID == id && workspaceError == nil {
-            await refreshWorkspace()
             await refreshCodexThreadStatus()
         }
-    }
-
-    func refreshWorkspace(_ path: String = "") async {
-        guard !operationBusy, !loadingWorkspace, let root = selected?.workspacePath, let id = selectedID else { return }
-        loadingWorkspace = true; workspaceError = nil
-        defer { loadingWorkspace = false }
-        do {
-            let status = try await serviceClient.request("workspace_status", ["workspace_root": .string(root)])
-            let listing = try await serviceClient.request("workspace_list", ["workspace_root": .string(root), "path": .string(path)])
-            if selectedID == id, selected?.workspacePath == root { workspaceStatus = status; workspaceListing = listing; filePreview = .null }
-        } catch { if selectedID == id, selected?.workspacePath == root { workspaceError = error.localizedDescription } }
-    }
-
-    func openWorkspaceEntry(_ entry: JSONValue, in targetPanel: WorkspacePanelModel? = nil) async {
-        let panel = targetPanel ?? workspacePanel
-        if entry["directory"].flag { await refreshWorkspace(entry["path"].text); return }
-        guard let chat = selected else { return }
-        await openWorkspaceFile(URL(fileURLWithPath: chat.workspacePath ?? "/").appendingPathComponent(entry["path"].text),
-                                from: chat, in: panel, requiresSelection: true)
     }
 
     func attachPreview() {
@@ -1034,6 +1031,12 @@ final class AppModel: ObservableObject {
         defer { loadingDroppedAttachments = false; attachmentDropTargeted = false }
         do {
             let urls = try NativeAttachmentDrop.selection(await load())
+            if urls.contains(where: ShowMeClip.isMedia) {
+                guard urls.count == 1 else { throw NativeError.message(L10n.pick("Перетащите одну запись отдельно.", "Drop one clip at a time.")) }
+                guard !requiresSelection || selectedID == conversation.id else { return }
+                showMe.open(conversation.id, file: urls[0])
+                return
+            }
             if urls.contains(where: NativeAttachmentDrop.isPDF) {
                 guard urls.count == 1 else { throw NativeError.message(L10n.text("Перетащите один PDF отдельно, чтобы выбрать страницы. Остальные файлы добавьте следующим действием; черновик не изменён.")) }
                 let preview = try await readPDFPreview(urls[0].path, pages: [1], conversation: conversation, canAttach: true, requiresSelectedConversation: requiresSelection)
@@ -1095,15 +1098,30 @@ final class AppModel: ObservableObject {
 
     var pdfDestinationNotice: String { pdfDestinationNotice(for: selectedID) }
     func pdfDestinationNotice(for id: UUID?) -> String {
-        let selected = conversations.first { $0.id == id }
-        if selected?.provider == "codex" {
-            return cloudConsent
-                ? L10n.text("Только после «Отправить» выбранный текст страниц уйдёт в OpenAI. Оригинал PDF не пересылается и не копируется. В истории сохраняются лишь метаданные вложения.")
-                : L10n.text("Просмотр локальный. Для отправки текста PDF в Codex нужно облачное разрешение. Выбор PDF его не включает и ничего не отправляет.")
+        guard let selected = conversations.first(where: { $0.id == id && !$0.archived }) else {
+            return L10n.pick("Чат недоступен. PDF остаётся на Mac.", "This chat is unavailable. The PDF stays on your Mac.")
         }
-        return selected?.provider == "mock"
-            ? L10n.text("Mock проверяет интерфейс, но не анализирует PDF. Оригинал и текст остаются локально; провайдер не меняется автоматически.")
-            : L10n.text("После «Отправить» выбранный текст страниц получит локальная Ollama. Оригинал PDF не пересылается и не копируется.")
+        let destination: String
+        switch selected.provider {
+        case "codex": destination = "OpenAI · Codex"
+        case "claude": destination = "Anthropic · Claude"
+        case "api":
+            guard let connection = apiConnections.items.first(where: { $0.id == selected.apiConnectionID }) else {
+                return L10n.pick("Для отправки текста выберите подключение API. Пока PDF остаётся на Mac.",
+                                 "Choose an API connection to send the text. For now the PDF stays on your Mac.")
+            }
+            destination = "API · \(connection.name)"
+        case "ollama": destination = L10n.pick("Ollama на этом Mac", "Ollama on this Mac")
+        case "mock": return L10n.pick("Mock не анализирует PDF. Файл и текст останутся на Mac.",
+                                       "Mock does not analyze PDFs. The file and its text stay on your Mac.")
+        default: return L10n.pick("Проверьте выбор модели. PDF остаётся на Mac.", "Check your model selection. The PDF stays on your Mac.")
+        }
+        if selected.provider != "ollama" && !cloudConsent {
+            return L10n.pick("Просмотр на Mac. Для отправки текста в \(destination) разрешите облачную обработку в настройках.",
+                             "Previewed on this Mac. To send text to \(destination), allow cloud processing in Settings.")
+        }
+        return L10n.pick("При отправке \(destination) получит только текст выбранных страниц. Копия PDF может сохраниться в библиотеке ПМ на Mac.",
+                         "On send, \(destination) receives only the selected pages’ text. PM may keep a copy of the PDF in the library on this Mac.")
     }
 
     func choosePDF(conversationID requestedID: UUID? = nil, in source: WorkspacePresentations? = nil) {
@@ -1203,7 +1221,7 @@ final class AppModel: ObservableObject {
         } catch { conversations[index].pendingPDFs = previous; throw error }
     }
 
-    func resetWorkspaceView() { workspaceStatus = .null; workspaceListing = .null; filePreview = .null; workspaceError = nil }
+    func resetWorkspaceView() { workspaceStatus = .null; filePreview = .null; workspaceError = nil }
 
     func showLibrary(_ collection: LibraryCollection) async {
         guard !busy else { return }

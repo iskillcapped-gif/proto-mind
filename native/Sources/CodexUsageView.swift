@@ -22,9 +22,9 @@ struct CodexUsageView: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: 18) {
             if !embedded { HStack {
-                Text(L10n.text("Использование Codex")).font(.system(size: 22, weight: .semibold))
+                PanelHeading(title: L10n.text("Использование Codex"), symbol: "chart.bar")
                 Spacer()
-                Button { app.showCodexUsage = false } label: { Image(systemName: "xmark") }
+                PanelDismissButton { app.showCodexUsage = false }
                     .keyboardShortcut(.cancelAction).disabled(usage.resetting)
             } }
             ScrollView {
@@ -42,7 +42,7 @@ struct CodexUsageView: View {
                                     Text(bucket.name).font(.headline)
                                     if bucket.windows.isEmpty { unavailable(L10n.text("Данные по периодам пока недоступны.")) }
                                     ForEach(bucket.windows) { window in quota(window) }
-                                }.padding(16).background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+                                }.panelCard(padding: 16)
                             }
                             HStack {
                                 if let count = value.resetCredits {
@@ -122,7 +122,7 @@ struct CodexUsageView: View {
                 } else { Text(L10n.text("Нет данных")).foregroundStyle(.secondary) }
             }.font(.callout)
             if let remaining = window.remaining {
-                ProgressView(value: remaining, total: 100).tint(remaining <= 10 ? .orange : .primary)
+                ProgressView(value: remaining, total: 100).tint(remaining <= 10 ? .orange : PanelDesign.tint)
                 if window.used != nil {
                     Text(L10n.format("Использовано \(window.usedLabel)"))
                         .font(.caption).foregroundStyle(.secondary)

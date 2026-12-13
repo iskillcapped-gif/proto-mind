@@ -8,9 +8,9 @@ struct LibraryView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 13) {
-                Image(systemName: collection.symbol).font(.system(size: 26, weight: .light)).padding(.top, 3)
+                PanelIcon(name: collection.symbol, size: 42)
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(collection.title).font(.system(size: 24, weight: .semibold))
+                    Text(collection.title).font(.system(size: 21, weight: .semibold))
                     Text(collection.subtitle).font(.callout).foregroundStyle(.secondary)
                     Label(L10n.text("Локально · только просмотр"), systemImage: "lock.shield").font(.caption).foregroundStyle(.secondary)
                 }
@@ -21,10 +21,10 @@ struct LibraryView: View {
                     }.buttonStyle(.nativeHover).disabled(model.busy || model.selected?.workspacePath == nil)
                         .help(L10n.text("Явные заметки выбранной папки; старые общие записи не переносятся"))
                     Button { model.openMemoryWorkshop() } label: {
-                        Label(L10n.text("Кандидаты опыта"), systemImage: "sparkles.rectangle.stack")
+                        Label(L10n.pick("Опыт", "Experience"), systemImage: "sparkles.rectangle.stack")
                     }
                     .buttonStyle(.nativeHover)
-                    .help(L10n.text("Показать уже собранные process-memory кандидаты без запуска и записи"))
+                    .help(L10n.pick("Посмотреть наблюдения текущего сеанса", "View observations from this session"))
                     .disabled(model.busy)
                 }
                 Button { Task { await model.loadLibraryPage() } } label: { Image(systemName: "arrow.clockwise") }
@@ -249,7 +249,7 @@ struct LibraryView: View {
             if !evidence.sourceKinds.isEmpty { evidenceLine(L10n.text("Виды доказательств"), evidence.sourceKinds.joined(separator: " · ")) }
             if !evidence.selectedScopeHash.isEmpty { evidenceLine("Scope hash", evidence.selectedScopeHash) }
             if evidence.operatorConfirmationRecorded {
-                Label(L10n.text("Сохранено через точное подтверждение оператора · automatic promotion: false"), systemImage: "hand.raised")
+                Label(L10n.pick("Сохранено по вашему подтверждению", "Saved with your confirmation"), systemImage: "hand.raised")
                     .font(.caption).foregroundStyle(.secondary)
             }
             ForEach(Array((evidence.issues + evidence.warnings).enumerated()), id: \.offset) { _, finding in

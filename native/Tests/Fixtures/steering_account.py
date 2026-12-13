@@ -71,7 +71,9 @@ class FixtureSubscription(CodexSubscription):
         return self.rpc
 
     def _chat_answer(self, prompt, instructions, model, on_delta, progress, reasoning_effort, images,
-                     conversation, logical_workspace, history):
+                     conversation, logical_workspace, history, media=None):
+        if media is not None:
+            raise AssertionError("A regular steering request must not include Show Me media")
         rpc = self.connect()
         rpc.state.mkdir(parents=True, exist_ok=True)
         time.sleep(rpc.control().get("ready_delay", 0))

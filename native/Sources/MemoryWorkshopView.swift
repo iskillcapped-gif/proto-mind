@@ -19,24 +19,20 @@ struct MemoryWorkshopView: View {
     private var workshop: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Image(systemName: "sparkles.rectangle.stack").font(.title2)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Memory Workshop").font(.title2.weight(.semibold))
-                    Text(L10n.text("Наблюдаемый опыт → кандидат → ручное решение"))
-                        .font(.caption).foregroundStyle(.secondary)
-                }
+                PanelHeading(title: L10n.pick("Мастерская памяти", "Memory workshop"), symbol: "sparkles.rectangle.stack",
+                             subtitle: L10n.pick("Выберите, какой опыт стоит сохранить как урок.", "Choose which experiences to keep as lessons."), compact: true)
                 Spacer()
-                Button { Task { await model.refreshMemoryWorkshop() } } label: { Image(systemName: "arrow.clockwise") }
+                Button { Task { await model.refreshMemoryWorkshop() } } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.nativeHover).accessibilityLabel(L10n.text("Обновить"))
                     .disabled(model.busy || model.loadingMemoryWorkshop)
-                Button { model.showMemoryWorkshop = false } label: { Image(systemName: "xmark") }
+                PanelDismissButton { model.showMemoryWorkshop = false }
                     .keyboardShortcut(.cancelAction)
-            }.padding(22)
+            }.buttonStyle(.nativeHover).padding(.horizontal, 20).padding(.vertical, 16)
             Divider()
 
             if model.loadingMemoryWorkshop && model.memoryWorkshop == nil {
                 VStack(spacing: 12) {
                     ProgressView()
-                    Text(L10n.text("Читаем только текущее process-memory состояние"))
+                    Text(L10n.pick("Загружаю опыт текущего сеанса…", "Loading experiences from this session…"))
                         .font(.caption).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let error = model.memoryWorkshopError {
@@ -60,9 +56,9 @@ struct MemoryWorkshopView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 9) {
-                    Label(L10n.text("Граница доверия"), systemImage: "lock.shield").font(.headline)
+                    Label(L10n.pick("Как работает сохранение", "How saving works"), systemImage: "lock.shield").font(.headline)
                     Text(report.notice).foregroundStyle(.secondary)
-                    Label(L10n.text("Никакого автоматического promotion/apply"), systemImage: "hand.raised")
+                    Label(L10n.pick("Сохранение только по вашему решению", "You decide what to save"), systemImage: "hand.raised")
                         .font(.callout.weight(.medium))
                     Text(L10n.text("Просмотр не меняет память. Сохранение урока доступно только в отдельном разборе с явным подтверждением каждого шага."))
                         .font(.caption).foregroundStyle(.secondary)
@@ -77,13 +73,13 @@ struct MemoryWorkshopView: View {
                     } else {
                         Text(L10n.text("Рабочая папка не выбрана для этого диалога.")).font(.callout).foregroundStyle(.secondary)
                     }
-                    Label(L10n.text("Project isolation: пока не обеспечена"), systemImage: "exclamationmark.triangle")
+                    Label(L10n.pick("Здесь могут быть сведения из других проектов", "This view can include information from other projects"), systemImage: "exclamationmark.triangle")
                         .font(.callout.weight(.medium)).foregroundStyle(.orange)
                 }.card()
 
                 if report.candidates.isEmpty {
                     VStack(alignment: .leading, spacing: 11) {
-                        Text(report.pilotPresent ? L10n.text("Кандидатов пока нет") : L10n.text("Supervised capture ещё не запускался"))
+                        Text(report.pilotPresent ? L10n.text("Кандидатов пока нет") : L10n.pick("Сбор наблюдений ещё не запускался", "Observation capture has not started"))
                             .font(.headline)
                         Text(report.pilotPresent
                              ? L10n.text("Чистый turn не превращается в урок автоматически. Кандидаты появляются только из correction/reflection/grounding evidence.")
@@ -94,7 +90,7 @@ struct MemoryWorkshopView: View {
                         }.buttonStyle(.borderedProminent).nativeHoverSurface()
                     }.card()
                 } else {
-                    Text(L10n.text("КАНДИДАТЫ ДЛЯ РУЧНОГО REVIEW")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    Text(L10n.pick("На рассмотрении", "For review")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     ForEach(report.candidates) { candidate in candidateCard(candidate) }
                 }
 
@@ -133,11 +129,11 @@ struct MemoryWorkshopView: View {
                 Button(L10n.text("Разобрать урок")) {
                     Task { await model.openLearningReview(candidateID: candidate.id) }
                 }.buttonStyle(.borderedProminent).nativeHoverSurface()
-                Button(L10n.text("Подготовить evidence preview")) {
+                Button(L10n.pick("Посмотреть основания", "Preview evidence")) {
                     model.prepareMemoryWorkshopCommand(candidate.previewCommand)
                 }
                 Spacer()
-                Text("promotion_ready: false").font(.caption).foregroundStyle(.tertiary)
+                Text(L10n.pick("Автоматическое сохранение выключено", "Automatic saving is off")).font(.caption).foregroundStyle(.tertiary)
             }
         }.card()
     }

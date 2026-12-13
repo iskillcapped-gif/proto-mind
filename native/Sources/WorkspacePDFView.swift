@@ -79,7 +79,7 @@ struct WorkspacePDFView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Text(preview.source.name).font(.callout).lineLimit(1).help(preview.source.path)
+                Text(preview.source.name).font(.callout).lineLimit(1).truncationMode(.middle).help(preview.source.path)
                 Spacer(minLength: 0)
                 if preview.canAttach {
                     Button {
@@ -91,7 +91,7 @@ struct WorkspacePDFView: View {
                         .accessibilityLabel(L10n.pick("Прикрепить текст этой страницы", "Attach this page’s text"))
                 }
                 documentMenu(URL(fileURLWithPath: preview.source.path))
-            }.padding(12).workspacePanelHeader()
+            }.panelToolbar()
             Divider().workspacePanelHeader()
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) { pageControls; Spacer(minLength: 0); displayControls }

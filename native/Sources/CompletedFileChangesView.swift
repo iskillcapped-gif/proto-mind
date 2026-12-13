@@ -18,19 +18,8 @@ struct CompletedFileChanges {
         // Codex keeps compact early edits separately. Claude includes them in items.
         result.partial = receipt["items_truncated"].flag && !receipt["file_changes_complete"].flag
         var seen: Set<String> = []
-        // Last snapshot per tool ID wins; started/completed notifications are one edit.
-        var snapshots: [String: JSONValue] = [:]
-        var order: [String] = []
-        let edits = receipt["early_file_changes"].items + receipt["items"].items
-        for (index, item) in edits.enumerated() where item["kind"].text == "fileChange" {
-            let id = item["id"].text.isEmpty ? "legacy-\(index)" : item["id"].text
-            if snapshots[id] == nil { order.append(id) }
-            snapshots[id] = item
-        }
-        for id in order {
-            guard let item = snapshots[id], item["status"].text == "completed" else { continue }
-            let detailed = !item["file_changes"].isNull
-            let changes = detailed ? item["file_changes"].items : item["paths"].items.map { JSONValue.object(["path": $0]) }
+        for item in completedEdits(receipt) {
+            let changes = changes(item)
             result.partial = result.partial || item["file_changes_truncated"].flag || item["change_count"].integer > changes.count
             for change in changes {
                 let path = change["path"].text
@@ -50,6 +39,24 @@ struct CompletedFileChanges {
         return result
     }
 
+    static func changes(_ item: JSONValue) -> [JSONValue] {
+        if !item["file_changes"].isNull { return item["file_changes"].items }
+        return item["paths"].items.map { JSONValue.object(["path": $0]) }
+    }
+
+    static func completedEdits(_ receipt: JSONValue) -> [JSONValue] {
+        // Last snapshot per tool ID wins; started/completed notifications are one edit.
+        var snapshots: [String: JSONValue] = [:]
+        var order: [String] = []
+        let edits = receipt["early_file_changes"].items + receipt["items"].items
+        for (index, item) in edits.enumerated() where item["kind"].text == "fileChange" {
+            let id = item["id"].text.isEmpty ? "legacy-\(index)" : item["id"].text
+            if snapshots[id] == nil { order.append(id) }
+            snapshots[id] = item
+        }
+        return order.compactMap { snapshots[$0] }.filter { $0["status"].text == "completed" }
+    }
+
     private static func count(_ value: JSONValue) -> Int? {
         guard case .number(let number) = value, number.isFinite, number >= 0, number <= 4_000_000,
               number.rounded() == number else { return nil }
@@ -61,6 +68,7 @@ struct CompletedFileChangesView: View, Equatable {
     let receipt: JSONValue
     let openLink: (URL) -> Void
     @State private var expanded = false
+    @State private var comparison: FileComparison?
 
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.receipt == rhs.receipt }
 
@@ -85,6 +93,7 @@ struct CompletedFileChangesView: View, Equatable {
                 }
             }.background(NativeTheme.composer.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(NativeTheme.hairline))
+                .workspaceSheet(item: $comparison) { FileComparisonView(comparison: $0) }
                 .help(summary.partial ? L10n.text("Сохранена часть списка. Полные сведения доступны в журнале задачи, если их передал провайдер.") : L10n.text("Строки посчитаны по завершённым правкам этой задачи; повторные правки суммируются. Это не сравнение с Git. У старых записей числа могут отсутствовать."))
         } else if summary.partial {
             Label(L10n.pick("Журнал неполный. Изменения файлов могли не сохраниться в списке.",
@@ -106,6 +115,19 @@ struct CompletedFileChangesView: View, Equatable {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }.buttonStyle(.nativeHover).help(file.path)
                     counts(file.additions, file.deletions)
+                    Button {
+                        comparison = FileComparison(path: file.path, receipt: receipt)
+                    } label: {
+                        ViewThatFits(in: .horizontal) {
+                            Label(L10n.pick("Сравнить", "Compare"), systemImage: "rectangle.split.2x1")
+                                .fixedSize()
+                            Image(systemName: "rectangle.split.2x1")
+                        }.padding(.horizontal, 6).padding(.vertical, 4)
+                            .background(PanelDesign.fill, in: RoundedRectangle(cornerRadius: 6))
+                            .contentShape(Rectangle())
+                    }.buttonStyle(.nativeHover).foregroundStyle(.secondary)
+                        .accessibilityLabel(L10n.pick("Сравнить до и после", "Compare before and after") + " " + file.path)
+                        .help(L10n.pick("Сравнить до и после", "Compare before and after"))
                 }.font(.system(size: 12)).padding(.horizontal, 14).padding(.vertical, 10)
             }
         }

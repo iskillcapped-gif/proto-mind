@@ -38,22 +38,26 @@ struct SidebarView: View {
         GeometryReader { geometry in
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 6) {
-                    Text("Proto-Mind").font(.system(size: 19, weight: .semibold))
+                    CubeEmblem().frame(width: 20, height: 23)
+                    Text("Proto-Mind").font(.system(size: 17, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.84)
                     Spacer()
                     AppUpdateButton(app: model, monitor: model.appUpdate)
                     Button { searchVisible.toggle(); searchFocused = searchVisible } label: { Image(systemName: "magnifyingglass") }
                         .foregroundStyle(.secondary).help(L10n.pick("Поиск диалогов · ⇧⌘F", "Search conversations · ⇧⌘F")).accessibilityLabel(L10n.text("Поиск диалогов"))
-                }.padding(.leading, 19).padding(.trailing, 14).padding(.top, 15).padding(.bottom, 10)
+                }.padding(.leading, 16).padding(.trailing, 10).padding(.top, 15).padding(.bottom, 10)
                     .background {
                         Button("") { searchVisible = true; searchFocused = true }.keyboardShortcut("f", modifiers: [.command, .shift]).hidden().accessibilityHidden(true)
                     }
+                PublishedUpdateButton(app: model, monitor: model.appUpdate)
+                    .disabled(presentationLocked)
                 Button { model.newSidebarConversation() } label: {
                     HStack {
                         Label(L10n.text("Новый чат"), systemImage: "square.and.pencil")
                         Spacer()
-                        Text("⌘N").font(.system(size: 11)).foregroundStyle(.secondary)
-                    }.font(Self.rowFont).padding(Self.rowPadding)
-                }.buttonStyle(.nativeHover).disabled(presentationLocked || !model.canNavigateConversations).padding(.horizontal, 12)
+                        Text("⌘N").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                    }.font(Self.rowFont.weight(.medium)).padding(Self.rowPadding)
+                        .frame(minHeight: 34).background(PanelDesign.tint.opacity(0.105), in: RoundedRectangle(cornerRadius: 9))
+                }.buttonStyle(.nativeHover).disabled(presentationLocked || !model.canNavigateConversations).padding(.horizontal, 12).padding(.bottom, 5)
                 if searchVisible || !model.conversationSearch.isEmpty { HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField(L10n.text("Поиск диалогов"), text: $model.conversationSearch).textFieldStyle(.plain).focused($searchFocused)
@@ -109,6 +113,7 @@ struct SidebarView: View {
                         }
                     }.padding(.horizontal, 12)
                 }.frame(minHeight: 0, maxHeight: .infinity).padding(.bottom, 6)
+                ResponseReaderStatus(reader: model.responseReader)
                 ProjectLayoutStatus(layouts: model.projectLayouts)
                 Divider().padding(.horizontal, 17)
                 HStack(spacing: 2) {
@@ -130,11 +135,14 @@ struct SidebarView: View {
                         }
                 }.padding(.horizontal, 10).padding(.vertical, 5)
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .buttonStyle(.nativeHover)
+                .foregroundStyle(NativeTheme.accent)
+                .tint(PanelDesign.tint)
                 .disclosureGroupStyle(NativeDisclosureStyle())
                 .background { if !desktopGlass { SidebarMaterial().ignoresSafeArea() } }
                 .workspaceSheet(item: $renaming) { chat in
                     VStack(alignment: .leading, spacing: 18) {
-                        Text(L10n.text("Название диалога")).font(.title3.weight(.semibold))
+                        PanelHeading(title: L10n.text("Название диалога"), symbol: "pencil", compact: true)
                         TextField(L10n.text("Название"), text: $newTitle).textFieldStyle(.roundedBorder)
                         HStack {
                             Button(L10n.text("Отмена")) { renaming = nil }.keyboardShortcut(.cancelAction)
@@ -142,7 +150,7 @@ struct SidebarView: View {
                             Button(L10n.text("Сохранить")) { model.renameConversation(chat.id, title: newTitle); renaming = nil }
                                 .keyboardShortcut(.defaultAction).disabled(newTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || newTitle.count > 120)
                         }
-                    }.padding(24).workspacePageSize(width: 400)
+                    }.buttonStyle(PanelActionStyle()).padding(24).workspacePageSize(width: 400)
                 }
         }
         .onReceive(model.presentations.$pages.map { $0.contains { $0.dismissalDisabled } }.removeDuplicates()) {
@@ -175,6 +183,9 @@ struct SidebarView: View {
                     }
                 }.padding(.leading, 28).padding(.trailing, 10).padding(.vertical, 6).frame(maxWidth: .infinity, alignment: .leading)
                     .background(selected ? NativeTheme.selection : .clear, in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(alignment: .leading) {
+                        if selected { Capsule().fill(PanelDesign.tint).frame(width: 3, height: 14).padding(.leading, 8).allowsHitTesting(false) }
+                    }
             }.buttonStyle(.nativeHover).disabled(presentationLocked || !model.canNavigateConversations)
         }
             .accessibilityLabel(chat.displayTitle + (isWorking ? L10n.text(" · Выполняется задача") : "")
@@ -209,10 +220,7 @@ struct SidebarView: View {
             guard presentations.dismissAll() else { return }
             if let collection = section.libraryCollection { Task { await model.showLibrary(collection) } }
             else if section == .workspace { model.showProjectFiles() }
-            else {
-                model.section = section
-                if section == .workspace { Task { await model.refreshWorkspace() } }
-            }
+            else { model.section = section }
         } label: {
             Label(title, systemImage: icon).font(Self.rowFont).frame(maxWidth: .infinity, alignment: .leading)
                 .padding(Self.rowPadding).background(model.section == section ? NativeTheme.selection : .clear, in: RoundedRectangle(cornerRadius: 8))

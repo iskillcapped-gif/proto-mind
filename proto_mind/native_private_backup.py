@@ -138,9 +138,9 @@ class PrivateBackup:
                 for entry in sorted(directory.iterdir()):
                     if entry.name == ".DS_Store" or lock_file(entry) or entry.name in {RESTORE_MARKER, GENERATION_FILE}: continue
                     if scope == "native" and directory == root and entry.name not in NATIVE_ITEMS:
-                        # Provider logins and sessions, and the library's copies of sent attachments, stay local.
+                        # Account state, copies of attachments, recordings and temporary media stay local.
                         if entry.name.startswith("codex-") or entry.name in {"integration-bin", "private_backups", "claude-profile", "claude_sessions",
-                                                                             "attachment_library"}: continue
+                                                                             "attachment_library", "ShowMeClips", "ShowMePackets"}: continue
                         raise ValueError("Неизвестный раздел локальных данных: " + entry.name)
                     if entry.name.startswith(".private-write-"): continue  # Interrupted atomic write; never authoritative data.
                     info = entry.lstat()

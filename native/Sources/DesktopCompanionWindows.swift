@@ -449,6 +449,8 @@ final class DesktopCompanionWindows: ObservableObject {
     private func screen(for frame: NSRect) -> NSRect { DesktopGeometry.screen(for: frame, screens: NSScreen.screens.map(\.visibleFrame)) }
 
     private func save(_ item: DesktopCompanion) {
+        // Dragging or resizing a detached window can change only its frame.
+        if let app, app.desktop.companions === self { app.projectWindows.changed(app) }
         let prefix = key + "." + item.id.rawValue
         defaults.set(item.visible, forKey: prefix + ".visible")
         defaults.set(item.docked, forKey: prefix + ".docked")
@@ -493,8 +495,9 @@ extension DesktopCompanionWindows {
                                  width: $0.width, compact: $0.compactFrame, large: $0.expandedFrame) }
     }
 
-    func applyPlacements(_ placements: [Placement], fraction: CGFloat) {
+    func applyPlacements(_ placements: [Placement], fraction: CGFloat, workspaceFrame: NSRect? = nil) {
         guard placements.count == surfaces.count else { return }
+        if let workspaceFrame { workspaceHome = workspaceFrame; lastRow = nil }
         func valid(_ frame: NSRect?) -> NSRect? {
             guard let frame, [frame.minX, frame.minY, frame.width, frame.height].allSatisfy(\.isFinite),
                   frame.width >= 1, frame.height >= 1 else { return nil }

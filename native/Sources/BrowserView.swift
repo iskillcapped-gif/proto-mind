@@ -51,7 +51,16 @@ final class NativeBrowserTab: NSObject, ObservableObject, WKNavigationDelegate, 
     /// The last page opened from the address field or a link into this tab; redirects keep it.
     private(set) var startURL: URL?
     var openTab: ((URL) -> Void)?
+    weak var sites: BrowserSites?
+    // A page opened from a side conversation follows its owner. An unbound
+    // browser tracks the selected project, like the main Files panel.
+    var bookmarkChatID: UUID?
     private var observations: [NSKeyValueObservation] = []
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard !closed, messenger == nil, let url = webView.url else { return }
+        sites?.visited(url)
+    }
 
     override convenience init() { self.init(store: .nonPersistent()) }
 
@@ -251,11 +260,56 @@ struct BrowserView: View {
     @State private var snapshotDestination: UUID?
     @State private var capturing = false
     @FocusState private var addressFocused: Bool
+    @State private var typed: String?
+    @State private var suggestions: [BrowserSuggestion] = []
+    @State private var highlighted: Int?
+    @State private var showBookmarks = false
+
+    private var bookmarkScope: ProjectBookmarks.Scope? {
+        guard browser.messenger == nil,
+              let chat = app.conversations.first(where: { $0.id == (browser.bookmarkChatID ?? app.selectedID) && !$0.archived }) else { return nil }
+        return ProjectBookmarks.Scope(chat)
+    }
+
+    // A late navigation or redirect must not replace a partially edited address.
+    private var address: Binding<String> {
+        Binding(get: { typed ?? browser.address }, set: { text in
+            // AppKit writes the same text again while moving the caret and
+            // committing Return. Only actual edits should clear the selection.
+            guard text != (typed ?? browser.address) else { return }
+            typed = text
+            updateSuggestions(text)
+        })
+    }
+    private func updateSuggestions(_ text: String) {
+        highlighted = nil
+        suggestions = browser.messenger == nil ? BrowserSuggestion.options(
+            for: text, recent: app.browserSites.recent, bookmarks: bookmarkScope.map(app.bookmarks.entries) ?? []) : []
+    }
+    private func choose(_ row: BrowserSuggestion?) {
+        let input = typed ?? browser.address
+        let destination = row?.url.absoluteString ?? input
+        addressFocused = false
+        typed = nil; suggestions = []; highlighted = nil
+        browser.navigate(destination)
+    }
+    private func move(_ step: Int) -> KeyPress.Result {
+        guard !suggestions.isEmpty else { return .ignored }
+        highlighted = BrowserSuggestion.move(highlighted, by: step, count: suggestions.count)
+        return .handled
+    }
+    private func submit() {
+        if let i = highlighted, suggestions.indices.contains(i) { choose(suggestions[i]); return }
+        // Do not let previously visited sites hijack Return for typed host names.
+        if let typed, typed.contains(" "), let search = suggestions.first(where: { $0.kind == .search }) {
+            choose(search)
+        } else { choose(nil) }
+    }
     @Environment(\.workspaceChrome) private var chrome
     @Environment(\.isEnabled) private var enabled
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: 3) {
                 Button { browser.webView.goBack() } label: { Image(systemName: "chevron.left") }
                     .disabled(!browser.canGoBack).help(L10n.text("Назад")).accessibilityLabel(L10n.text("Назад"))
                 Button { browser.webView.goForward() } label: { Image(systemName: "chevron.right") }
@@ -267,12 +321,29 @@ struct BrowserView: View {
                 } label: { Image(systemName: browser.loading ? "xmark" : "arrow.clockwise") }
                     .help(browser.loading ? L10n.text("Остановить загрузку") : L10n.text("Обновить страницу"))
                     .accessibilityLabel(browser.loading ? L10n.text("Остановить загрузку") : L10n.text("Обновить страницу"))
-                TextField(L10n.text("Адрес сайта"), text: $browser.address)
-                    .textFieldStyle(.roundedBorder).onSubmit { browser.navigate(browser.address); addressFocused = false }
-                    .focused($addressFocused)
-                    .workspaceChromeField($addressFocused)
-                    .onExitCommand { addressFocused = false }
-                    .accessibilityLabel(L10n.text("Адрес сайта"))
+                HStack(spacing: 6) {
+                    Image(systemName: "globe").font(.system(size: 12)).foregroundStyle(addressFocused ? PanelDesign.tint : .secondary)
+                        .accessibilityHidden(true)
+                    TextField(browser.messenger == nil ? L10n.pick("Адрес или поиск", "Address or search") : L10n.text("Адрес сайта"), text: address)
+                        .textFieldStyle(.plain).onSubmit(submit)
+                        .onKeyPress(.downArrow) { move(1) }
+                        .onKeyPress(.upArrow) { move(-1) }
+                        .onChange(of: addressFocused) { _, focused in
+                            if focused { showBookmarks = false }
+                            if !focused { typed = nil; suggestions = []; highlighted = nil }
+                            else if browser.address.isEmpty { updateSuggestions("") }
+                        }
+                        .focused($addressFocused).workspaceChromeField($addressFocused)
+                        .onExitCommand { addressFocused = false }
+                        .accessibilityLabel(L10n.text("Адрес сайта"))
+                }.panelField(focused: addressFocused).onTapGesture { addressFocused = true }
+                    .padding(.horizontal, 3)
+                if let scope = bookmarkScope {
+                    BookmarkButton(store: app.bookmarks, scope: scope, address: browser.currentURL) {
+                        addressFocused = false
+                        showBookmarks.toggle()
+                    }
+                }
                 Button {
                     guard !capturing else { return }
                     capturing = true
@@ -284,6 +355,7 @@ struct BrowserView: View {
                     }
                 } label: {
                     Image(systemName: capturing ? "hourglass" : "text.badge.plus")
+                        .foregroundStyle(browser.currentURL != nil && !browser.loading ? PanelDesign.tint : .secondary)
                 }.disabled(capturing || browser.loading || browser.currentURL == nil)
                     .help(L10n.pick("Передать страницу или выделение в задачу", "Use this page or selection in a task"))
                     .accessibilityLabel(L10n.pick("Передать в задачу", "Use in a task"))
@@ -291,27 +363,68 @@ struct BrowserView: View {
                     if let url = browser.currentURL, NativeBrowserURL.isWebURL(url) { NSWorkspace.shared.open(url) }
                 } label: { Image(systemName: "arrow.up.right.square") }
                     .disabled(browser.currentURL == nil).help(L10n.text("Открыть во внешнем браузере")).accessibilityLabel(L10n.text("Открыть во внешнем браузере"))
-            }.padding(12).workspacePanelHeader()
+            }.panelToolbar()
             Divider().workspacePanelHeader()
-            if let error = browser.error {
-                HStack(alignment: .top) {
-                    Text(error).font(.caption).textSelection(.enabled)
-                    Spacer()
-                    Button { browser.error = nil } label: { Image(systemName: "xmark") }
-                }.padding(12).foregroundStyle(.orange)
-            }
-            if let request = browser.passkeyRequest { PasskeyRequestBanner(browser: browser, request: request) }
-            if browser.currentURL == nil && !browser.loading {
-                VStack(spacing: 14) {
-                    Image(systemName: "globe").font(.system(size: 34, weight: .light))
-                    Text(L10n.text("Откройте страницу рядом с разговором")).font(.headline)
-                    Text(L10n.pick("Введите адрес выше или нажмите ссылку в ответе.\nПередайте текст кнопкой «В задачу» или голосом.\nВходы на сайты сохраняются только до закрытия вкладки.", "Enter an address above or follow a link in a reply.\nUse the page in a task with the toolbar button or your voice.\nWebsite sessions last until the tab closes."))
-                        .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            NativeWebSurface(browser: browser).id(ObjectIdentifier(browser))
-                .frame(maxWidth: .infinity, maxHeight: browser.currentURL == nil && !browser.loading ? 0 : .infinity)
+            VStack(spacing: 0) {
+                if let error = browser.error {
+                    HStack(alignment: .top) {
+                        Text(error).font(.caption).textSelection(.enabled)
+                        Spacer()
+                        Button { browser.error = nil } label: { Image(systemName: "xmark") }
+                            .buttonStyle(.nativeHover(minSize: 24)).accessibilityLabel(L10n.pick("Закрыть", "Close"))
+                    }.padding(12).foregroundStyle(.orange)
+                }
+                if let request = browser.passkeyRequest { PasskeyRequestBanner(browser: browser, request: request) }
+                if browser.currentURL == nil && !browser.loading {
+                    ViewThatFits(in: .vertical) {
+                        VStack(spacing: 13) {
+                            PanelIcon(name: "globe", size: 48)
+                            Text(L10n.pick("Браузер рядом с чатом", "Browse alongside your chat"))
+                                .font(.system(size: 17, weight: .semibold)).multilineTextAlignment(.center)
+                            Text(L10n.pick("Введите адрес или запрос. Выберите подсказку мышью или стрелками и нажмите Return. Поиск выполняется в DuckDuckGo.",
+                                           "Type a web address or query. Click a suggestion or use the arrow keys and Return. Search uses DuckDuckGo."))
+                                .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).lineSpacing(2)
+                            Text(L10n.pick("Входы на сайты действуют до закрытия вкладки.", "Website sign-ins last until the tab closes."))
+                                .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        }.frame(maxWidth: 375).padding(22)
+                        Label(L10n.pick("Введите адрес сайта", "Enter a website address"), systemImage: "globe")
+                            .foregroundStyle(.secondary).padding(10)
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                NativeWebSurface(browser: browser).id(ObjectIdentifier(browser))
+                    .frame(maxWidth: .infinity, maxHeight: browser.currentURL == nil && !browser.loading ? 0 : .infinity)
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .top) {
+                    if enabled && addressFocused && !suggestions.isEmpty {
+                        BrowserSuggestionsView(rows: suggestions, selection: highlighted, choose: { choose($0) }) {
+                            app.browserSites.clear(); updateSuggestions(typed ?? "")
+                        }
+                    }
+                }
+                .overlay(alignment: .topTrailing) {
+                    if enabled, showBookmarks, let scope = bookmarkScope {
+                        ZStack(alignment: .topTrailing) {
+                            Color.clear.contentShape(Rectangle()).onTapGesture { showBookmarks = false }
+                            BookmarkShelf(store: app.bookmarks, scope: scope, page: browser.loading ? nil : browser.currentURL,
+                                          title: browser.title, open: { url in
+                                guard scope == bookmarkScope else { return }
+                                showBookmarks = false
+                                browser.navigate(url.absoluteString)
+                            }, close: { showBookmarks = false })
+                            .id(scope.key)
+                        }
+                    }
+                }.clipped()
         }.background(NativeTheme.canvas)
+            .onChange(of: enabled) { _, value in if !value { showBookmarks = false } }
+            .onChange(of: bookmarkScope) { _, _ in
+                showBookmarks = false
+                addressFocused = false
+                typed = nil; highlighted = nil; suggestions = []
+            }
+            .onReceive(app.bookmarks.$revision.dropFirst()) { _ in
+                if addressFocused { updateSuggestions(typed ?? browser.address) }
+            }
             .workspaceSheet(item: $snapshot) { value in
                 BrowserContextView(app: app, snapshot: value, sourcePanel: sourcePanel, destination: snapshotDestination)
             }

@@ -301,6 +301,7 @@ final class DesktopPresentation: ObservableObject {
                     guard let self, !self.changingWindow else { return }
                     self.companions.parentChanged(resized: name == NSWindow.didResizeNotification)
                     self.saveWorkspaceFrame()
+                    if let app = self.app, app.desktop === self { app.projectWindows.changed(app) }
                 }
             })
         }
@@ -325,14 +326,30 @@ final class DesktopPresentation: ObservableObject {
             self?.handleWorkspaceInteraction(event)
             return event
         }
-        if defaults.bool(forKey: preferenceKey + ".enabled") { enable(animated: false) }
+        if defaults.bool(forKey: preferenceKey + ".enabled") { enable(animated: false, starting: true) }
         else { companions.layout() }
+        if app.desktop === self { app.projectWindows.restore(app) }
+    }
+
+    func applyProjectWindows(frame: NSRect?, placements: [DesktopCompanionWindows.Placement], fraction: CGFloat) {
+        let previous = changingWindow
+        changingWindow = true
+        defer { changingWindow = previous }
+        var home: NSRect?
+        if let window, let frame, !window.isMiniaturized, window.attachedSheet == nil,
+           !window.styleMask.contains(.fullScreen) {
+            home = frame
+            if window.frame != frame { window.setFrame(frame, display: false) }
+        }
+        companions.applyPlacements(placements, fraction: fraction, workspaceFrame: home)
+        saveWorkspaceFrame(force: true)
     }
 
     func toggleMode() { enabled ? restoreWindow() : enable() }
 
-    func enable(animated: Bool = true) {
+    func enable(animated: Bool = true, starting: Bool = false) {
         guard !enabled, let window, let app, window.attachedSheet == nil else { return }
+        if !starting && app.desktop === self { app.projectWindows.save(app) }
         original = WindowAppearance(frame: companions.preferredWorkspaceFrame ?? window.frame, background: window.backgroundColor,
                                     opaque: window.isOpaque, level: window.level, collection: window.collectionBehavior,
                                     minimum: window.minSize, transparentTitlebar: window.titlebarAppearsTransparent,
@@ -357,7 +374,7 @@ final class DesktopPresentation: ObservableObject {
         let initial = NSRect(origin: NSPoint(x: screen.maxX - 116, y: screen.midY - DesktopGeometry.coreSize.height / 2), size: DesktopGeometry.coreSize)
         let coreOrigin = (savedCore ?? initial).origin
         core.setFrame(DesktopGeometry.fit(NSRect(origin: coreOrigin, size: DesktopGeometry.coreSize), within: screen), display: false)
-        let savedWorkspace = savedFrame("workspace")
+        let savedWorkspace = (app.desktop === self ? app.projectWindows.frame(floating: true) : nil) ?? savedFrame("workspace")
         let size = savedWorkspace?.size ?? NSSize(width: 1080, height: 760)
         let target = savedWorkspace.map { frame in
             let widened = NSRect(origin: frame.origin, size: NSSize(width: max(frame.width, DesktopGeometry.minimumWorkspace.width),
@@ -487,6 +504,11 @@ final class DesktopPresentation: ObservableObject {
 
     func restoreWindow() {
         guard enabled, let window, let original, window.attachedSheet == nil else { return }
+        let classicFrame: NSRect
+        if let app, app.desktop === self {
+            app.projectWindows.save(app)
+            classicFrame = app.projectWindows.frame(floating: false) ?? original.frame
+        } else { classicFrame = original.frame }
         cancelHoverTransition()
         cancelWindowTransition(); changingWindow = true
         saveWorkspaceFrame(force: true)
@@ -504,8 +526,8 @@ final class DesktopPresentation: ObservableObject {
         window.animationBehavior = original.animationBehavior
         window.level = original.level; window.collectionBehavior = original.collection
         window.minSize = original.minimum
-        let screen = DesktopGeometry.screen(for: original.frame, screens: NSScreen.screens.map(\.visibleFrame))
-        window.setFrame(DesktopGeometry.fit(original.frame, within: screen), display: true)
+        let screen = DesktopGeometry.screen(for: classicFrame, screens: NSScreen.screens.map(\.visibleFrame))
+        window.setFrame(DesktopGeometry.fit(classicFrame, within: screen), display: true)
         defaults.set(false, forKey: preferenceKey + ".enabled")
         changingWindow = false
         if presentsWindows { NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil) }

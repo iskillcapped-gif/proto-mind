@@ -60,7 +60,7 @@ struct WorkspacePanelTab: Identifiable {
         case .text(let file): return "text:\(file.conversationID):\(file.root):\(file.path)"
         case .image(let image): return "image:\(image.conversationID):\(image.source.path)"
         case .pdf(let pdf): return "pdf:\(pdf.conversationID):\(pdf.workspace ?? ""):\(pdf.source.path)"
-        case .document(let document): return "document:\(document.conversationID):\(document.url.path):\(document.sha256)"
+        case .document(let document): return "document:\(document.conversationID):\(document.url.path)"
         case .conversation(let id): return "conversation:\(id)"
         case .answer(let answer): return "answer:\(answer.conversationID):\(answer.messageID)"
         case .browser, .terminal: return nil
@@ -76,6 +76,7 @@ final class WorkspacePanelModel: ObservableObject {
     @Published var expanded = false
     @Published private(set) var tabs: [WorkspacePanelTab] = []
     let chatFind = ChatFindModel()
+    weak var browserSites: BrowserSites?
     var fileOpenID: UUID?
     @Published var selectedID: UUID? {
         didSet {
@@ -86,12 +87,21 @@ final class WorkspacePanelModel: ObservableObject {
     }
     @Published var error: String?
     @Published var transcriptDestination: TranscriptDestination?
-    @Published var filesSelected = false
+    let files = WorkspaceFileBrowser()
+    @Published private(set) var filesSelected = false
+    @Published private(set) var filesChatID: UUID?
     weak var presentations: WorkspacePresentations?
     var onConversationClosed: ((UUID) -> Void)?
     var selected: WorkspacePanelTab? { tabs.first { $0.id == selectedID } }
 
-    func showFiles() { fileOpenID = nil; visible = true; selectedID = nil; filesSelected = true; error = nil }
+    func showFiles(for conversationID: UUID? = nil) {
+        fileOpenID = nil
+        filesChatID = conversationID
+        visible = true
+        selectedID = nil
+        filesSelected = true
+        error = nil
+    }
 
     @discardableResult
     func open(_ content: WorkspacePanelTab.Content) -> UUID? {
@@ -106,25 +116,33 @@ final class WorkspacePanelModel: ObservableObject {
             error = L10n.text("Открыто 12 вкладок. Закройте одну перед открытием следующей.")
             return nil
         }
+        if case .browser(let browser) = content, browser.messenger == nil { browser.sites = browserSites }
         tabs.append(proposed); selectedID = proposed.id
         return proposed.id
     }
 
     /// Put restored tabs in saved order while keeping live terminals, drafts
     /// and unrelated tabs open. Repeated restores reuse the same tab IDs.
-    func arrangeLayout(_ ids: [UUID], selected: UUID?, files: Bool) {
+    func arrangeLayout(_ ids: [UUID], selected: UUID?, files: Bool, filesChatID: UUID? = nil) {
         let byID = Dictionary(uniqueKeysWithValues: tabs.map { ($0.id, $0) })
         var seen = Set<UUID>()
         let ordered = ids.filter { seen.insert($0).inserted }.compactMap { byID[$0] }
         tabs = ordered + tabs.filter { !seen.contains($0.id) }
+        self.files.reset()
+        self.filesChatID = files ? filesChatID : nil
         filesSelected = files
         selectedID = files ? nil : selected ?? ordered.first?.id
     }
 
     func openBrowser(_ url: URL? = nil) {
+        openBrowser(url, bookmarkChat: sourceConversationID)
+    }
+
+    func openBrowser(_ url: URL?, bookmarkChat: UUID?) {
         let browser = NativeBrowserTab()
+        browser.bookmarkChatID = bookmarkChat
         guard open(.browser(browser)) != nil else { return }
-        browser.openTab = { [weak self] url in self?.openBrowser(url) }
+        browser.openTab = { [weak self] url in self?.openBrowser(url, bookmarkChat: bookmarkChat) }
         if let url { browser.navigate(url.absoluteString) }
     }
 
@@ -154,6 +172,8 @@ final class WorkspacePanelModel: ObservableObject {
         }
         tabs = []; selectedID = nil; error = nil; visible = false; expanded = false
         filesSelected = false
+        filesChatID = nil
+        files.reset()
     }
 
     func replacePDF(_ id: UUID, expected: NativePDFPreview, with preview: NativePDFPreview) throws {
@@ -182,8 +202,8 @@ extension AppModel {
     }
 
     func showProjectFiles(in panel: WorkspacePanelModel? = nil) {
-        section = .chat; (panel ?? workspacePanel).showFiles()
-        Task { await refreshWorkspace() }
+        section = .chat
+        (panel ?? workspacePanel).showFiles(for: panel?.sourceConversationID)
     }
 
     func canAttachWorkspaceText(_ file: WorkspaceTextPreview) -> Bool {

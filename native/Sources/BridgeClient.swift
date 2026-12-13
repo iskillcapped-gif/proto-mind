@@ -177,7 +177,7 @@ final class BridgeClient: ObservableObject {
             }
             // A live turn stays pending until the bounded provider finishes or the bridge exits.
             // Timing out only the UI could make an unfinished mutation appear safe to retry.
-            if method != "process" && !["private_backup_create", "private_backup_restore", "private_backup_resume", "private_backup_rollback"].contains(method) {
+            if method != "process" && !["show_me_apply", "show_me_worktree", "workspace_worktree", "private_backup_create", "private_backup_restore", "private_backup_resume", "private_backup_rollback"].contains(method) {
                 Task { [weak self] in
                     try? await Task.sleep(nanoseconds: 120_000_000_000)
                     guard self?.generation == connection else { return }

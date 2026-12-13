@@ -224,6 +224,10 @@ class ClaudeTests(unittest.TestCase):
         self.assertEqual(transport.answer('claude-edit-counts', 'instructions', [], 'go', lambda _: None), 'Done')
         receipt = [event['receipt'] for event in events if event.get('event') == 'agent_run'][-1]
         edits = {item['id']: item for item in receipt['items'] if item['kind'] == 'fileChange'}
+        previews = {event['item']['id']: event['item'] for event in events if event.get('event') == 'agent_activity'}
+        self.assertEqual(previews["edit-1"]["diff_preview"], "@@ -1,3 +1,3 @@\n a = 1\n-b = 2\n+b = 20\n c = 3")
+        self.assertIn("-5\n+x\n+y", previews["write-over"]["diff_preview"])
+        self.assertTrue(previews["write-new"]["diff_preview"].startswith("@@ -0,0 +1,4 @@"))
         # The patch counts only changed lines; a created file has no deletions; a rewrite's deletions are known.
         self.assertEqual({key: item['file_changes'] for key, item in edits.items()}, {
             'edit-1': [{'path': '/tmp/app.py', 'additions': 1, 'deletions': 1}],

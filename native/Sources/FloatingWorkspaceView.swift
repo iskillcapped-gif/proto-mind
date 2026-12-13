@@ -119,6 +119,14 @@ struct DesktopCoreView: View {
                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.15)).allowsHitTesting(false))
                 .frame(width: 40, alignment: .trailing)
                 .padding(.bottom, 38)
+                .overlay(alignment: .bottomTrailing) {
+                    Button { app.showMe.open(app.selectedID) } label: {
+                        Image(systemName: "play.rectangle.on.rectangle").font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(PanelDesign.tint).frame(width: 26, height: 27)
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8)).contentShape(Rectangle())
+                    }.buttonStyle(.nativeHover(minSize: 26)).help(L10n.pick("Show Me · записать экран, видео или звук", "Show Me · screen recording, video or audio"))
+                        .accessibilityLabel("Show Me")
+                }
                 .opacity(desktop.coreHovered ? 1 : 0).allowsHitTesting(desktop.coreHovered)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: desktop.coreHovered)
         VStack(spacing: 4) {
@@ -136,7 +144,7 @@ struct DesktopCoreView: View {
                     .scaleEffect(reduceMotion ? 1 : 1 + voiceLevel * 0.045)
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: voiceLevel)
                 if voice.inCall {
-                    Circle().fill(voice.connected && !voice.muted ? Color.teal : .secondary)
+                    Circle().fill(voice.micListening ? Color.teal : .secondary)
                         .frame(width: 5, height: 5).offset(x: 25, y: 26)
                 }
             }.frame(width: 80, height: 78)
@@ -145,7 +153,7 @@ struct DesktopCoreView: View {
                 .overlay(alignment: .topTrailing) { CoreResponseBadge(app: app).offset(x: 3, y: -2) }
             HStack(spacing: 1) {
                 Button { desktop.openVoice() } label: {
-                    Image(systemName: voice.inCall ? (voice.muted ? "mic.slash.fill" : "mic.fill") : "mic")
+                    Image(systemName: voice.inCall ? (voice.micListening ? "mic.fill" : "mic.slash.fill") : "mic")
                         .foregroundStyle(voice.inCall ? Color.teal : .primary)
                         .frame(width: 26, height: 22).contentShape(Rectangle())
                 }.help(voice.inCall ? L10n.text("Управление разговором") : L10n.text("Начать голосовой разговор"))
@@ -171,32 +179,76 @@ struct DesktopCoreView: View {
 }
 
 /// A vector counterpart of the app's cube, crisp at small desktop sizes.
+/// The same glass prism at sidebar, welcome and floating-control sizes. No
+/// animation or texture work is needed when the surrounding workspace is idle.
 struct CubeEmblem: View {
     var body: some View {
         Canvas { context, size in
-            let sx = size.width / 100, sy = size.height / 114
-            func path(_ points: [CGPoint], close: Bool = true) -> Path {
-                var result = Path()
-                for (index, point) in points.enumerated() {
-                    let point = CGPoint(x: point.x * sx, y: point.y * sy)
-                    if index == 0 { result.move(to: point) } else { result.addLine(to: point) }
+            let scale = min(size.width / 100, size.height / 114)
+            guard scale > 0 else { return }
+            context.translateBy(x: (size.width - 100 * scale) / 2, y: (size.height - 114 * scale) / 2)
+            context.scaleBy(x: scale, y: scale)
+            func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
+            func rgb(_ value: Int) -> Color {
+                Color(red: Double((value >> 16) & 255) / 255, green: Double((value >> 8) & 255) / 255, blue: Double(value & 255) / 255)
+            }
+            func polygon(_ points: [CGPoint]) -> Path {
+                var path = Path()
+                path.addLines(points)
+                path.closeSubpath()
+                return path
+            }
+            func gradient(_ colors: [Int], from start: CGPoint, to end: CGPoint) -> GraphicsContext.Shading {
+                .linearGradient(Gradient(colors: colors.map(rgb)), startPoint: start, endPoint: end)
+            }
+            let top = point(50, 5), left = point(5, 30), right = point(95, 30)
+            let lowerLeft = point(5, 83), lowerRight = point(95, 83), base = point(50, 109), center = point(50, 54)
+            let corners = [left, top, right, lowerRight, base, lowerLeft]
+            var glass = Path()
+            glass.move(to: point(5, 58))
+            for i in corners.indices {
+                glass.addArc(tangent1End: corners[i], tangent2End: corners[(i + 1) % corners.count], radius: 4.8)
+            }
+            glass.closeSubpath()
+            context.drawLayer { layer in
+                layer.clip(to: glass)
+                layer.fill(glass, with: gradient([0x22f2eb, 0x04baca, 0x006380, 0x14dbe9], from: point(50, 42), to: point(16, 91)))
+                layer.fill(polygon([center, right, lowerRight, base]), with: gradient([0x009ac6, 0x005380, 0x002749, 0x075888, 0x34deec], from: point(51, 51), to: point(79, 98)))
+                layer.fill(polygon([left, top, right, center]), with: gradient([0xbafffa, 0xf5ffff, 0x77c7dc, 0xc5fdff], from: point(27, 12), to: point(64, 48)))
+                let bottom = point(50, 60)
+                layer.fill(polygon([lowerLeft, bottom, lowerRight, base]), with: gradient([0x98fff2, 0x10e1f4, 0x038bbf], from: lowerLeft, to: lowerRight))
+                layer.fill(polygon([lowerLeft, bottom, lowerRight, base]), with: .linearGradient(Gradient(colors: [rgb(0x054058), .clear]), startPoint: bottom, endPoint: base))
+                func light(_ position: CGPoint, _ radius: CGFloat, _ color: Color) {
+                    layer.fill(glass, with: .radialGradient(Gradient(colors: [color, color.opacity(0)]), center: position, startRadius: 0, endRadius: radius))
                 }
-                if close { result.closeSubpath() }
-                return result
+                light(point(81, 55), 34, rgb(0x001138).opacity(0.65))
+                light(point(33, 68), 28, rgb(0x014565).opacity(0.8))
+                light(point(6, 77), 20, rgb(0x46ffec))
+                light(point(50, 100), 24, rgb(0x56ffff).opacity(0.85))
+                light(point(94, 75), 16, rgb(0x20b6ff).opacity(0.6))
+                light(center, 20, rgb(0x00f4ff))
+                light(center, 9, .white)
+                let seam = max(1.35, 0.6 / scale)
+                for vertex in [left, right, base] {
+                    var line = Path()
+                    line.move(to: center)
+                    line.addLine(to: vertex)
+                    layer.stroke(line, with: .linearGradient(Gradient(colors: [.white, .white.opacity(0.51)]),
+                                                           startPoint: center, endPoint: vertex),
+                                 style: StrokeStyle(lineWidth: seam, lineCap: .round))
+                }
+                if scale >= 0.34 {
+                    var reflection = Path()
+                    reflection.move(to: point(11, 29))
+                    reflection.addLine(to: point(49, 9))
+                    reflection.addLine(to: point(89, 29))
+                    layer.stroke(reflection, with: .linearGradient(Gradient(colors: [.white, .white.opacity(0.14)]),
+                                                                 startPoint: left, endPoint: right),
+                                 style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
+                }
             }
-            let top = path([CGPoint(x: 50, y: 3), CGPoint(x: 94, y: 28), CGPoint(x: 50, y: 53), CGPoint(x: 6, y: 28)])
-            let left = path([CGPoint(x: 6, y: 33), CGPoint(x: 47, y: 57), CGPoint(x: 47, y: 108), CGPoint(x: 6, y: 84)])
-            let right = path([CGPoint(x: 53, y: 57), CGPoint(x: 94, y: 33), CGPoint(x: 94, y: 84), CGPoint(x: 53, y: 108)])
-            context.fill(top, with: .linearGradient(Gradient(colors: [Color(red: 0.88, green: 0.99, blue: 0.97), Color(red: 0.47, green: 0.79, blue: 0.77)]), startPoint: .zero, endPoint: CGPoint(x: size.width, y: size.height * 0.5)))
-            context.fill(left, with: .linearGradient(Gradient(colors: [Color(red: 0.24, green: 0.5, blue: 0.49), Color(red: 0.10, green: 0.23, blue: 0.26)]), startPoint: .zero, endPoint: CGPoint(x: size.width * 0.5, y: size.height)))
-            context.fill(right, with: .linearGradient(Gradient(colors: [Color(red: 0.35, green: 0.63, blue: 0.61), Color(red: 0.12, green: 0.3, blue: 0.31)]), startPoint: CGPoint(x: size.width, y: 0), endPoint: CGPoint(x: size.width * 0.5, y: size.height)))
-            for face in [top, left, right] { context.stroke(face, with: .color(.white.opacity(0.3)), lineWidth: max(0.5, sx)) }
-            let ink = Color(red: 0.05, green: 0.17, blue: 0.2)
-            context.stroke(path([CGPoint(x: 59, y: 17), CGPoint(x: 39, y: 28), CGPoint(x: 59, y: 39)], close: false), with: .color(ink), style: StrokeStyle(lineWidth: 5 * sx, lineCap: .round, lineJoin: .round))
-            for points in [[CGPoint(x: 19, y: 50), CGPoint(x: 19, y: 75), CGPoint(x: 35, y: 84)],
-                           [CGPoint(x: 81, y: 50), CGPoint(x: 81, y: 75), CGPoint(x: 65, y: 84)]] {
-                context.stroke(path(points, close: false), with: .color(.white.opacity(0.83)), style: StrokeStyle(lineWidth: 4.5 * sx, lineCap: .round, lineJoin: .round))
-            }
+            context.stroke(glass, with: .linearGradient(Gradient(colors: [.white, rgb(0x5debf5), rgb(0x026995), rgb(0x67fff2)]),
+                                                      startPoint: top, endPoint: base), lineWidth: max(1.1, 0.55 / scale))
         }.accessibilityHidden(true)
     }
 }

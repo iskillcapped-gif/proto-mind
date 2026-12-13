@@ -11,10 +11,32 @@ extension NativeChecks {
         let suite = "pm-interface-gallery-" + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         let state = root.appendingPathComponent("gallery-state")
-        let app = AppModel(configuration: LaunchConfiguration(projectRoot: root, python: root, stateDirectory: state), uiDefaults: defaults)
+        let metadata = ClaudeAccountModel { _ in
+            try JSONDecoder().decode(JSONValue.self, from: Data(claudeCatalogFixture.utf8))
+        }
+        let app = AppModel(configuration: LaunchConfiguration(projectRoot: root, python: root, stateDirectory: state),
+                           uiDefaults: defaults, claudeAccount: metadata)
         defer { app.shutdown(); defaults.removePersistentDomain(forName: suite); L10n.language = .russian }
         let selected = galleryConversations(app, root: root)
         func file(_ name: String) -> URL { directory.appendingPathComponent(name + ".png") }
+        app.showMe.newClip()
+        app.error = nil
+        await metadata.refresh(app: app)
+        try await galleryMenus(app: app, selected: selected, file: file)
+        for english in [true, false] {
+            L10n.language = english ? .english : .russian
+            try await galleryRender(ShowMeStudioView(studio: app.showMe, app: app), size: NSSize(width: english ? 500 : 698, height: 676),
+                                    dark: !english, to: file(english ? "show-me-en" : "show-me-ru"))
+        }
+        let demo = root.appendingPathComponent("show-me-gallery.mov")
+        try await showMeMovie(demo)
+        app.showMe.load(demo)
+        for _ in 0..<100 where app.showMe.busy { try await Task.sleep(for: .milliseconds(50)) }
+        guard app.showMe.step == .preview else { throw ShowMeClip.invalid }
+        app.showMe.repair = true
+        try await galleryRender(ShowMeStudioView(studio: app.showMe, app: app),
+                                size: NSSize(width: 698, height: 960), dark: true, to: file("show-me-preview"))
+        app.showMe.newClip()
         for language in [InterfaceLanguage.russian, .english] {
             L10n.language = language
             for dark in [true, false] {
@@ -103,6 +125,8 @@ extension NativeChecks {
             app.settingsSection = .models
             for provider in ["codex", "ollama", "api"] {
                 app.conversations[index].provider = provider
+                app.conversations[index].model = provider == "codex" ? "gpt-6.3-astra" : ""
+                app.error = nil
                 try await galleryRender(NativeSettingsView(model: app), size: NSSize(width: 820, height: 1000), dark: true, to: file("settings-models-\(provider)"))
             }
             app.conversations[index] = original
@@ -177,9 +201,115 @@ extension NativeChecks {
         }
         try await galleryRender(AgentActivityView(items: receipt["items"].items, receipt: receipt).padding(24), size: NSSize(width: 820, height: 560), dark: true, to: file("work-actions-dark"))
         app.newConversation()
+        app.error = nil
+        try await galleryRender(ConversationWelcomeView(model: app).padding(.top, 20), size: NSSize(width: 352, height: 566), dark: false, to: file("welcome-narrow"))
+        try await galleryRender(FloatingWelcomeView(), size: NSSize(width: 474, height: 286), dark: true, to: file("welcome-cube"))
         try await galleryRender(WorkspaceView(model: app), size: NSSize(width: 1320, height: 860), dark: true, to: file("welcome-dark"))
         app.select(selected)
         print("Interface gallery: \(directory.path)")
+    }
+
+    @MainActor private static func galleryMenus(app: AppModel, selected: UUID, file: (String) -> URL) async throws {
+        guard let index = app.conversations.firstIndex(where: { $0.id == selected }) else { return }
+        let original = app.conversations[index]
+        defer { app.conversations[index] = original }
+        for dark in [false, true] {
+            let cubes = HStack(spacing: 30) {
+                CubeEmblem().frame(width: 20, height: 23)
+                CubeEmblem().frame(width: 51, height: 60)
+                CubeEmblem().frame(width: 100, height: 114)
+            }.frame(maxWidth: .infinity, maxHeight: .infinity).background(NativeTheme.canvas)
+            try await galleryRender(cubes, size: NSSize(width: 310, height: 160), dark: dark, to: file(dark ? "cubes-dark" : "cubes-light"))
+        }
+        let levels: [JSONValue] = ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"].map { .object(["id": .string($0)]) }
+        app.models = ["gpt-6.3-astra", "gpt-5.6-sol", "gpt-5.6-luna", "gpt-5.5"].map { name in
+            let inputs: [JSONValue] = name.contains("astra") ? [.string("image"), .string("audio")] : [.string("image")]
+            return .object(["id": .string(name), "name": .string(name), "default": .bool(name.contains("astra")),
+                            "reasoning_efforts": .array(levels), "default_reasoning_effort": .string("medium"), "input_modalities": .array(inputs)])
+        }
+        for provider in ["claude", "codex"] {
+            app.conversations[index].provider = provider
+            app.conversations[index].model = provider == "claude" ? "claude-opus-5-5" : "gpt-6.3-astra"
+            app.conversations[index].reasoningEffort = provider == "codex" ? "persistent" : "high"
+            for page in ["models", "effort", "sources"] {
+                try await galleryRender(ModelSelectionChoices(model: app, open: .constant(true), effortTab: page == "effort",
+                                                                sources: page == "sources", openSettings: {}),
+                                        size: NSSize(width: provider == "codex" ? 346 : 294, height: 558),
+                                        dark: provider == "codex", to: file("picker-\(provider)-\(page)"))
+            }
+        }
+        let composer = ComposerView(model: app)
+        try await galleryRender(composer.attachmentChoices, size: NSSize(width: 290, height: 245), dark: true, to: file("menu-add"))
+        try await galleryRender(composer.requestChoices, size: NSSize(width: 324, height: 355), dark: true, to: file("menu-request"))
+        try await galleryRender(ComposerAccessMenu(model: app).accessChoices, size: NSSize(width: 301, height: 180), dark: false, to: file("menu-access"))
+        app.conversations[index] = original
+        try await galleryRender(SidebarMenuView(app: app, usage: app.codexUsage, client: app.serviceClient, openSettings: {}).menuContent,
+                                size: NSSize(width: 244, height: 410), dark: true, to: file("menu-main"))
+        try await galleryRender(FirstLaunchView(model: app).environment(\.workspaceInline, true), size: NSSize(width: 840, height: 690), dark: true, to: file("first-launch"))
+        try await galleryRender(PrivateBackupView(app: app, backup: app.privateBackup).environment(\.workspaceInline, true), size: NSSize(width: 760, height: 620), dark: false, to: file("backup"))
+        try await galleryRender(ConversationHistoryView(model: app).environment(\.workspaceInline, true), size: NSSize(width: 880, height: 680), dark: true, to: file("history"))
+        let side = WorkspacePanelModel()
+        let small = NSSize(width: 372, height: 512)
+        let emptyTab = NativeBrowserTab()
+        try await galleryRender(BrowserView(browser: emptyTab, app: app), size: NSSize(width: 330, height: 274), dark: true, to: file("browser-mini"))
+        emptyTab.close()
+        let sampleRows = BrowserSuggestion.options(for: "git", recent: [URL(string: "https://gitlab.com")!])
+        try await galleryRender(BrowserSuggestionsView(rows: sampleRows, selection: 1, choose: { _ in }, clear: {}),
+                                size: NSSize(width: 380, height: 170), dark: true, to: file("browser-suggestions"))
+        let scope = ProjectBookmarks.Scope(app.conversations[index])
+        let bookmarkPage = URL(string: "https://docs.example.org/brief")!
+        app.bookmarks.save(bookmarkPage, title: "Project brief", in: scope)
+        app.bookmarks.save(URL(string: "https://example.org/design")!, title: "Design notes", in: scope)
+        try await galleryRender(BookmarkShelf(store: app.bookmarks, scope: scope, page: bookmarkPage, title: "Project brief",
+                                              open: { _ in }, close: {}), size: NSSize(width: 330, height: 265),
+                                dark: true, to: file("project-bookmarks"))
+        let comparison = FileComparison(path: "Sources/Workspace.swift", receipt: comparisonReceipt(patch: galleryPatch))
+        for width in [340, 860] {
+            try await galleryRender(FileComparisonView(comparison: comparison).environment(\.workspaceInline, true),
+                                    size: NSSize(width: width, height: 540), dark: width > 400,
+                                    to: file("compare-\(width)"))
+        }
+        if let origin = WorkspaceFileBrowser.Location(app.selected) {
+            await side.files.load(origin, current: { true }) { _ in
+                .object(["entries": .array(["assets", "AppModel.swift", "README.md", "Light.png", "Brief.pdf"].map { name in
+                    .object(["name": .string(name), "path": .string(name), "directory": .bool(name == "assets"), "size_bytes": .number(8427)])
+                }), "directory": .string("."), "root": .string(origin.root)])
+            }
+        }
+        try await galleryRender(ProjectWorkspaceView(model: app, panel: side), size: small, dark: false, to: file("files-mini"))
+        let imagePreview = try zoomPreview(width: 900, height: 560, dpi: 144)
+        try await galleryRender(ImageAttachmentPreviewView(model: app, preview: imagePreview).environment(\.workspaceInline, true),
+                                size: small, dark: true, to: file("attachment-mini"))
+        let paragraph = "A short brief for a new product. Include the scope, assumptions and timeline."
+        let n = JSONValue.number(Double(paragraph.utf8.count))
+        let page: [String: JSONValue] = ["number": .number(1), "characters": n, "included_chars": n, "truncated": .bool(false),
+                                        "text_sha256": .string(SHA256.hash(data: Data(paragraph.utf8)).map { String(format: "%02x", $0) }.joined())]
+        let doc: JSONValue = .object(["schema": .string("proto_mind.native_pdf.v1"), "path": .string("/tmp/Northstar.pdf"), "name": .string("Northstar.pdf"),
+                                      "sha256": .string(String(repeating: "a", count: 64)), "mime_type": .string("application/pdf"), "size_bytes": .number(27051),
+                                      "page_count": .number(3), "pages": .array([.object(page)])])
+        let pdf = try NativePDFPreview(.object(["schema": .string("proto_mind.native_pdf_preview.v1"), "pdf": doc,
+                  "pages": .array([.object(page.merging(["text": .string(paragraph)]) { $1 })]), "read_only": .bool(true),
+                  "no_execution": .bool(true), "has_text": .bool(true)]), conversationID: selected,
+                  workspace: app.selected?.workspacePath, canAttach: true)
+        try await galleryRender(PDFAttachmentPreviewView(model: app, preview: pdf).environment(\.workspaceInline, true),
+                                size: small, dark: false, to: file("pdf-mini"))
+        try await galleryRender(WorkspacePanelView(model: app, panel: side), size: NSSize(width: 342, height: 320), dark: true, to: file("side-home"))
+        try await galleryRender(WorkspacePanelMenu(model: app, panel: side, activate: {}, dismiss: {}, chooseCLI: {}),
+                                size: NSSize(width: 270, height: 390), dark: true, to: file("side-add"))
+        try await galleryRender(LiveVoiceView(app: app, voice: app.liveVoice), size: NSSize(width: 388, height: 490), dark: true, to: file("voice"))
+        try await galleryRender(GitHubConnectionView(app: app, github: app.github).padding(18), size: NSSize(width: 380, height: 420), dark: true, to: file("github"))
+        for provider in ["codex", "claude"] {
+            let request = PendingAgentAccess(conversationID: selected, workspace: "/Users/demo/Projects/Design", provider: provider)
+            try await galleryRender(AgentAccessSheet(model: app, request: request).environment(\.workspaceInline, true),
+                                    size: NSSize(width: 415, height: 630), dark: provider == "claude", to: file("permission-" + provider))
+        }
+        for page in NativeSettingsSection.allCases {
+            app.settingsSection = page
+            app.error = nil
+            try await galleryRender(NativeSettingsView(model: app), size: NSSize(width: 390, height: 570), dark: true, to: file("mini-" + page.rawValue))
+        }
+        app.settingsSection = .models
+        app.error = nil
     }
 
     @MainActor private static func galleryZoomView(in view: NSView) -> ImageZoomScrollView? {

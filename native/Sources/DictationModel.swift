@@ -66,6 +66,7 @@ final class DictationModel: ObservableObject {
 
     func start(app: AppModel, conversationID: UUID? = nil, in source: WorkspacePresentations? = nil) async {
         guard !active, canStart(app: app, conversationID: conversationID, in: source) else { return }
+        app.responseReader.stop()
         token = UUID(); let token = token
         self.app = app; self.conversationID = conversationID ?? app.selectedID
         displayConversationID = self.conversationID

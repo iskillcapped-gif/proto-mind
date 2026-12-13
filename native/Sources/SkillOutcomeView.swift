@@ -8,18 +8,15 @@ struct SkillOutcomeView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Image(systemName: "checklist").font(.title2)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(L10n.text("Результат ручного использования")).font(.title2.weight(.semibold))
-                    Text(L10n.text("Ваше наблюдение, не автоматическая проверка навыка")).font(.caption).foregroundStyle(.secondary)
-                }
+                PanelHeading(title: L10n.pick("Как сработал навык?", "How did the skill perform?"), symbol: "checklist",
+                             subtitle: L10n.pick("Добавьте своё наблюдение к истории навыка.", "Add your observation to this skill’s history."), compact: true)
                 Spacer()
                 if model.loading || model.committing { ProgressView().controlSize(.small) }
-                Button { Task { await model.refresh() } } label: { Image(systemName: "arrow.clockwise") }
+                Button { Task { await model.refresh() } } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.nativeHover).accessibilityLabel(L10n.text("Обновить"))
                     .disabled(model.locked).help(L10n.text("Обновить условия и квитанции; сбросить старое подтверждение"))
-                Button { model.close() } label: { Image(systemName: "xmark") }
+                PanelDismissButton { model.close() }
                     .disabled(model.committing).keyboardShortcut(.cancelAction)
-            }.padding(22)
+            }.buttonStyle(.nativeHover).padding(.horizontal, 20).padding(.vertical, 16)
             Divider()
             ScrollViewReader { scroll in
                 ScrollView {

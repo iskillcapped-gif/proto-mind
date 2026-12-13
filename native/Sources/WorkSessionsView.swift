@@ -87,12 +87,12 @@ struct WorkSessionsView: View {
             let split = compact ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Label(L10n.text("Журнал работы"), systemImage: "clock.arrow.circlepath").font(.title3.weight(.semibold))
+                PanelHeading(title: L10n.text("Журнал работы"), symbol: "clock.arrow.circlepath", compact: true)
                 Spacer()
                 if model.loadingWorkSessions { ProgressView().controlSize(.small) }
-                Button { Task { await model.refreshWorkSessions() } } label: { Image(systemName: "arrow.clockwise") }
+                Button { Task { await model.refreshWorkSessions() } } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.nativeHover).accessibilityLabel(L10n.text("Обновить"))
                     .disabled(model.busy || model.loadingWorkSessions).help(L10n.text("Перечитать локальный журнал"))
-                Button { model.showWorkSessions = false } label: { Image(systemName: "xmark") }.keyboardShortcut(.cancelAction)
+                PanelDismissButton { model.showWorkSessions = false }.keyboardShortcut(.cancelAction)
             }.padding(20)
             Divider()
             if let warning = model.workSessionsWarning {

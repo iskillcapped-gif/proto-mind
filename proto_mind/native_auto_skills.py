@@ -11,6 +11,7 @@ import json
 import re
 from uuid import UUID
 
+from proto_mind.native_agent_contract import ALLOWED_EFFORTS
 from proto_mind.native_private_records import digest, HASH
 from proto_mind.native_skill_outcome import NativeSkillOutcome, STORES
 from proto_mind.native_starter_skills import StarterSkills, PACK_ID, IDS as STARTER_IDS, REFERENCE_FIELDS as STARTER_REFERENCE_FIELDS
@@ -104,7 +105,7 @@ def validate_auto_skills(value: dict, record: dict | None = None) -> None:
             or any(not isinstance(item, str) or not HASH.fullmatch(item) for item in value["source_hashes"].values())
             or type(value["selector_attempted"]) is not bool
             or not _plain(value["selector_model"], 160, empty=True)
-            or value["selector_effort"] not in {"", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
+            or not isinstance(value["selector_effort"], str) or value["selector_effort"] not in ALLOWED_EFFORTS
             or not _plain(value["reason"], 600)
             or value["quality_verification"] != "not_assessed" or value["permission_granted"] is not False
             or value["automatic_learning"] is not False):

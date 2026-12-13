@@ -36,7 +36,7 @@ struct MemorySuggestionView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Label(L10n.text("Сохранить в память проекта"), systemImage: "brain").font(.title2.weight(.semibold))
+                PanelHeading(title: L10n.text("Сохранить в память проекта"), symbol: "brain", compact: true)
                 Spacer()
                 Button(L10n.text("Закрыть")) { model.close() }.keyboardShortcut(.cancelAction).disabled(model.saving)
             }

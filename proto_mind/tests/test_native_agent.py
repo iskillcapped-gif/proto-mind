@@ -608,6 +608,16 @@ class CodexAgentAdapterTests(unittest.TestCase):
         self.assertEqual(calls["thread/start"]["sandbox"], "danger-full-access")
         self.assertTrue(all(rpc.closed for rpc in self.transports))
 
+    def test_persistent_in_full_access_uses_the_advertised_cli_effort(self):
+        self.client.connect().model_data[0]["supportedReasoningEfforts"].append({"reasoningEffort": "persistent"})
+        self.client.agent_answer("fixture", "instructions", "", lambda _: None, workspace=self.workspace,
+                                 conversation=self.conversation, logical_workspace=self.logical_workspace,
+                                 history=[], on_activity=lambda _: None, reasoning_effort="persistent")
+        calls = dict(self.transports[-1].calls)
+        self.assertEqual(calls["turn/start"]["effort"], "persistent")
+        self.assertEqual(calls["thread/start"]["model"], "fixture-model")
+        self.assertTrue(all(rpc.closed for rpc in self.transports))
+
     def test_unsupported_effort_never_opens_a_full_access_process(self):
         with self.assertRaisesRegex(codex.CodexConnectionError, "not supported"):
             self.client.agent_answer("fixture", "instructions", "", lambda _: None, workspace=self.workspace,
@@ -663,6 +673,26 @@ class CodexAgentAdapterTests(unittest.TestCase):
             self.answer()
         self.assertTrue(self.events[-1]["receipt"]["execution_may_have_occurred"])
         self.assertEqual(self.events[-1]["receipt"]["status"], "failed")
+
+    def test_per_turn_comparisons_are_limited_to_our_completed_file_changes(self):
+        path = str(self.workspace / "a" / "main.py")
+        def change(rpc):
+            def push(method, **values):
+                return {"method": method, "params": {"threadId": rpc.thread_id, "turnId": "turn", **values}}
+            def section(path, text):
+                return f"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n-old\n+{text}\n"
+            rpc.events[:0] = [
+                push("item/completed", item={"type": "fileChange", "status": "completed", "id": "edit", "changes": [
+                    {"path": path, "diff": "@@ -1 +1 @@\n-old\n+intermediate"}]}),
+                push("turn/diff/updated", diff=section("a/main.py", "earlier")),
+                push("turn/diff/updated", diff=section("b/main.py", "not our path") + section("a/main.py", "final")),
+                push("turn/diff/updated", turnId="another", diff=section("a/main.py", "wrong turn")),
+                push("turn/diff/updated", threadId="another", diff=section("a/main.py", "wrong thread")),
+            ]
+        self.transform = change
+        self.answer()
+        comparisons = self.events[-1]["receipt"]["file_comparisons"]
+        self.assertEqual(comparisons, [{"path": path, "patch": "@@ -1 +1 @@\n-old\n+final\n", "partial": False}])
 
     def test_long_turn_survives_twelve_hours_including_silent_periods(self):
         clock = [100.0]

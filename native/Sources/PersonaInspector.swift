@@ -379,14 +379,13 @@ struct PersonaInspectorView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Label("Persona Inspector", systemImage: "person.crop.circle.badge.checkmark")
-                    .font(.title3.weight(.semibold))
+                PanelHeading(title: L10n.pick("Как настроено общение", "Conversation style"), symbol: "person.crop.circle.badge.checkmark", compact: true)
                 Spacer()
                 if model.loadingPersonaPreview || model.loadingPersonaReadiness { ProgressView().controlSize(.small) }
-                Button { Task { await model.refreshPersonaInspector() } } label: { Image(systemName: "arrow.clockwise") }
+                Button { Task { await model.refreshPersonaInspector() } } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.nativeHover).accessibilityLabel(L10n.text("Обновить"))
                     .disabled(model.busy || model.loadingPersonaPreview || model.loadingPersonaReadiness)
-                    .help(L10n.text("Пересобрать read-only snapshot и readiness evidence"))
-                Button { model.showPersonaInspector = false } label: { Image(systemName: "xmark") }
+                    .help(L10n.pick("Снова проверить стиль общения и совместимость", "Recheck conversation style and compatibility"))
+                PanelDismissButton { model.showPersonaInspector = false }
                     .keyboardShortcut(.cancelAction)
             }.padding(20)
             Divider()

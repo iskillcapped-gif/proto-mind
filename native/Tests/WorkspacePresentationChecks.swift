@@ -225,3 +225,62 @@ extension NativeChecks {
         }
     }
 }
+
+@MainActor private final class MenuSizeProbe: ObservableObject {
+    @Published var height: CGFloat = 90
+    @Published var presented = false
+}
+
+private struct MenuSizeProbeView: View {
+    @ObservedObject var value: MenuSizeProbe
+    var body: some View {
+        VStack {
+            Spacer()
+            Color.clear.frame(width: 80, height: 30)
+                .composerPopover(isPresented: $value.presented, width: 346) {
+                    Color.clear.frame(height: value.height)
+                }
+        }.padding(10).frame(maxWidth: .infinity)
+    }
+}
+
+extension NativeChecks {
+    /// Optional window-server check for the real NSPanel. No input simulation.
+    @MainActor static func menuResizeProbe() async throws {
+        _ = NSApplication.shared
+        let state = MenuSizeProbe()
+        let host = NSHostingView(rootView: MenuSizeProbeView(value: state))
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 302, height: 392),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        host.sizingOptions = []
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.alphaValue = 0
+        window.orderBack(nil)
+        defer { state.presented = false; window.orderOut(nil); window.close() }
+        func tick() async throws {
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(175))
+        }
+        try await tick()
+        state.presented = true
+        try await tick()
+        guard let panel = window.childWindows?.first else { throw NativeError.message("No child popover in window fixture") }
+        let top = panel.frame.maxY
+        let initial = panel.frame.height
+        try check(abs(initial - 90) <= 1 && panel.frame.width <= 286, "Composer popover fits the narrow owner")
+        state.height = 240
+        try await tick()
+        try check(abs(panel.frame.height - 240) <= 1 && abs(panel.frame.maxY - top - 150) <= 1, "Changing tabs expands the same popover above its anchor")
+        state.height = 880
+        try await tick()
+        try check(panel.frame.height < 390 && panel.frame.height > 240 &&
+                  window.convertToScreen(window.contentLayoutRect).contains(panel.frame), "Overflow scrolls within the window bounds")
+        state.height = 54
+        try await tick()
+        try check(abs(panel.frame.height - 54) <= 1, "Returning to a shorter submenu leaves no dead space")
+        state.presented = false
+        try await tick()
+        try check(window.childWindows?.isEmpty != false, "Closing a menu removes its child panel")
+    }
+}

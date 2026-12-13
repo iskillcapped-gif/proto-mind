@@ -87,22 +87,43 @@ private struct ComposerPopoverAnchor<Content: View>: NSViewRepresentable {
             let bounds = screen.visibleFrame.intersection(window.convertToScreen(window.contentLayoutRect))
                 .intersection(menuBounds?.frame(in: window) ?? window.frame)
             let fittedWidth = min(width, confinedToColumn ? (columnWidth ?? rect.width) : width, max(0, bounds.width - 16))
-            let measured = NSHostingController(rootView: content.frame(width: fittedWidth))
-                .sizeThatFits(in: CGSize(width: fittedWidth, height: 10000))
-            let frame = ComposerPopoverPlacement.frame(anchor: rect, screen: bounds,
-                                                       size: CGSize(width: fittedWidth, height: measured.height), trailing: trailing,
-                                                       confinedToColumn: confinedToColumn, columnWidth: columnWidth, direction: direction)
-            guard frame.height > 0 else { dismiss?(); return }
+            // Reuse the measured height while the menu is open. Measuring a new, unselected
+            // copy here on each AppModel change would resize an open tab to the default tab.
+            let height = panel?.frame.height ?? NSHostingController(rootView: content.frame(width: fittedWidth))
+                .sizeThatFits(in: CGSize(width: fittedWidth, height: 10000)).height
+            func placement(_ height: CGFloat) -> CGRect {
+                ComposerPopoverPlacement.frame(anchor: rect, screen: bounds,
+                    size: CGSize(width: fittedWidth, height: ceil(height)), trailing: trailing,
+                    confinedToColumn: confinedToColumn, columnWidth: columnWidth, direction: direction)
+            }
+            let frame = placement(height)
+            guard frame.width > 0, frame.height > 0 else { dismiss?(); return }
+            let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
             let root = AnyView(
-                ScrollView { content.frame(maxWidth: .infinity, alignment: .leading) }
-                    .frame(width: frame.width, height: frame.height)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 13))
-                    .overlay(RoundedRectangle(cornerRadius: 13).stroke(NativeTheme.hairline))
-                    .clipShape(RoundedRectangle(cornerRadius: 13))
+                ScrollView {
+                    content.frame(maxWidth: .infinity, alignment: .leading)
+                        .background { [weak self] in
+                            GeometryReader { [weak self] proxy in
+                                Color.clear.onChange(of: proxy.size, initial: true) { [weak self] _, size in
+                                    guard let panel = self?.panel else { return }
+                                    let next = placement(size.height)
+                                    guard next.height > 0, abs(next.height - panel.frame.height) >= 0.5 else { return }
+                                    DispatchQueue.main.async { [weak self, weak panel] in
+                                        guard let panel, self?.panel === panel else { return }
+                                        panel.setFrame(next, display: true)
+                                    }
+                                }
+                            }
+                        }
+                }.scrollBounceBehavior(.basedOnSize)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .background(.regularMaterial, in: shape)
+                    .overlay(shape.strokeBorder(PanelDesign.border).allowsHitTesting(false))
+                    .clipShape(shape)
             )
             if let panel {
                 (panel.contentView as? NSHostingView<AnyView>)?.rootView = root
-                panel.setFrame(frame, display: true)
+                if panel.frame != frame { panel.setFrame(frame, display: true) }
                 return
             }
             let panel = Panel(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -111,7 +132,9 @@ private struct ComposerPopoverAnchor<Content: View>: NSViewRepresentable {
             panel.backgroundColor = .clear
             panel.hasShadow = true
             panel.level = .popUpMenu
-            panel.contentView = NSHostingView(rootView: root)
+            let host = NSHostingView(rootView: root)
+            host.sizingOptions = []
+            panel.contentView = host
             self.panel = panel
             owner = window
             self.chrome = chrome; chrome?.hold(chromeHold, while: true)
@@ -170,19 +193,26 @@ struct ComposerMenuRow: View {
     var icon: String? = nil
     var selected = false
     var detail: String? = nil
+    var forward = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                if let icon { Image(systemName: icon).frame(width: 18) }
+                if let icon {
+                    Image(systemName: icon).frame(width: 19)
+                        .foregroundStyle(selected ? PanelDesign.tint : NativeTheme.accent.opacity(0.77)).accessibilityHidden(true)
+                }
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(title).lineLimit(2)
-                    if let detail { Text(detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(3) }
+                    Text(title).fontWeight(selected ? .medium : .regular).lineLimit(2)
+                    if let detail { Text(detail).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(3) }
                 }
                 Spacer(minLength: 6)
-                if selected { Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)) }
-            }.font(.system(size: 13)).padding(.horizontal, 10).padding(.vertical, 5)
+                if selected { Image(systemName: "checkmark.circle.fill").font(.system(size: 14)).foregroundStyle(PanelDesign.tint) }
+                else if forward { Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary) }
+            }.font(.system(size: 13)).multilineTextAlignment(.leading).padding(.horizontal, 10).padding(.vertical, 7)
+                .frame(minHeight: 33)
+                .background(selected ? PanelDesign.tint.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: 8))
                 .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
         }.buttonStyle(.nativeHover).accessibilityAddTraits(selected ? [.isSelected] : [])
     }

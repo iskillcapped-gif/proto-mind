@@ -3,8 +3,7 @@ import Foundation
 import SwiftUI
 
 extension NativeChecks {
-    @MainActor static func claudeAccountControls(fixture: URL, python: URL, root: URL) async throws {
-        let raw = """
+    static let claudeCatalogFixture = """
         {"schema":"proto_mind.claude_account.v1","installed":true,"connected":true,"email":"fixture@example.invalid","plan":"pro","account_ref":"fixture-account",
         "models":[
           {"id":"","alias":"","resolved_id":"claude-opus-5-5","title":"Opus 5.5","description":"Default","efforts":["low","high"]},
@@ -14,6 +13,9 @@ extension NativeChecks {
           {"id":"five_hour","title":"","window_minutes":300,"used_percent":3,"remaining_percent":97,"resets_at":2000000000}],
         "models_error":"","limits_error":"","limits_available":true,"checked_at":1900000000,"models_updated_at":1900000000,"limits_updated_at":1900000000}
         """
+
+    @MainActor static func claudeAccountControls(fixture: URL, python: URL, root: URL) async throws {
+        let raw = claudeCatalogFixture
         func decode(_ text: String) throws -> JSONValue { try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)) }
         var next = try decode(raw)
         var requests = 0

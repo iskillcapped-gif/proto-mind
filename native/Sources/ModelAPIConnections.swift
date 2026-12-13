@@ -230,42 +230,32 @@ struct ConversationProviderChoices: View {
     let conversationID: UUID
     var chosen: () -> Void = {}
     var body: some View {
-        DisclosureGroup(L10n.text("Источник модели")) {
-            VStack(alignment: .leading, spacing: 3) {
-                ComposerMenuRow(title: L10n.text("ChatGPT · подписка"), icon: "sparkle") { app.configureConversation(conversationID, provider: "codex"); chosen() }
-                ComposerMenuRow(title: "Claude · Claude Code", icon: "sparkle") { app.configureConversation(conversationID, provider: "claude"); chosen() }
-                ComposerMenuRow(title: L10n.text("Ollama · локально"), icon: "desktopcomputer") { app.configureConversation(conversationID, provider: "ollama"); chosen() }
-                ForEach(connections.items) { connection in
-                    ComposerMenuRow(title: connection.name + " · " + connection.model, icon: "network") {
-                        app.selectAPIConnection(connection, conversationID: conversationID); chosen()
-                    }
+        let current = app.conversations.first(where: { $0.id == conversationID })
+        VStack(alignment: .leading, spacing: 3) {
+            ComposerMenuRow(title: L10n.text("ChatGPT · подписка"), icon: "sparkles", selected: current?.provider == "codex") {
+                app.configureConversation(conversationID, provider: "codex"); chosen()
+            }
+            ComposerMenuRow(title: "Claude · Claude Code", icon: "asterisk", selected: current?.provider == "claude") {
+                app.configureConversation(conversationID, provider: "claude"); chosen()
+            }
+            ComposerMenuRow(title: L10n.text("Ollama · локально"), icon: "desktopcomputer", selected: current?.provider == "ollama") {
+                app.configureConversation(conversationID, provider: "ollama"); chosen()
+            }
+            Divider().padding(.vertical, 5)
+            ForEach(connections.items) { connection in
+                ComposerMenuRow(title: connection.name, icon: "network",
+                                selected: current?.provider == "api" && current?.apiConnectionID == connection.id,
+                                detail: connection.model) {
+                    app.selectAPIConnection(connection, conversationID: conversationID); chosen()
                 }
-                if let conversation = app.conversations.first(where: { $0.id == conversationID }), conversation.provider == "api" {
-                    Toggle(L10n.pick("Инструменты PM", "PM tools"), isOn: Binding(get: { app.apiWorkspaceToolsAllowed(conversation) }, set: { app.setAPIWorkspaceTools($0, id: conversationID) }))
-                        .font(.caption).padding(.horizontal, 8)
-                }
-                ComposerMenuRow(title: L10n.text("Подключить API…"), icon: "plus") {
-                    chosen(); app.settingsConnection = .api; app.settingsSection = .services; app.openSettings(in: presentations)
-                }
-            }.padding(.top, 6)
-        }.disclosureGroupStyle(ModelSourceDisclosureStyle()).font(.system(size: 12)).padding(8)
-            .disabled(app.operationBusy || app.isRunning(conversationID))
-    }
-}
-
-private struct ModelSourceDisclosureStyle: DisclosureGroupStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button { configuration.isExpanded.toggle() } label: {
-                HStack(spacing: 8) {
-                    configuration.label
-                    Spacer(minLength: 8)
-                    Image(systemName: configuration.isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 9, weight: .medium))
-                }.frame(maxWidth: .infinity, minHeight: 30).contentShape(Rectangle())
-            }.buttonStyle(.nativeHover)
-                .accessibilityValue(configuration.isExpanded ? L10n.pick("Развёрнуто", "Expanded") : L10n.pick("Свёрнуто", "Collapsed"))
-            if configuration.isExpanded { configuration.content }
-        }
+            }
+            if let current, current.provider == "api" {
+                Toggle(L10n.pick("Инструменты PM", "PM tools"), isOn: Binding(get: { app.apiWorkspaceToolsAllowed(current) }, set: { app.setAPIWorkspaceTools($0, id: conversationID) }))
+                    .toggleStyle(.switch).controlSize(.small).font(.callout).padding(8)
+            }
+            ComposerMenuRow(title: L10n.text("Подключить API…"), icon: "plus") {
+                chosen(); app.settingsSection = .services; app.settingsConnection = .api; app.openSettings(in: presentations, conversationID: conversationID)
+            }
+        }.disabled(app.operationBusy || app.isRunning(conversationID))
     }
 }

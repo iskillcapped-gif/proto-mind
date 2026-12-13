@@ -57,6 +57,13 @@ TOOLS = [
     tool("offer_continuation", "Save a next step for a deliberately paused or incomplete task. The user can resume with a button; this never starts another paid turn automatically. Do not use instead of completing authorized work.", next_step=field()),
 ]
 CATALOG = {entry["name"]: entry for entry in TOOLS}
+# Extra tools exist only for an explicitly selected Show Me repair. Do not
+# change the shared tool catalog or invalidate existing conversation bindings.
+CLIP_FRAME = tool("clip_frame", "Inspect another frame of the reviewed Show Me clip at an absolute source timestamp in milliseconds. Only the selected interval is available.", ms=field("integer", minimum=0, maximum=2**53 - 1))
+RECORD_REPLAY = tool("record_replay", "Capture a real after video. List eligible windows of a locally-built app in this checkout, start on one exact window_id, exercise the fix, then stop. Silent, 30 s maximum. Never records the whole desktop.",
+                     optional=("window_id",), action=field(enum=["list", "start", "stop"]), window_id=field(["integer", "null"], minimum=1, maximum=2**32 - 1))
+
+
 # Computer use for Claude with Full Mac only. Kept out of TOOLS: Codex has its
 # own Computer Use, API chats never get Mac control, and the catalog hash in
 # GUIDANCE is part of Claude's session-stable system prompt.
@@ -124,7 +131,7 @@ def _valid(spec, value):
     if isinstance(value, str):
         return "string" in kinds and len(value) <= 20_000 and "\x00" not in value
     if type(value) is int:
-        return "integer" in kinds and -100_000 <= value <= 100_000
+        return "integer" in kinds and spec.get("minimum", -100_000) <= value <= spec.get("maximum", 100_000)
     if isinstance(value, list):
         if "array" not in kinds or not spec.get("minItems", 0) <= len(value) <= spec.get("maxItems", 4):
             return False
@@ -157,10 +164,17 @@ def validate_arguments(name, arguments, catalog=CATALOG):
 
 
 class WorkspaceTools:
-    def __init__(self, request_id, conversation, emit, *, timeout=90, computer_use=False):
+    def __init__(self, request_id, conversation, emit, *, timeout=90, computer_use=False, media=None):
         self.request_id, self.conversation, self.emit = request_id, conversation, emit
         self.timeout = timeout
         self.catalog = {**CATALOG, **COMPUTER_CATALOG} if computer_use else CATALOG
+        self.media_tools = []
+        if media is not None:
+            if media.frames:
+                self.media_tools.append(CLIP_FRAME)
+            if media.replay:
+                self.media_tools.append(RECORD_REPLAY)
+            self.catalog = {**self.catalog, **{item["name"]: item for item in self.media_tools}}
         self.condition = threading.Condition()
         self.pending = {}
         self.closed = False

@@ -6,17 +6,14 @@ struct SkillInspectionView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Image(systemName: "books.vertical").font(.title2)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(L10n.text("Результаты и жизненный цикл")).font(.title2.weight(.semibold))
-                    Text(L10n.text("Сохранённые факты и доступные доказательства · без действий")).font(.caption).foregroundStyle(.secondary)
-                }
+                PanelHeading(title: L10n.pick("История навыка", "Skill activity"), symbol: "books.vertical",
+                             subtitle: L10n.pick("Просмотрите изменения и результаты прошлых запусков.", "Review changes and results from past runs."), compact: true)
                 Spacer()
                 if model.loading { ProgressView().controlSize(.small) }
-                Button { Task { await model.refresh() } } label: { Image(systemName: "arrow.clockwise") }
+                Button { Task { await model.refresh() } } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.nativeHover).accessibilityLabel(L10n.text("Обновить"))
                     .disabled(model.locked).help(L10n.text("Перечитать доказательства без записи и выполнения"))
-                Button { model.close() } label: { Image(systemName: "xmark") }.keyboardShortcut(.cancelAction)
-            }.padding(22)
+                PanelDismissButton { model.close() }.keyboardShortcut(.cancelAction)
+            }.buttonStyle(.nativeHover).padding(.horizontal, 20).padding(.vertical, 16)
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {

@@ -8,16 +8,27 @@ struct PrivateBackupView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text(L10n.text("Полная копия данных")).font(.system(size: 22, weight: .semibold))
+                PanelHeading(title: L10n.text("Полная копия данных"), symbol: "externaldrive.badge.checkmark")
                 Spacer()
                 if backup.working { ProgressView().controlSize(.small) }
-                Button { app.showPrivateBackup = false } label: { Image(systemName: "xmark") }
+                PanelDismissButton { app.showPrivateBackup = false }
                     .disabled(backup.working || backup.pending || backup.restartRequired).keyboardShortcut(.cancelAction)
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    Text(L10n.text("Диалоги и черновики, ядро памяти, заметки проектов, журнал работы, история обучения, локальные экспорты и настройки — в одной проверяемой копии."))
-                    Text(L10n.text("Входы и ключи сервисов, история провайдеров, исходные вложения и файлы рабочих проектов хранятся отдельно. Копия содержит личные данные; для защиты от потери диска сохраняйте её в другом месте."))
+                    VStack(alignment: .leading, spacing: 10) {
+                        SettingsRow(title: L10n.pick("В копии", "Included"),
+                                    detail: L10n.pick("Диалоги и черновики, память, заметки проектов, журнал работы, история обучения, локальные экспорты и настройки.",
+                                                      "Conversations and drafts, memory, project notes, work history, learning history, local exports and settings."),
+                                    symbol: "checkmark.circle")
+                        Divider()
+                        SettingsRow(title: L10n.pick("Хранятся отдельно", "Stored separately"),
+                                    detail: L10n.pick("Входы, ключи сервисов, история провайдеров, исходные вложения, записи Show Me и файлы проектов.",
+                                                      "Sign-ins, service keys, provider history, original attachments, Show Me recordings and project files."),
+                                    symbol: "folder", symbolColor: .secondary)
+                    }.panelCard()
+                    Text(L10n.pick("Копия содержит личные данные. Для защиты от поломки Mac сохраните её на другом диске.",
+                                   "Your backup contains personal data. Keep it on another drive in case this Mac fails."))
                         .foregroundStyle(.secondary).font(.callout)
                     if backup.restartRequired {
                         VStack(alignment: .leading, spacing: 12) {
@@ -41,9 +52,9 @@ struct PrivateBackupView: View {
                             showPath(L10n.text("Копия прежнего состояния"), path: backup.status["recovery_path"].text)
                         }.padding(16).background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
                     } else {
-                        HStack {
-                            Button(L10n.text("Сохранить полную копию…")) { backup.chooseExport(app: app) }.buttonStyle(.borderedProminent)
-                            Button(L10n.text("Выбрать копию…")) { backup.chooseSource(app: app) }.buttonStyle(.bordered)
+                        PanelWrap {
+                            Button(L10n.text("Сохранить полную копию…")) { backup.chooseExport(app: app) }.buttonStyle(PanelActionStyle(prominent: true))
+                            Button(L10n.text("Выбрать копию…")) { backup.chooseSource(app: app) }.buttonStyle(PanelActionStyle())
                         }.disabled(backup.working || app.globalBusy || app.client.turnOutstanding)
                     }
                     if let error = backup.error { Text(error).foregroundStyle(.orange).textSelection(.enabled) }

@@ -15,7 +15,54 @@ extension NativeChecks {
                 throw NativeError.message("Fixture swap failed")
             }
         }
+        try install(version: "1.0.0", number: "1", binary: "public-user")
+        let suite = "pm-updates-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let newer = PublishedAppRelease(tag: "v1.0.1-beta", hasInstaller: true)!
+        var requests = 0
+        let automatic = AppUpdateMonitor(bundle: bundle, stateDirectory: root, defaults: defaults, automaticDefault: true) {
+            requests += 1
+            return newer
+        }
+        automatic.start()
+        automatic.check()
+        for _ in 0..<50 where automatic.offeredRelease == nil { try await Task.sleep(for: .milliseconds(5)) }
+        try check(requests == 1 && automatic.offeredRelease == newer && !automatic.available,
+                  "Portable builds check once on launch and offer a download without a restart")
+        let cached = AppUpdateMonitor(bundle: bundle, stateDirectory: root, defaults: defaults, automaticDefault: true) {
+            requests += 1
+            return nil
+        }
+        cached.start()
+        cached.check()
+        await Task.yield()
+        try check(cached.offeredRelease == newer && requests == 1, "Six-hour cache survives relaunch without hitting GitHub")
+        cached.setAutomatic(false)
+        let disabled = AppUpdateMonitor(bundle: bundle, stateDirectory: root, defaults: defaults, automaticDefault: true) {
+            requests += 1
+            return newer
+        }
+        disabled.start()
+        await Task.yield()
+        try check(!disabled.automatic && disabled.offeredRelease == nil && requests == 1, "Opting out clears offers and disables background requests across restarts")
+        await disabled.checkPublished()
+        try check(disabled.offeredRelease == newer && requests == 2, "An explicit release check works when automatic checks are off")
+        for candidate in [PublishedAppRelease(tag: "v1.0.0", hasInstaller: true),
+                          PublishedAppRelease(tag: "v0.9.0", hasInstaller: true),
+                          PublishedAppRelease(tag: "v2.0.0-beta", hasInstaller: false)] {
+            await disabled.checkPublished { candidate }
+            try check(disabled.offeredRelease == nil, "No download button for an older, equal or assetless release")
+        }
+        try check(PublishedAppRelease(tag: "v9.1.2-beta/foo", hasInstaller: true) == nil &&
+                  PublishedAppRelease(tag: "v9.1.2-beta\n", hasInstaller: true) == nil,
+                  "Untrusted cache and feed tags cannot alter the release destination")
         try install(version: "1.0", number: "1", binary: "first")
+        automatic.check()
+        try check(automatic.available && automatic.offeredRelease == nil, "An already replaced bundle takes priority over public offers")
+        automatic.stop()
+        disabled.stop()
+        cached.stop()
         let monitor = AppUpdateMonitor(bundle: bundle)
         monitor.check()
         try check(monitor.running?.version == "1.0" && !monitor.available, "The running build is not reported as an update")

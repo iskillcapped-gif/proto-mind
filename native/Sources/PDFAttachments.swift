@@ -138,34 +138,33 @@ struct PDFAttachmentPreviewView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Label(preview.source.name, systemImage: "doc.richtext").font(.headline).lineLimit(1)
-                Spacer()
-                Text(L10n.text("PDF · только текст")).font(.caption).foregroundStyle(.secondary)
-            }
-            Text(L10n.format("\(preview.source.value["page_count"].integer) стр. · \(ByteCountFormatter.string(fromByteCount: Int64(preview.source.value["size_bytes"].integer), countStyle: .binary)) · SHA \(preview.source.sha256.prefix(12))"))
-                .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-            if preview.canAttach {
-                HStack {
-                    Text(L10n.text("Страницы:"))
-                    TextField("1-3, 7", text: $selection).textFieldStyle(.roundedBorder).frame(width: 190)
-                        .accessibilityLabel(L10n.text("Страницы PDF")).disabled(model.loadingPDFPreview)
-                    Button(L10n.text("Прочитать страницы")) {
-                        Task {
-                            do {
-                                let pages = try NativePDFPageSelection.parse(selection, total: preview.source.value["page_count"].integer)
-                                preview = try await model.reloadPDFPreview(preview, pages: pages)
-                                error = nil
-                            } catch { self.error = error.localizedDescription }
-                        }
-                    }.disabled(model.loadingPDFPreview || !model.canEditAttachments(for: preview.conversationID))
-                    if model.loadingPDFPreview { ProgressView().controlSize(.small) }
-                }
-            }
-            Text(L10n.text("Ниже именно текст, который будет добавлен к сообщению. До 8 страниц, до 3 000 символов на страницу. Картинки, сканы и вёрстка не передаются; OCR пока нет."))
-                .font(.callout).foregroundStyle(.secondary)
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 13) {
+                    AttachmentHeading(name: preview.source.name, symbol: "doc.richtext",
+                                      summary: L10n.pick("PDF · страниц \(preview.source.value["page_count"].integer)", "PDF · \(preview.source.value["page_count"].integer) pages") + " · "
+                                          + ByteCountFormatter.string(fromByteCount: Int64(preview.source.value["size_bytes"].integer), countStyle: .binary),
+                                      path: preview.source.path, sha: preview.source.sha256)
+                    if preview.canAttach {
+                        PanelWrap(spacing: 9) {
+                            HStack(spacing: 7) {
+                                Text(L10n.pick("Страницы", "Pages"))
+                                TextField("1-3, 7", text: $selection).textFieldStyle(.roundedBorder).frame(width: 128)
+                                    .accessibilityLabel(L10n.text("Страницы PDF")).disabled(model.loadingPDFPreview)
+                            }
+                            Button(L10n.text("Прочитать страницы")) {
+                                Task {
+                                    do {
+                                        let pages = try NativePDFPageSelection.parse(selection, total: preview.source.value["page_count"].integer)
+                                        preview = try await model.reloadPDFPreview(preview, pages: pages)
+                                        error = nil
+                                    } catch { self.error = error.localizedDescription }
+                                }
+                            }.buttonStyle(PanelActionStyle()).disabled(model.loadingPDFPreview || !model.canEditAttachments(for: preview.conversationID))
+                            if model.loadingPDFPreview { ProgressView().controlSize(.small) }
+                        }
+                        Text(L10n.pick("К сообщению добавится текст ниже. До 8 страниц, до 3 000 символов на страницу. Картинки, сканы и оформление не передаются.", "Only the text below will be attached. Up to 8 pages and 3,000 characters per page. Images, scans and formatting are excluded."))
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
                     ForEach(Array(preview.pages.enumerated()), id: \.offset) { _, page in
                         VStack(alignment: .leading, spacing: 7) {
                             Text(L10n.format("Страница \(page["number"].integer) · \(page["included_chars"].integer) символов")).font(.headline)
@@ -177,24 +176,24 @@ struct PDFAttachmentPreviewView: View {
                             .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
-            }.frame(maxHeight: .infinity)
-            Text(preview.source.path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled).lineLimit(2)
+            }.scrollBounceBehavior(.basedOnSize)
+            Divider()
             Text(preview.canAttach ? model.pdfDestinationNotice(for: preview.conversationID) : L10n.text("Локальное повторное чтение выбранных страниц с проверкой SHA-256. PDF не прикрепляется и не отправляется повторно."))
                 .font(.caption).foregroundStyle(.secondary)
             if !preview.hasText { Text(L10n.text("В выбранных страницах нет текста для модели. Выберите другие страницы; сканы пока не поддерживаются.")).font(.callout).foregroundStyle(.orange) }
             if let error { Text(error).font(.callout).foregroundStyle(.orange).lineLimit(3) }
             if !selectionMatches { Text(L10n.text("Нажмите «Прочитать страницы», чтобы проверить новый выбор.")).font(.caption).foregroundStyle(.orange) }
-            HStack {
+            PanelWrap(trailing: true) {
                 Button(preview.canAttach ? L10n.text("Отмена") : L10n.text("Готово")) { dismiss() }.keyboardShortcut(.cancelAction)
-                Spacer()
+                    .buttonStyle(PanelActionStyle())
                 if preview.canAttach {
-                    Button(L10n.text("Прикрепить выбранный текст")) {
+                    Button(L10n.pick("Прикрепить текст", "Attach text")) {
                         do { try model.attachPDF(preview); dismiss() }
                         catch { self.error = error.localizedDescription }
-                    }.disabled(!preview.hasText || !selectionMatches || model.loadingPDFPreview || !model.canEditAttachments(for: preview.conversationID))
+                    }.buttonStyle(PanelActionStyle(prominent: true)).disabled(!preview.hasText || !selectionMatches || model.loadingPDFPreview || !model.canEditAttachments(for: preview.conversationID))
                 }
             }
-        }.padding(22).workspacePageSize(width: 760, height: 650).buttonStyle(.nativeHover)
+        }.padding(18).workspacePageSize(width: 760, height: 650)
     }
 }
 

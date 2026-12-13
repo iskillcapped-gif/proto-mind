@@ -23,13 +23,18 @@ struct FirstLaunchView: View {
     private var ready: Bool { !model.bootstrap.isNull && model.account["connected"].flag && !model.models.isEmpty && model.cloudConsent }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(L10n.text("Добро пожаловать в Proto-Mind")).font(.title2.weight(.semibold))
-                Text(L10n.text("Подключим вашу модель — и можно начинать.")).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 14) {
+                CubeEmblem().frame(width: 44, height: 50)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L10n.text("Добро пожаловать в Proto-Mind")).font(.system(size: 22, weight: .semibold))
+                    Text(L10n.pick("Подключите ChatGPT или выберите другой сервис позже в настройках.",
+                                   "Connect ChatGPT now or choose another provider later in Settings."))
+                        .font(.callout).foregroundStyle(.secondary)
+                }
             }
             ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: 14) {
                     InterfaceLanguagePicker(configuration: model.serviceClient.configuration)
                     VStack(alignment: .leading, spacing: 8) {
                         Label(model.bootstrap.isNull ? L10n.text("Проверяем локальное ядро…") : L10n.text("Локальное ядро готово"),
@@ -40,12 +45,11 @@ struct FirstLaunchView: View {
                         if model.bootstrap.isNull {
                             Button(L10n.text("Повторить проверку")) { Task { await model.refresh() } }.disabled(model.globalBusy)
                         }
-                    }
-                    Divider()
+                    }.frame(maxWidth: .infinity, alignment: .leading).panelCard()
                     VStack(alignment: .leading, spacing: 10) {
                         Label(L10n.text("Ваш аккаунт ChatGPT"), systemImage: model.account["connected"].flag ? "checkmark.circle" : "person.crop.circle")
                             .font(.headline)
-                        Text(L10n.text("Для текстовых задач нужен аккаунт с доступом к Codex. Встроенный Codex использует вашу подписку; API-ключ для этого не нужен."))
+                        Text(L10n.pick("Для работы через подписку ChatGPT нужен аккаунт с доступом к Codex. API-ключ не требуется.", "Use a ChatGPT account with Codex access. No API key is required for this subscription."))
                             .foregroundStyle(.secondary)
                         if model.account["connected"].flag {
                             Text(model.account["email"].text + " · " + model.account["plan"].text)
@@ -53,7 +57,7 @@ struct FirstLaunchView: View {
                             Text(model.models.isEmpty ? L10n.text("Пока не удалось получить доступные модели. Проверьте вход ещё раз.") : L10n.text("Доступные модели получены."))
                                 .font(.callout).foregroundStyle(.secondary)
                         }
-                        HStack {
+                        PanelWrap {
                             Button(model.account["connected"].flag ? L10n.text("Другой аккаунт…") : L10n.text("Войти через ChatGPT…")) {
                                 Task { await model.login() }
                             }
@@ -64,20 +68,19 @@ struct FirstLaunchView: View {
                             Text(L10n.text("Завершите вход в браузере и вернитесь сюда. Если окно не обновилось, нажмите «Проверить вход»."))
                                 .font(.callout).foregroundStyle(.secondary)
                         }
-                    }
-                    Divider()
+                    }.frame(maxWidth: .infinity, alignment: .leading).panelCard()
                     VStack(alignment: .leading, spacing: 8) {
                         Toggle(L10n.text("Разрешить облачную обработку"), isOn: $model.cloudConsent).disabled(model.globalBusy)
                         Text(L10n.text("При отправке задачи сообщения, выбранная память и вложения передаются OpenAI. Вход в аккаунт сам по себе этого разрешения не даёт."))
                             .font(.callout).foregroundStyle(.secondary)
-                    }
+                    }.toggleStyle(.switch).panelCard()
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(L10n.text("Остальное — когда понадобится")).font(.headline)
+                        Text(L10n.pick("Другие возможности", "More options")).font(.headline)
                         Text(L10n.text("Голос подключается в настройках с вашим OpenAI API-ключом и отдельной оплатой API. Доступ к файлам и Mac включается в диалоге."))
                         if !model.computerUseAvailable {
                             Text(L10n.text("Для управления экраном дополнительно нужен подписанный сервис Computer Use из Codex Desktop. Без него доступны чат и работа с файлами и командами при разрешённом доступе к Mac."))
                         }
-                        Text(L10n.text("Можно начать и с локальной моделью Ollama — выберите её в настройках после закрытия этого окна."))
+                        Text(L10n.pick("В разделе «Модели» можно выбрать Claude, локальную модель Ollama или подключение по API.", "In Models you can choose Claude, a local Ollama model or an API connection."))
                     }.font(.callout).foregroundStyle(.secondary)
                     if let error = model.error {
                         Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.orange).textSelection(.enabled)
@@ -88,8 +91,8 @@ struct FirstLaunchView: View {
                 Button(L10n.text("Настрою позже")) { model.showFirstLaunch = false }
                 Spacer()
                 Button(L10n.text("Начать работу")) { model.showFirstLaunch = false }
-                    .buttonStyle(.borderedProminent).disabled(!ready || model.connecting)
+                    .buttonStyle(PanelActionStyle(prominent: true)).disabled(!ready || model.connecting)
             }
-        }.padding(28).workspacePageSize(width: 650, height: 730)
+        }.buttonStyle(PanelActionStyle()).tint(PanelDesign.tint).padding(24).workspacePageSize(width: 650, height: 730)
     }
 }

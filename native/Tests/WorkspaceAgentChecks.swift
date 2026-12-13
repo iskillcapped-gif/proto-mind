@@ -71,8 +71,9 @@ extension NativeChecks {
                   && AgentToolRow.icon(item(["kind": .string("search")])) == "magnifyingglass",
                   "File edits, reads and searches name their file or pattern")
         try check(AgentToolRow.title(item(["kind": .string("dynamicToolCall"), "tool": .string("Bash")])) == "Bash"
-                  && AgentToolRow.title(item(["kind": .string("dynamicToolCall"), "tool": .string("mcp__pm__pm_list_tasks")])) == "PM · list_tasks"
-                  && AgentToolRow.title(item(["kind": .string("dynamicToolCall"), "tool": .string("pm_open_task")])) == "PM · open_task",
+                  && AgentToolRow.title(item(["kind": .string("dynamicToolCall"), "tool": .string("mcp__pm__pm_list_tasks")])) == "PM · " + L10n.pick("Список задач", "Task list")
+                  && AgentToolRow.title(item(["kind": .string("dynamicToolCall"), "tool": .string("pm_open_task")])) == "PM · " + L10n.pick("Открытие чата", "Open chat")
+                  && AgentToolRow.title(item(["kind": .string("dynamicToolCall"), "tool": .string("pm_record_replay")])) == "PM · " + L10n.pick("Запись тестового окна", "Record test window"),
                   "Earlier Claude actions are not labeled as PM tools, while real PM tools still are")
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         try check(CompletedFileChangesView.displayPath("/work/app/scripts/build.sh", root: "/work/app") == "scripts/build.sh"

@@ -7,7 +7,7 @@ struct EvidenceInspectorView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 23) {
                 HStack {
-                    Text(L10n.text("Об ответе")).font(.system(size: 16, weight: .semibold))
+                    PanelHeading(title: L10n.text("Об ответе"), symbol: "text.bubble", compact: true)
                     Spacer()
                     Button { model.showInspector = false } label: { Image(systemName: "xmark").font(.system(size: 11)) }
                         .accessibilityLabel(L10n.text("Закрыть подробности ответа"))
@@ -80,7 +80,7 @@ struct EvidenceInspectorView: View {
                     }
                 } else {
                     InspectorSection(title: L10n.text("Пока нет сведений"), icon: "text.bubble") {
-                        Text(L10n.text("Когда у ответа появятся сохранённые источники и проверки, их можно будет открыть через меню «Подробнее» под сообщением.")).foregroundStyle(.secondary)
+                        Text(L10n.pick("Откройте «…» под ответом, чтобы увидеть сохранённые источники и проверки.", "Open “…” under a reply to see saved sources and checks.")).foregroundStyle(.secondary)
                     }
                 }
                 Divider()
