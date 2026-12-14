@@ -4,6 +4,22 @@
 
 Use the video button on the floating cube or **+ → Show Me** in the composer. The source chat determines the project and the Codex account. You can also drop a single supported audio or video file into the composer.
 
+## Try the example
+
+[Watch the 43-second demo](https://virencore.com/#show-me) or paste the
+[sample MP4 link](https://virencore.com/assets/show-me/seat-picker.mp4) into
+Show Me. Select **0.8–7.2 seconds**, leave audio on if supported and choose
+**Analyze clip**. No project or Mac tools are needed. A compatible Codex
+account is required and sending the request counts toward its limits.
+
+> What went wrong? Give the timestamp and expected total in two short sentences.
+
+Check the result against the recording. Near 3.3 seconds one click changes
+the seat count from 1 to 3. At $24 per seat, the expected total is $48.
+Model responses and timestamps may vary. The edited demo uses a sample
+checkout, synthetic voices and a real Codex answer. It previews the repair
+option without starting a repair.
+
 ## Show a problem
 
 1. Select a display and start recording on macOS 15 or later. The Mac may ask for Screen Recording permission. The recording includes the cursor, clicks and other visible windows on that display. Check for private information first. The microphone is optional. Computer audio stays off.

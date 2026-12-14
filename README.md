@@ -2,6 +2,13 @@
 
 Proto-Mind is a personal cognitive-agent architecture and native macOS workspace.
 
+**[Watch Show Me in 43 seconds](https://virencore.com/#show-me)** · [Демо с русскими субтитрами](https://virencore.com/ru/#show-me)
+
+One click takes a ticket order from one seat to three. See how Codex finds the
+jump in a screen recording and checks the total. Try the same
+[eight-second clip](https://virencore.com/assets/show-me/seat-picker.mp4)
+in **+ → Show Me → Analyze clip**. [Walkthrough and privacy notes](native/SHOW_ME.md).
+
 **Portable beta for other users:** the Apple Silicon macOS package includes its
 own runtimes, first-connection screen and per-user profile. It needs no source
 checkout, Homebrew or Node to launch. Published downloads and this development
