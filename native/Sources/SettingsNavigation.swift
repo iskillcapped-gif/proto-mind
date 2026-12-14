@@ -20,13 +20,13 @@ enum SettingsDestination: Hashable, Identifiable {
     private var keywords: String {
         switch self {
         case .page(.models): return "модели модель аккаунт account models model subscription подписка усилие effort reasoning глубина рассуждение codex chatgpt gpt astra ollama локальная local claude api ключ"
-        case .page(.voice): return "голос голосовой voice речь диктовка бесплатно бесплатный мак mac free speech dictation live microphone микрофон аудио audio key api ключ"
+        case .page(.voice): return "голос голосом голосовой выбор прослушать пример перебивать перебивание прервать voice speaker preview interrupt speaking речь диктовка бесплатно бесплатный мак mac free speech dictation gpt live microphone микрофон аудио audio key api ключ"
         case .page(.appearance): return "оформление appearance язык language english русский английский панели transparency прозрачность панель окна windows куб cube уведомления notifications"
         case .page(.keyboard): return "клавиши сочетания keyboard shortcuts горячие хоткеи hotkeys"
         case .page(.persona): return "общение характер персона personality persona brother стиль память memory project skills навыки заметки контекст context"
         case .page(.services): return "подключения connections сервисы services integrations интеграции"
         case .page(.data): return "данные и копии диалоги экспорт архив резерв восстановление data storage conversations backups restore export folder папка"
-        case .page(.advanced): return "дополнительно доступ настройки full access permissions mac control управление компьютером сессия sessions codex advanced build about version приложение версия обновления релиз updates check release python"
+        case .page(.advanced): return "дополнительно доступ настройки full access permissions mac control управление компьютером сессия sessions codex advanced build about version приложение версия обновить обновления релиз updates check release python"
         case .connection(.claude): return "claude code anthropic опус opus sonnet подписка аккаунт"
         case .connection(.api): return "api key ключ модели models openai compatible сервер server"
         case .connection(.mcp): return "mcp services сервисы инструменты tools linear"

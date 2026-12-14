@@ -35,6 +35,7 @@ final class MacSpeechOutput: NSObject, MacVoiceSpeaking, AVSpeechSynthesizerDele
     }()
     private var playing: AVSpeechUtterance?
     private var completion: (() -> Void)?
+    var onWord: ((Int) -> Void)?
 
     static func voices(for locale: Locale) -> [AVSpeechSynthesisVoice] {
         let code = locale.language.languageCode
@@ -73,6 +74,15 @@ final class MacSpeechOutput: NSObject, MacVoiceSpeaking, AVSpeechSynthesizerDele
         synthesizer.stopSpeaking(at: .immediate)
     }
 
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer,
+                                      willSpeakRangeOfSpeechString range: NSRange, utterance: AVSpeechUtterance) {
+        let id = ObjectIdentifier(utterance)
+        Task { @MainActor [weak self] in
+            guard let self, let current = self.playing, ObjectIdentifier(current) == id else { return }
+            self.onWord?(range.length)
+        }
+    }
+
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         let id = ObjectIdentifier(utterance)
         Task { @MainActor [weak self] in
@@ -85,7 +95,8 @@ final class MacSpeechOutput: NSObject, MacVoiceSpeaking, AVSpeechSynthesizerDele
     }
 }
 
-/// Capture, submit one normal text turn, speak its answer, then listen again.
+/// Capture, submit one normal text turn, speak its answer and optionally
+/// listen during playback so the first words of an interruption survive.
 /// Only the transcript reaches the chat. Speech callbacks from a previous
 /// utterance or call are discarded even when a device finishes stopping late.
 @MainActor
@@ -118,6 +129,7 @@ final class MacVoiceConversation {
     }
 
     private let speech: DictationRecognizing
+    private let replyGate = PlaybackInputGate()
     private let speaker: MacVoiceSpeaking
     private let quietPeriod: Duration
     private weak var app: AppModel?
@@ -126,27 +138,49 @@ final class MacVoiceConversation {
     private var identifier: String?
     private var call = UUID()
     private var capture = UUID()
+    private var playback = UUID()
+    private var interruptEnabled = false
+    private var spokenReply = ""
+    private var echo: PlaybackTranscript?
+    private var interruptedBySpeech = false
+    private var explicitSend = false
+    private var playbackPulse: Task<Void, Never>?
+    private var monitoring: Task<Void, Never>? { didSet { changed?() } }
+    private var monitorRenewedAt: ContinuousClock.Instant?
+    private var settleWord: Task<Void, Never>?
     private var pauseTimer: Task<Void, Never>?
     private var operation: Task<Void, Never>?
     private var muted = false
+    private(set) var monitoringReply = false { didSet { if oldValue != monitoringReply { changed?() } } }
+    var armingMicrophone: Bool { phase == .speaking && monitoring != nil && !monitoringReply }
     private(set) var phase: Phase = .idle { didSet { changed?() } }
     private(set) var transcript = "" { didSet { changed?() } }
     private(set) var automatic = false
     var changed: (() -> Void)?
     var input: ((Double) -> Void)?
+    var output: ((Double) -> Void)?
     var caption: ((String, String) -> Void)?
     var failure: ((String) -> Void)?
     var conversationID: UUID? { destination?.id }
 
     init(speech: DictationRecognizing? = nil, speaker: MacVoiceSpeaking? = nil, quietPeriod: Duration = .milliseconds(1800)) {
-        self.speech = speech ?? DictationSpeech()
+        self.speech = speech ?? DictationSpeech(replyGate: replyGate)
         self.speaker = speaker ?? MacSpeechOutput()
         self.quietPeriod = quietPeriod
+        (self.speaker as? MacSpeechOutput)?.onWord = { [weak self] length in
+            guard let self, self.phase == .speaking else { return }
+            self.playbackPulse?.cancel()
+            self.output?(min(1, 0.25 + Double(length) * 0.08))
+            self.playbackPulse = Task { [weak self] in
+                do { try await Task.sleep(for: .milliseconds(240)) } catch { return }
+                self?.output?(0)
+            }
+        }
     }
 
     static func available(in app: AppModel) -> Bool { Destination(app) != nil }
 
-    func begin(_ app: AppModel, mode: VoiceSendMode, identifier: String?) async throws {
+    func begin(_ app: AppModel, mode: VoiceSendMode, identifier: String?, allowsInterruption: Bool = true) async throws {
         guard let target = Destination(app), !app.operationBusy, !app.privateBackupRestartRequired,
               !app.historyPersistence.blocksSubmission, !app.store.writeBlocked else {
             throw NativeError.message(L10n.pick("Сейчас в этот чат нельзя отправить сообщение.", "This chat cannot receive a message right now."))
@@ -157,6 +191,7 @@ final class MacVoiceConversation {
         destination = target
         locale = app.dictation.language.locale
         self.identifier = identifier
+        interruptEnabled = allowsInterruption
         automatic = mode.sendsAfterPause(fullAccess: target.fullAccess, api: target.provider == "api")
         await listen()
     }
@@ -171,11 +206,34 @@ final class MacVoiceConversation {
         return !app.privateBackupRestartRequired && !app.operationBusy && destination == Destination(app)
     }
 
-    private func listen() async {
+    private func monitorReply() {
+        guard interruptEnabled, !muted, phase == .speaking, monitoring == nil else { return }
+        let token = playback
+        monitoring = Task { [weak self] in
+            guard let self, !Task.isCancelled, self.playback == token, self.phase == .speaking else { return }
+            await self.listen(overReply: true)
+        }
+    }
+
+    /// An Apple recognition task can finish before the synthesizer does. A
+    /// successful, echo-only final closes that task, not the whole conversation.
+    private func renewReplyMonitor() {
+        endCapture()
+        // Don't loop when a device immediately closes successive captures.
+        let now = ContinuousClock.now
+        if let monitorRenewedAt, now - monitorRenewedAt < .seconds(2) { return }
+        monitorRenewedAt = now
+        monitorReply()
+    }
+
+    private func listen(overReply: Bool = false) async {
         guard destination != nil else { return }
         guard !muted else { phase = .paused; return }
         guard current else { destinationChanged(); return }
-        phase = .starting
+        if overReply {
+            replyGate.beginPlayback()
+            echo = PlaybackTranscript(reply: spokenReply, locale: locale)
+        } else { phase = .starting }
         let token = UUID()
         capture = token
         speech.onText = { [weak self] text, final in
@@ -183,11 +241,13 @@ final class MacVoiceConversation {
             self.heard(text, final: final)
         }
         speech.onLevel = { [weak self] level in
-            guard let self, self.capture == token, self.phase == .listening else { return }
+            guard let self, self.capture == token, self.phase == .listening || self.monitoringReply else { return }
             self.input?(level)
         }
         speech.onFailure = { [weak self] message in
             guard let self, self.capture == token else { return }
+            // A failed optional second capture must not cut off a valid reply.
+            if self.phase == .speaking { self.endCapture(); return }
             if !self.transcript.isEmpty {
                 self.caption?(L10n.pick("Не отправлено", "Not sent"), self.transcript)
             }
@@ -195,35 +255,77 @@ final class MacVoiceConversation {
         }
         do {
             try await speech.start(locale: locale)
-            guard capture == token, phase == .starting else { return }
+            guard capture == token else { return }
             guard current else { destinationChanged(); return }
-            phase = .listening
-        } catch { if capture == token { fail(error.localizedDescription) } }
+            if overReply && phase == .speaking { monitoringReply = true }
+            else if phase == .starting { phase = .listening }
+        } catch {
+            guard capture == token else { return }
+            if phase == .speaking { endCapture() } else { fail(error.localizedDescription) }
+        }
     }
 
-    private func heard(_ raw: String, final: Bool) {
-        guard [.listening, .finishing, .starting].contains(phase) else { return }
+    private func heard(_ raw: String, final: Bool, settled: Bool = false) {
+        guard !muted, [.listening, .finishing, .starting, .speaking].contains(phase) else { return }
         guard current else { destinationChanged(); return }
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        settleWord?.cancel()
+        settleWord = nil
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if echo != nil {
+            guard let user = echo?.userText(text, final: final, settled: settled) else {
+                if echo?.tentative == true && !final {
+                    let token = capture
+                    settleWord = Task { [weak self] in
+                        do { try await Task.sleep(for: .milliseconds(380)) } catch { return }
+                        guard let self, self.capture == token else { return }
+                        self.heard(raw, final: false, settled: true)
+                    }
+                    return
+                }
+                if phase == .speaking {
+                    if final { renewReplyMonitor() }
+                } else {
+                    // Recognition may retract a partial as playback. Never
+                    // let a pause timer send the old, retracted words.
+                    transcript = ""
+                    if phase != .finishing { pauseTimer?.cancel() }
+                    if final { endCapture(); resume() }
+                }
+                return
+            }
+            text = user
+            if phase == .speaking {
+                // A recognizer can deliver the first partial while its start()
+                // is still awaiting the first audio buffer.
+                monitoringReply = true
+                interruptedBySpeech = true
+                finishReply(interrupted: true)
+            }
+        }
         let revised = !text.isEmpty && transcript != text
         if revised { transcript = text }
         if final {
             finalize(send: phase == .finishing || automatic)
-        } else if automatic && revised && phase != .finishing {
+        } else if revised && phase != .finishing {
             pauseTimer?.cancel()
+            let localStop = interruptedBySpeech && PlaybackTranscript.onlyStopsPlayback(text)
+            guard automatic || localStop else { return }
             let token = capture
             pauseTimer = Task { [weak self, quietPeriod] in
                 do { try await Task.sleep(for: quietPeriod) } catch { return }
                 guard let self, self.capture == token else { return }
-                self.send()
+                if localStop { self.discard() } else { self.send(afterPause: true) }
             }
         }
     }
 
-    func send() {
+    func send() { send(afterPause: false) }
+
+    private func send(afterPause: Bool) {
         guard !muted, !transcript.isEmpty else { return }
         if phase == .review { finalize(send: true); return }
         guard phase == .listening else { return }
+        explicitSend = !afterPause
         phase = .finishing
         input?(0)
         pauseTimer?.cancel()
@@ -232,18 +334,26 @@ final class MacVoiceConversation {
             do { try await Task.sleep(for: .seconds(2)) } catch { return }
             guard let self, self.capture == token else { return }
             // An unconfirmed partial is visible for manual review, never retried.
-            self.finalize(send: false)
+            if self.transcript.isEmpty { self.endCapture(); self.resume() }
+            else { self.finalize(send: false) }
         }
         speech.finish()
     }
 
     private func finalize(send: Bool) {
+        let onlyStop = interruptedBySpeech && PlaybackTranscript.onlyStopsPlayback(transcript)
+        let reviewNumber = interruptedBySpeech && !explicitSend && echo?.needsReview(transcript) == true
         endCapture()
+        if onlyStop {
+            transcript = ""
+            resume()
+            return
+        }
         guard !transcript.isEmpty else {
             fail(L10n.pick("Не расслышал. Начните разговор ещё раз.", "I did not hear anything. Start the conversation again."))
             return
         }
-        guard send else { phase = .review; return }
+        guard send && !reviewNumber else { phase = .review; return }
         guard let app, let destination, current else { destinationChanged(); return }
         guard !app.isRunning(destination.id) else { fail(Self.busy.localizedDescription); return }
         let text = transcript, token = call
@@ -275,13 +385,16 @@ final class MacVoiceConversation {
             return
         }
         caption?("Proto-Mind", answer)
+        spokenReply = Self.speechText(answer)
+        playback = UUID()
         phase = .speaking
-        let token = call
+        let token = playback
         do {
-            try speaker.speak(Self.speechText(answer), locale: locale, identifier: identifier) { [weak self] in
-                guard let self, self.call == token, self.phase == .speaking else { return }
-                self.resume()
+            try speaker.speak(spokenReply, locale: locale, identifier: identifier) { [weak self] in
+                guard let self, self.playback == token, self.phase == .speaking else { return }
+                self.finishReply(interrupted: false)
             }
+            monitorReply()
         } catch { fail(error.localizedDescription) }
     }
 
@@ -306,8 +419,32 @@ final class MacVoiceConversation {
 
     func skip() {
         guard phase == .speaking else { return }
-        speaker.stop()
-        resume()
+        settleWord?.cancel()
+        settleWord = nil
+        finishReply(interrupted: true)
+    }
+
+    private func finishReply(interrupted: Bool) {
+        replyGate.endPlayback()
+        clearPlayback()
+        if interrupted { speaker.stop() }
+        if monitoringReply && !muted {
+            echo?.finished()
+            monitoringReply = false
+            phase = .listening
+        } else {
+            endCapture()
+            resume()
+        }
+    }
+
+    private func clearPlayback() {
+        playback = UUID()
+        monitorRenewedAt = nil
+        spokenReply = ""
+        playbackPulse?.cancel()
+        playbackPulse = nil
+        output?(0)
     }
 
     func discard() {
@@ -330,7 +467,9 @@ final class MacVoiceConversation {
 
     func setMuted(_ value: Bool) {
         muted = value
-        if value && [.listening, .finishing, .review, .starting].contains(phase) {
+        if phase == .speaking {
+            if value { endCapture() } else { monitorReply() }
+        } else if value && [.listening, .finishing, .review, .starting].contains(phase) {
             endCapture()
             transcript = ""
             phase = .paused
@@ -339,6 +478,15 @@ final class MacVoiceConversation {
 
     private func endCapture() {
         capture = UUID()
+        replyGate.endPlayback()
+        settleWord?.cancel()
+        settleWord = nil
+        monitoring?.cancel()
+        monitoring = nil
+        monitoringReply = false
+        echo = nil
+        interruptedBySpeech = false
+        explicitSend = false
         pauseTimer?.cancel()
         pauseTimer = nil
         speech.cancel()
@@ -347,9 +495,11 @@ final class MacVoiceConversation {
 
     func stop() {
         call = UUID()
+        replyGate.reset()
         operation?.cancel()
         operation = nil
         destination = nil
+        clearPlayback()
         endCapture()
         speaker.stop()
         transcript = ""

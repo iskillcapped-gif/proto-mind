@@ -98,6 +98,35 @@ final class AppUpdateMonitor: ObservableObject {
 
     var available: Bool { installed != nil }
 
+    enum Offer: Equatable {
+        case restart(Build)
+        case download(PublishedAppRelease)
+
+        var version: String {
+            switch self {
+            case .restart(let build): return build.version
+            case .download(let release): return release.version
+            }
+        }
+        var action: String {
+            switch self {
+            case .restart: return L10n.pick("Перезапустить", "Restart")
+            case .download: return L10n.pick("Скачать для Mac", "Download for Mac")
+            }
+        }
+        var icon: String {
+            switch self {
+            case .restart: return "arrow.clockwise.circle.fill"
+            case .download: return "arrow.down.circle.fill"
+            }
+        }
+    }
+
+    var offer: Offer? {
+        if let installed { return .restart(installed) }
+        return offeredRelease.map(Offer.download)
+    }
+
     func start() {
         guard timer == nil, running != nil else { return }
         check()
@@ -143,6 +172,11 @@ final class AppUpdateMonitor: ObservableObject {
     /// Opens the same bundle path after this process exits. If the quit is
     /// cancelled (unsaved history, a shared operation), nothing is relaunched.
     func relaunch() throws {
+        guard let installed, Self.read(bundle) == installed else {
+            checkInstalled()
+            throw NativeError.message(L10n.pick("Сборка изменилась. Проверьте обновление ещё раз.",
+                                               "The build changed. Check for updates again."))
+        }
         let helper = Process()
         helper.executableURL = URL(fileURLWithPath: "/bin/sh")
         helper.arguments = ["-c", "i=0; while /bin/kill -0 \"$1\" 2>/dev/null; do i=$((i+1)); [ \"$i\" -gt 300 ] && exit 0; /bin/sleep 0.2; done; exec /usr/bin/open \"$2\"",
@@ -156,37 +190,24 @@ extension AppModel {
     var runningTaskCount: Int { executions.values.filter(\.running).count }
 
     func restartForUpdate() {
-        guard appUpdate.available else { return }
+        guard appUpdate.available, !globalBusy, !liveVoice.inCall, !dictation.active, !showMe.busy else { return }
         do { try appUpdate.relaunch() } catch { report(error) }
     }
 }
 
-/// A small sidebar control: blue when a newer build is installed, gray otherwise.
+/// When an update is available the full-width action replaces the manual check.
 struct AppUpdateButton: View {
-    @ObservedObject var app: AppModel
+    let app: AppModel
     @ObservedObject var monitor: AppUpdateMonitor
-    @State private var confirming = false
 
     var body: some View {
-        Button {
-            if !monitor.available { app.openAppUpdates(); return }
-            if app.runningTaskCount > 0 { confirming = true } else { app.restartForUpdate() }
-        } label: {
-            Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(monitor.available ? Color.blue : Color.secondary.opacity(0.45))
+        if monitor.offer == nil {
+            let help = L10n.pick("Проверить обновления…", "Check for Updates…")
+            Button { app.openAppUpdates() } label: {
+                Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: 12, weight: .semibold))
+                    .frame(width: 24, height: 24).foregroundStyle(.secondary).contentShape(Rectangle())
+            }
+            .buttonStyle(.nativeHover).help(help).accessibilityLabel(help)
         }
-        .buttonStyle(.plain)
-        .help(help).accessibilityLabel(help)
-        .alert(L10n.text("Перезапустить Proto-Mind?"), isPresented: $confirming) {
-            Button(L10n.text("Перезапустить"), role: .destructive) { app.restartForUpdate() }
-            Button(L10n.text("Отмена"), role: .cancel) {}
-        } message: {
-            Text(L10n.format("Сейчас выполняются задачи: \(app.runningTaskCount). Перезапуск остановит их; уже сделанные изменения не отменяются."))
-        }
-    }
-
-    private var help: String {
-        guard let installed = monitor.installed else { return L10n.pick("Проверить обновления…", "Check for Updates…") }
-        return L10n.format("Установлена версия \(installed.version) (\(installed.number)). Нажмите, чтобы перезапустить Proto-Mind.")
     }
 }

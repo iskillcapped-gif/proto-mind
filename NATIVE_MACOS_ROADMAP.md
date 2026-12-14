@@ -4,6 +4,14 @@ Decision date: 2026-08-31. This is post-contest work for the operator's personal
 
 For the current priority map, see [Current Direction](PROTO_MIND_EVOLUTION_ROADMAP.md). This file preserves release contracts and historical evidence; a limitation or proposal in an older section is scoped to that release.
 
+## Voice and updates — Native 0.79.0 (147), local development
+
+- The standalone voice panel shows listening, waiting, speaking and muted states through motion, color and text. Transcript and call controls remain accessible with Reduce Motion.
+- **Mac voice** can listen while reading a reply. An interruption keeps the first words of the correction and follows the chat’s send policy. A standalone stop ends playback locally. The operator can turn interruption off or use the button.
+- **Settings → Voice** offers searchable voices, a local macOS preview and a separate GPT Live speaker choice for the next session. GPT Live keeps its built-in interruption behavior.
+- **Update** appears in the sidebar or the compact toolbar. A newer public Mac installer opens the download details. A replacement already on disk offers a restart once active work has finished.
+- The local build and disposable test profiles are separate from publication. Synthetic audio checks do not establish performance with every microphone and speaker arrangement.
+
 ## Project tools — Native 0.78.0 (146)
 
 - The browser star stores project bookmarks in local UI preferences. The address bar matches titles and paths. No bookmark fetch runs in the background.

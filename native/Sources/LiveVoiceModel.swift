@@ -20,11 +20,22 @@ final class LiveVoiceModel: ObservableObject {
     @Published private(set) var startedAt: Date?
     @Published private(set) var finalUsage: JSONValue = .null
     @Published private(set) var contextTitle = ""
-    @Published private(set) var inputLevel = 0.0
-    @Published private(set) var outputLevel = 0.0
+    let levels = VoiceLevels()
+    private(set) var inputLevel: Double {
+        get { levels.input }
+        set { if levels.input != newValue { levels.input = newValue } }
+    }
+    private(set) var outputLevel: Double {
+        get { levels.output }
+        set { if levels.output != newValue { levels.output = newValue } }
+    }
+    @Published private(set) var liveReplyPlaying = false
     @Published private(set) var mode: VoiceMode
     @Published private(set) var sendMode: VoiceSendMode
     @Published private(set) var voiceIdentifier: String?
+    @Published private var speakers: [String: String]
+    @Published private(set) var liveSpeaker: LiveSpeaker
+    @Published private(set) var allowsInterruption: Bool
     private let defaults: UserDefaults
     private let preference: String
     let mac: MacVoiceConversation
@@ -38,11 +49,18 @@ final class LiveVoiceModel: ObservableObject {
     private var audioMonitor: Task<Void, Never>?
     private var opening = LiveVoiceOpening()
     private var sleepObserver: NSObjectProtocol?
+    private var lastInputDisplay: ContinuousClock.Instant?
+    private var playbackTail: Task<Void, Never>?
     private(set) var generation = UUID()
     private weak var app: AppModel?
     var connected: Bool { phase == .active }
-    var micListening: Bool { connected && !muted && (mode == .live || mac.phase == .listening) }
+    var micListening: Bool { connected && !muted && (mode == .live || mac.phase == .listening || mac.monitoringReply) }
     var statusLabel: String {
+        if phase == .closing { return L10n.text("Завершаю…") }
+        if error != nil { return L10n.pick("Разговор остановлен", "Conversation stopped") }
+        if phase == .idle { return L10n.pick("О чём поговорим?", "What’s on your mind?") }
+        if phase == .connecting { return L10n.text("Подключаюсь…") }
+        if mode == .live && liveReplyPlaying { return L10n.pick("Говорю", "Speaking") }
         if mode == .mac {
             switch mac.phase {
             case .waiting: return L10n.pick("Жду ответа модели…", "Waiting for a reply…")
@@ -68,9 +86,13 @@ final class LiveVoiceModel: ObservableObject {
         mode = defaults.string(forKey: prefix + ".mode").flatMap(VoiceMode.init) ?? (existingKey ? .live : .mac)
         sendMode = defaults.string(forKey: prefix + ".send").flatMap(VoiceSendMode.init) ?? .standard
         voiceIdentifier = defaults.string(forKey: prefix + ".speaker")
+        speakers = defaults.dictionary(forKey: prefix + ".speakers") as? [String: String] ?? [:]
+        liveSpeaker = defaults.string(forKey: prefix + ".liveSpeaker").flatMap(LiveSpeaker.init) ?? .marin
+        allowsInterruption = (defaults.object(forKey: prefix + ".interrupt") as? Bool) ?? true
         mac = macVoice ?? MacVoiceConversation()
         mac.changed = { [weak self] in self?.objectWillChange.send() }
-        mac.input = { [weak self] level in self?.inputLevel = level }
+        mac.input = { [weak self] level in self?.displayInput(level) }
+        mac.output = { [weak self] level in self?.outputLevel = level }
         mac.caption = { [weak self] role, text in
             self?.addCaption(role: role, event: .object(["delta": .string(text)]))
         }
@@ -78,16 +100,42 @@ final class LiveVoiceModel: ObservableObject {
         transport.onEvent = { [weak self] in self?.receive($0) }
         transport.onFailure = { [weak self] in self?.fail($0, connectionLost: true) }
         audio.onFailure = { [weak self] in self?.fail($0) }
-        audio.onPlaybackLevel = { [weak self] level in self?.outputLevel = level }
+        audio.onPlaybackLevel = { [weak self] level in self?.displayPlayback(level) }
         audio.onPCM = { [weak self] data in
             guard let self, self.phase == .active || self.phase == .connecting else { return }
-            self.inputLevel = self.muted ? 0 : LiveVoiceSignal.level(data)
+            self.displayInput(self.muted ? 0 : LiveVoiceSignal.level(data))
             guard self.phase == .active else { return }
             let bytes = self.muted ? Data(count: data.count) : data
             self.transport.send(.object(["type": .string("session.input_audio.append"), "audio": .string(bytes.base64EncodedString())]))
         }
         sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.stop() }
+        }
+    }
+
+    // Only the visual meter is throttled. Every PCM buffer is still delivered.
+    private func displayInput(_ level: Double) {
+        let now = ContinuousClock.now
+        if level > 0, inputLevel > 0, let prior = lastInputDisplay, now - prior < .milliseconds(46) { return }
+        guard level != inputLevel else { return }
+        lastInputDisplay = now
+        inputLevel = level
+    }
+
+    /// Hold the visual speaking state across short pauses between Live packets.
+    /// No playback or interruption decisions are made here.
+    private func displayPlayback(_ level: Double) {
+        outputLevel = level
+        playbackTail?.cancel()
+        if phase != .active || mode != .live {
+            if liveReplyPlaying { liveReplyPlaying = false }
+        } else if level > 0 {
+            if !liveReplyPlaying { liveReplyPlaying = true }
+        } else if liveReplyPlaying {
+            playbackTail = Task { [weak self] in
+                do { try await Task.sleep(for: .milliseconds(360)) } catch { return }
+                self?.liveReplyPlaying = false
+            }
         }
     }
 
@@ -109,10 +157,29 @@ final class LiveVoiceModel: ObservableObject {
         sendMode = value
         defaults.set(value.rawValue, forKey: preference + ".send")
     }
-    func setSpeaker(_ value: String?) {
+    func speakerID(for locale: Locale) -> String? {
+        guard let choice = speakers[locale.identifier(.bcp47)] else { return voiceIdentifier }
+        return choice.isEmpty ? nil : choice
+    }
+    func setSpeaker(_ value: String?, for locale: Locale? = nil) {
         guard !inCall else { return }
+        if let locale {
+            speakers[locale.identifier(.bcp47)] = value ?? ""
+            defaults.set(speakers, forKey: preference + ".speakers")
+            return
+        }
         voiceIdentifier = value
         defaults.set(value, forKey: preference + ".speaker")
+    }
+    func setLiveSpeaker(_ value: LiveSpeaker) {
+        guard !inCall else { return }
+        liveSpeaker = value
+        defaults.set(value.rawValue, forKey: preference + ".liveSpeaker")
+    }
+    func setAllowsInterruption(_ enabled: Bool) {
+        guard !inCall else { return }
+        allowsInterruption = enabled
+        defaults.set(enabled, forKey: preference + ".interrupt")
     }
 
     func saveKey(_ key: String) throws {
@@ -139,7 +206,8 @@ final class LiveVoiceModel: ObservableObject {
             try PrivateStateAccess.requireAvailable(app.serviceClient.configuration.stateDirectory)
             if mode == .mac {
                 contextTitle = app.selected?.displayTitle ?? L10n.text("Новый диалог")
-                try await mac.begin(app, mode: sendMode, identifier: voiceIdentifier)
+                try await mac.begin(app, mode: sendMode, identifier: speakerID(for: app.dictation.language.locale),
+                                    allowsInterruption: allowsInterruption)
                 guard self.generation == generation, phase == .connecting else { return }
                 startedAt = Date()
                 phase = .active
@@ -154,7 +222,7 @@ final class LiveVoiceModel: ObservableObject {
             try await audio.start()
             guard self.generation == generation, phase == .connecting else { return }
             contextTitle = app.selected?.title ?? L10n.text("Новый диалог")
-            transport.connect(key: key, start: LiveVoiceProtocol.start(context: context(app)))
+            transport.connect(key: key, start: LiveVoiceProtocol.start(context: context(app), voice: liveSpeaker))
             audioMonitor = Task { [weak self] in
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(1))

@@ -39,134 +39,239 @@ struct LiveVoiceButton: View {
 struct LiveVoiceView: View {
     @ObservedObject var app: AppModel
     @ObservedObject var voice: LiveVoiceModel
-    private func openSettings() { app.openSettings() }
+    @State private var history = false
+    @State private var localName = ""
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var orb: VoiceOrb.State {
+        if voice.error != nil { return .error }
+        if !voice.inCall { return .ready }
+        if !voice.connected { return .connecting }
+        if voice.mode == .live {
+            return voice.liveReplyPlaying ? .speaking : voice.muted ? .muted : .listening
+        }
+        switch voice.mac.phase {
+        case .speaking: return .speaking
+        case .waiting, .finishing: return .thinking
+        case .paused: return .muted
+        case .review: return .review
+        case .listening: return .listening
+        default: return .connecting
+        }
+    }
+
+    private var draft: String { voice.mode == .mac && voice.inCall ? voice.mac.transcript : "" }
+    private var canShowHistory: Bool { !voice.captions.isEmpty || !draft.isEmpty }
+    private var showingHistory: Bool { history && canShowHistory }
+    private var speaker: String { voice.mode == .live ? voice.liveSpeaker.name : localName }
+    private var context: String {
+        voice.contextTitle.isEmpty ? app.selected?.displayTitle ?? L10n.text("Новый диалог") : voice.contextTitle
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                PanelHeading(title: L10n.text("Голос Proto-Mind"), symbol: "waveform", subtitle: voice.mode.title, compact: true)
-                    .layoutPriority(1)
-                DesktopWindowDragArea().frame(maxWidth: .infinity).frame(height: 34)
-                Button {
-                    app.showLiveVoice = false; app.settingsSection = .voice; openSettings()
-                } label: { Image(systemName: "gearshape") }
-                    .buttonStyle(.nativeHover(minSize: 30)).help(L10n.text("Настройки голоса")).accessibilityLabel(L10n.text("Настройки голоса"))
-                Button { app.showLiveVoice = false } label: { Image(systemName: "chevron.down") }
-                    .buttonStyle(.nativeHover(minSize: 30)).help(L10n.text("Свернуть разговор")).accessibilityLabel(L10n.text("Свернуть разговор"))
+        VStack(spacing: 0) {
+            header
+            if showingHistory {
+                VoiceTranscript(captions: voice.captions, draft: draft)
+                    .padding(.top, 15).padding(.bottom, 12)
+            } else {
+                ZStack {
+                    VoiceOrb(state: orb, levels: voice.levels, visible: app.showLiveVoice).equatable()
+                    DesktopWindowDragArea().accessibilityHidden(true)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity).layoutPriority(0)
             }
-            Group {
-                Label(voice.contextTitle.isEmpty ? app.selected?.displayTitle ?? L10n.text("Новый диалог") : voice.contextTitle,
-                      systemImage: "folder").font(.callout).lineLimit(2).foregroundStyle(.secondary)
-                if voice.captions.isEmpty {
-                    if voice.mode == .mac {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Image(systemName: "waveform").font(.system(size: 34, weight: .light)).foregroundStyle(PanelDesign.tint)
-                            Text(L10n.pick("О чём поговорим?", "What’s on your mind?")).font(.system(size: 22, weight: .medium))
-                            Text(L10n.pick("Задайте вопрос вслух. Выбранная модель ответит в этом чате, а Mac прочитает ответ.",
-                                           "Ask a question aloud. Your selected model will reply in this chat and your Mac will read it back."))
-                                .font(.callout).lineSpacing(3).foregroundStyle(.secondary)
-                            if !voice.inCall {
-                                Text(L10n.pick("Язык и голос можно изменить в настройках.", "Change the language and voice in Settings."))
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                    } else {
-                        VStack(alignment: .leading, spacing: 14) {
-                            Text(L10n.text("Обсудим и сделаем")).font(.system(size: 23, weight: .medium))
-                            Text(L10n.text("«Открой проект…»\n«Создай задачу…»\n«Добавь к текущей задаче…»\n«Как продвигается работа?»"))
-                                .font(.system(size: 15)).lineSpacing(8).foregroundStyle(.secondary)
-                            Text(L10n.text("Работа выполняется выбранной моделью и с доступом соответствующего диалога."))
-                                .font(.caption).foregroundStyle(.secondary)
-                        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                    }
-                } else {
-                    ScrollViewReader { proxy in
-                        ScrollView {
-                            LazyVStack(alignment: .leading, spacing: 14) {
-                                ForEach(voice.captions) { caption in
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(caption.role).font(.caption).foregroundStyle(.secondary)
-                                        Text(caption.text).font(.system(size: 14)).lineSpacing(4).textSelection(.enabled)
-                                    }.frame(maxWidth: .infinity, alignment: .leading)
-                                }
-                                Color.clear.frame(height: 1).id("voice-bottom")
-                            }
-                        }.onChange(of: voice.captions.last?.text) { _, _ in proxy.scrollTo("voice-bottom", anchor: .bottom) }
-                    }
-                }
-            }
-            if let error = voice.error {
-                Text(error).font(.caption).foregroundStyle(.orange).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-            }
-            if !voice.action.isEmpty, voice.connected {
-                Text(voice.action).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-            }
-            if voice.mode == .mac && voice.inCall && !voice.mac.transcript.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(voice.mac.transcript).font(.callout).lineLimit(4).truncationMode(.head).textSelection(.enabled)
-                    HStack {
-                        Button(L10n.pick("Заново", "Start over")) { voice.mac.discard() }
-                        Spacer()
-                        Button(L10n.pick("Отправить", "Send")) { voice.mac.send() }.buttonStyle(PanelActionStyle(prominent: true))
-                    }.disabled(voice.mac.phase == .finishing)
-                }.panelCard(padding: 10)
-            }
-            if voice.inCall {
-                HStack(spacing: 8) {
-                    Image(systemName: voice.micListening ? "mic" : (voice.mac.phase == .speaking ? "speaker.wave.2" : "mic.slash"))
+            VStack(spacing: 9) {
+                if !showingHistory {
                     Text(voice.statusLabel)
-                    Spacer()
-                    if voice.mac.phase == .speaking {
-                        Button(L10n.pick("Пропустить", "Skip")) { voice.mac.skip() }.buttonStyle(.borderless)
-                    } else if voice.mac.phase == .waiting {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        HStack(alignment: .center, spacing: 3) {
-                            ForEach(0..<8) { index in
-                                Capsule().fill(!voice.muted && voice.inputLevel > Double(index) / 8 ? PanelDesign.tint : Color.secondary.opacity(0.2))
-                                    .frame(width: 3, height: 6 + Double(index % 4) * 3)
-                            }
-                        }.accessibilityLabel(L10n.text("Уровень микрофона")).accessibilityValue("\(Int(voice.inputLevel * 100))%")
-                    }
-                }.font(.caption).foregroundStyle(.secondary).panelCard(padding: 10)
+                        .font(.system(size: 23, weight: .medium, design: .rounded)).tracking(0.15)
+                        .lineLimit(1).minimumScaleFactor(0.72)
+                        .contentTransition(.opacity)
+                }
+                if let error = voice.error {
+                    ScrollView {
+                        Text(error).foregroundStyle(orb.accent).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                    }.scrollBounceBehavior(.basedOnSize).frame(height: 75)
+                } else if !draft.isEmpty {
+                    draftControls
+                } else if voice.mode == .mac && voice.mac.phase == .speaking {
+                    interruptionControls
+                } else {
+                    Text(showingHistory ? voice.statusLabel : hint)
+                        .lineLimit(2).minimumScaleFactor(0.9).foregroundStyle(.white.opacity(0.74))
+                        .frame(maxWidth: .infinity, minHeight: 21)
+                }
+                if voice.connected && !voice.action.isEmpty {
+                    Text(voice.action).font(.system(size: 12)).foregroundStyle(orb.accent)
+                        .lineLimit(2).help(voice.action).textSelection(.enabled)
+                }
+            }.font(.system(size: 14)).multilineTextAlignment(.center).lineSpacing(2).layoutPriority(1)
+            controls.padding(.top, 19).padding(.bottom, 14)
+            Text(footer).font(.system(size: 11.5)).multilineTextAlignment(.center).lineSpacing(2)
+                .foregroundStyle(.white.opacity(0.64)).fixedSize(horizontal: false, vertical: true)
+        }
+        .foregroundStyle(.white).padding(.horizontal, 21).padding(.top, 33).padding(.bottom, 19)
+        .frame(minWidth: 350, idealWidth: 410, maxWidth: .infinity, minHeight: 440, idealHeight: 545, maxHeight: .infinity)
+        .background {
+            ZStack {
+                Color(red: 0.026, green: 0.043, blue: 0.083).opacity(opaque ? 1 : 0.93)
+                RadialGradient(colors: [orb.accent.opacity(0.105), .clear], center: UnitPoint(x: 0.43, y: 0.39),
+                               startRadius: 8, endRadius: 264)
+                LinearGradient(colors: [.white.opacity(0.055), .clear, .black.opacity(0.16)], startPoint: .topLeading, endPoint: .bottomTrailing)
+            }.allowsHitTesting(false)
+        }
+        .environment(\.colorScheme, .dark)
+        .onChange(of: voice.generation) { _, _ in if voice.phase == .connecting { history = false } }
+        .onChange(of: voice.mode) { _, _ in history = false }
+        .task(id: localVoiceKey) { localName = resolveLocalName() }
+    }
+
+    private var localVoiceKey: String {
+        let locale = app.dictation.language.locale
+        return voice.mode.rawValue + locale.identifier + (voice.speakerID(for: locale) ?? "")
+    }
+
+    private func resolveLocalName() -> String {
+        guard voice.mode == .mac else { return "" }
+        let locale = app.dictation.language.locale
+        let voiceID = voice.speakerID(for: locale)
+        let choices = VoiceChoice.mac(MacSpeechOutput.voices(for: locale), locale: locale, chosen: voiceID)
+        return choices.first(where: { $0.id == voiceID && !$0.id.isEmpty })?.name ?? choices.first?.detail ?? ""
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 7) {
+                    Image(systemName: "waveform").foregroundStyle(orb.accent).accessibilityHidden(true)
+                    Text(voice.mode.title).fontWeight(.semibold)
+                    if !speaker.isEmpty { Text(speaker).foregroundStyle(.white.opacity(0.66)) }
+                }.font(.system(size: 14)).lineLimit(1)
+                Label(context, systemImage: "bubble.left").labelStyle(.titleAndIcon)
+                    .foregroundStyle(.white.opacity(0.58)).font(.system(size: 12)).lineLimit(1)
+                    .help(context)
+            }.overlay(DesktopWindowDragArea().accessibilityHidden(true))
+            DesktopWindowDragArea().frame(minWidth: 1, maxWidth: .infinity).layoutPriority(-1).accessibilityHidden(true)
+            if let started = voice.startedAt, voice.inCall {
+                TimelineView(.periodic(from: started, by: 1)) { frame in
+                    let seconds = max(0, Int(frame.date.timeIntervalSince(started)))
+                    Text(String(format: "%02d:%02d", seconds / 60, seconds % 60))
+                        .font(.system(size: 12, weight: .medium).monospacedDigit()).foregroundStyle(.white.opacity(0.8))
+                }.fixedSize()
+            }
+            VoiceDisc("gearshape", L10n.text("Настройки голоса"), size: 31) {
+                app.showLiveVoice = false
+                app.settingsSection = .voice
+                app.openSettings()
+            }
+            VoiceDisc("chevron.down", L10n.text("Свернуть разговор"), size: 31) { app.showLiveVoice = false }
+        }.frame(height: 40)
+    }
+
+    private var draftControls: some View {
+        VStack(spacing: 10) {
+            if !showingHistory {
+                Button { history = true } label: {
+                    Text(draft).lineLimit(3).truncationMode(.head).frame(maxWidth: .infinity)
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain).help(L10n.pick("Показать всю реплику", "Show the full message"))
             }
             HStack(spacing: 12) {
-                if voice.inCall {
-                    Button { voice.toggleMute() } label: {
-                        Label(voice.muted ? L10n.text("Включить микрофон") : L10n.text("Микрофон"), systemImage: voice.muted ? "mic.slash" : "mic")
-                    }.buttonStyle(PanelActionStyle()).disabled(!voice.connected)
-                    Spacer()
-                    if let started = voice.startedAt {
-                        TimelineView(.periodic(from: started, by: 1)) { context in
-                            Text(duration(context.date.timeIntervalSince(started))).monospacedDigit().font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    Button(voice.phase == .closing ? L10n.text("Завершаю…") : L10n.text("Завершить")) { voice.stop() }
-                        .buttonStyle(PanelActionStyle(destructive: true)).disabled(voice.phase == .closing)
-                } else {
-                    Button { app.presentLiveVoice(openSettings: { openSettings() }) } label: {
-                        Label(voice.canStart(app: app) ? L10n.text("Начать разговор") : L10n.text("Настройки голоса"),
-                              systemImage: voice.canStart(app: app) ? "waveform" : "gearshape").frame(maxWidth: .infinity)
-                    }.buttonStyle(PanelActionStyle(prominent: true)).disabled(app.operationBusy)
+                Button { voice.mac.discard() } label: {
+                    Label(L10n.pick("Заново", "Start over"), systemImage: "arrow.counterclockwise")
+                        .padding(.horizontal, 15).frame(height: 32)
+                        .background(.white.opacity(0.1), in: Capsule())
                 }
-            }.controlSize(.large)
-            Text(voice.mode == .mac ? macNotice : voice.inCall
-                 ? L10n.text("Можно свернуть и продолжать говорить. «Завершить» отключает голос; рабочие задачи продолжаются.")
-                 : L10n.text("Микрофон и речь передаются OpenAI. $0,05/мин разговора + обработка команд API; отдельно от подписки ChatGPT."))
-                .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        }.padding(22).padding(.top, 14)
-            .frame(minWidth: 350, idealWidth: 410, maxWidth: .infinity, minHeight: 440, idealHeight: 545, maxHeight: .infinity)
+                Button { voice.mac.send() } label: {
+                    Label(L10n.pick("Отправить", "Send"), systemImage: "arrow.up")
+                        .padding(.horizontal, 15).frame(height: 32)
+                        .foregroundStyle(.black).background(orb.accent, in: Capsule())
+                }
+            }.buttonStyle(.plain).font(.system(size: 13, weight: .medium))
+                .disabled(voice.mac.phase == .finishing)
+        }
     }
 
-    private var macNotice: String {
-        let detail = L10n.pick("За голос платы нет. Действуют условия модели чата.", "Voice is free. The chat model’s usual rates and limits apply.")
-        guard voice.inCall else { return detail }
-        return (voice.mac.automatic ? L10n.pick("Отправка после паузы. ", "Sent after a pause. ")
-                                    : L10n.pick("Чтобы отправить реплику, нажмите «Отправить». ", "Press Send to submit your message. ")) + detail
+    private var interruptionControls: some View {
+        HStack(spacing: 10) {
+            if voice.micListening {
+                Label(L10n.pick("Можно говорить", "Speak to interrupt"), systemImage: "mic.fill")
+                    .foregroundStyle(orb.accent)
+            } else if voice.mac.armingMicrophone {
+                Label(L10n.pick("Включаю микрофон", "Starting mic"), systemImage: "mic")
+                    .foregroundStyle(.white.opacity(0.68))
+            } else {
+                Label(L10n.text("Микрофон выключен"), systemImage: "mic.slash")
+                    .foregroundStyle(.white.opacity(0.68))
+            }
+            Button { voice.mac.skip() } label: {
+                Label(L10n.pick("Перебить", "Interrupt"), systemImage: "forward.end.fill")
+                    .padding(.horizontal, 13).frame(height: 30)
+                    .background(.white.opacity(0.10), in: Capsule())
+            }.buttonStyle(.plain)
+        }.font(.system(size: 12, weight: .medium)).lineLimit(1).minimumScaleFactor(0.82)
     }
 
-    private func duration(_ seconds: TimeInterval) -> String {
-        let value = max(0, Int(seconds)); return String(format: "%d:%02d", value / 60, value % 60)
+    private var controls: some View {
+        HStack(spacing: 25) {
+            if voice.inCall {
+                let micHint = voice.muted ? L10n.text("Включить микрофон") : L10n.pick("Выключить микрофон", "Mute microphone")
+                VoiceDisc(voice.muted ? "mic.slash.fill" : "mic.fill", micHint, size: 48,
+                          color: voice.muted ? .white : nil) { voice.toggleMute() }
+                    .disabled(!voice.connected)
+                VoiceDisc("phone.down.fill", L10n.text("Завершить"), size: 59,
+                          color: Color(red: 1, green: 0.32, blue: 0.36)) { voice.stop() }
+                    .disabled(voice.phase == .closing)
+            } else {
+                let allowed = voice.canStart(app: app)
+                Button { app.presentLiveVoice { app.openSettings() } } label: {
+                    Label(allowed ? L10n.text("Начать разговор") : L10n.text("Настройки голоса"),
+                          systemImage: allowed ? "waveform" : "gearshape")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Color(red: 0.025, green: 0.05, blue: 0.09))
+                        .padding(.horizontal, 23).frame(height: 48).background(.white, in: Capsule())
+                }.buttonStyle(.plain).disabled(app.operationBusy)
+            }
+            if voice.inCall || canShowHistory {
+                let hint = showingHistory ? L10n.pick("Скрыть расшифровку", "Hide transcript") : L10n.pick("Показать расшифровку", "Show transcript")
+                VoiceDisc("text.bubble", hint, size: 48, color: showingHistory ? orb.accent : nil) {
+                    history.toggle()
+                }.disabled(!canShowHistory)
+            }
+        }.animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: voice.muted)
+    }
+
+    private var hint: String {
+        if !voice.inCall {
+            if !voice.canStart(app: app) { return L10n.pick("Проверьте настройки подключения.", "Check your connection settings.") }
+            return voice.mode == .mac
+                ? L10n.pick("Говорите с моделью выбранного чата.", "Talk to the model in your current chat.")
+                : L10n.pick("Обсудите проект или дайте задачу.", "Discuss a project or assign a task.")
+        }
+        if voice.muted { return L10n.pick("Включите микрофон, чтобы продолжить.", "Unmute to continue.") }
+        if voice.mode == .live {
+            return L10n.pick("Можно свернуть окно и продолжать разговор.", "You can minimize the window and keep talking.")
+        }
+        switch voice.mac.phase {
+        case .waiting: return L10n.pick("Микрофон на паузе. Задача идёт в чате.", "Mic paused while your task runs in chat.")
+        case .listening: return voice.mac.automatic
+            ? L10n.pick("Отправлю реплику после паузы.", "I’ll send your message after a pause.")
+            : L10n.pick("Для отправки нажмите «Отправить».", "Press Send to submit your message.")
+        default: return L10n.pick("Готовлю микрофон…", "Preparing the microphone…")
+        }
+    }
+
+    private var footer: String {
+        if voice.mode == .mac {
+            return L10n.pick("Голос Mac бесплатный. Действуют условия модели чата.",
+                             "Mac voice is free. Your chat model’s rates and limits apply.")
+        }
+        if voice.inCall {
+            return L10n.pick("Звук передаётся OpenAI. Оплата по тарифу API. После звонка задачи продолжат выполняться.",
+                             "Audio goes to OpenAI. API rates apply. Tasks keep running after the call.")
+        }
+        return L10n.text("Микрофон и речь передаются OpenAI. $0,05/мин разговора + обработка команд API; отдельно от подписки ChatGPT.")
     }
 }
 

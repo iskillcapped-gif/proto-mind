@@ -21,7 +21,7 @@ For current development guidance, see [`AGENTS.md`](AGENTS.md). The [current pri
 
 ## Native macOS Direction
 
-The current native workspace is **Native 0.78.0 / PM Remote 0.2.0 Preview**, built with SwiftUI/AppKit over the existing Python cognitive core. Models can work with PM projects, conversations, browser pages, documents and explicitly connected services. This development line is separate from the earlier submitted Build Week baseline. [Download the 0.78.0 portable beta for Apple Silicon](https://github.com/iskillcapped-gif/proto-mind/releases/tag/v0.78.0-beta).
+The current development workspace is **Native 0.79.0 / PM Remote 0.2.0 Preview**, built with SwiftUI/AppKit over the existing Python cognitive core. Models can work with PM projects, conversations, browser pages, documents and explicitly connected services. This development line is separate from the earlier submitted Build Week baseline. [Download the 0.78.0 portable beta for Apple Silicon](https://github.com/iskillcapped-gif/proto-mind/releases/tag/v0.78.0-beta).
 
 **New in 0.78.0** — switch projects and your window positions come back. Use
 the browser star to save a project bookmark, the speaker under a reply to hear
@@ -36,9 +36,16 @@ chat and reads the model’s reply. Model usage still applies. With Full Mac acc
 or an API model the default is to press **Send**. The separate GPT Live mode remains
 available. See [installation and privacy notes](INSTALL_MACOS.md).
 
+**In development (0.79.0).** Speak over a Mac voice reply to interrupt it or say
+“Stop” to end playback. Preview a Mac voice in **Settings → Voice** or select a
+GPT Live voice for the next call. The floating panel follows the conversation
+with a responsive light pattern, a text status and an optional transcript.
+
 The address bar suggests sites locally. Each file panel keeps its own project,
 folder and filter. Portable users get a sidebar **Update** offer when GitHub
-lists a newer Mac installer. The current pins are Codex 0.177.4 and Claude Code
+lists a newer Mac installer. In 0.79.0 the offer is also visible with the sidebar
+closed. When the app has already been replaced, the same control offers to restart
+after active work ends. The current pins are Codex 0.177.4 and Claude Code
 2.1.346 (SDK 0.2.193). **Persistent** appears in violet only when Codex advertises
 it for the selected model.
 

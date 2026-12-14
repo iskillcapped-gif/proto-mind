@@ -178,8 +178,10 @@ covered presentations and passive cube previews leave markers alone. The cube qu
 identifies unanswered questions from the exact live request. Unread counts and the task-running
 animation have independent state.
 
-`AppUpdateMonitor` detects a different build in the running bundle. The operator can request a
-relaunch, with confirmation if tasks are active. Its separate release check reads the public GitHub
+`AppUpdateMonitor` detects a different build in the running bundle. `UpdateOfferButton` renders the
+same offer in the sidebar and the compact toolbar. A restart requires an idle workspace, including
+calls, dictation and recording. Revalidate the bundle identity again before asking the app to quit.
+The separate release check reads the public GitHub
 feed, including betas. Only the portable edition defaults to periodic checks.
 The six-hour cache stores the check time, validated version tag and installer
 availability. Reconstruct URLs from the fixed project repository. A replacement
@@ -386,12 +388,26 @@ tests.
 
 ### Voice, dictation and iPhone
 
-`MacVoiceConversation` alternates Apple Speech and system synthesis with a normal
+`MacVoiceConversation` connects Apple Speech and system synthesis to a normal
 chat turn. Snapshot the conversation, project, account, model and access mode.
 On change, reject unsent work and suppress stale callbacks. A local Ollama or mock
 turn can run without cloud consent. Every other provider retains its consent check.
 Never reuse a running task as a new Mac voice turn. The preview-only dictation
 button remains independent of the voice auto-send preference.
+
+With interruption enabled, the Mac call owns one recognition task during playback.
+`PlaybackInputGate` applies a short in-memory look-behind only while a reply is being read.
+`PlaybackTranscript` filters likely playback and separates the user's words from a revised partial.
+Loudness alone cannot trigger a turn. On interruption, stop synthesis, keep the same recognition
+stream and honor the chat's send mode. A standalone stop is local. An ambiguous number needs review.
+Renew a completed echo-only recognition task during a long answer, with a guard against rapid restarts.
+Capture, playback and call tokens have separate lifetimes. Mute, hangup and a destination change
+must invalidate the relevant callbacks. Test speaker leakage on hardware as well as with fixtures.
+
+`VoiceChoices` lists installed macOS voices per dictation language and the built-in GPT Live voices.
+Only Mac previews go through `ResponseReader`. The Live selection is frozen at session start.
+The two modes share `FloatingVoiceView`, `VoiceControls` and `VoiceOrb`. Meter updates go to
+`VoiceLevels` so the entire call window does not redraw on every audio buffer.
 
 `LiveVoiceModel`, `LiveVoiceTransport` and `LiveVoiceAudio` own the explicit GPT Live API call.
 `LiveVoiceProtocol` validates completed Responses function items. `LiveVoiceTools` routes commands

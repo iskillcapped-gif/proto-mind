@@ -109,11 +109,18 @@ no account, API key or pre-generated answer.
   ordinary chats and waits for **Send** with Full Mac access or API models.
   Switching chats ends Mac voice. Ending voice leaves accepted tasks running.
   The composer microphone still dictates a draft that you send yourself.
+  In the 0.79.0 development build, select an installed voice and use **Preview
+  voice** to hear it. PM remembers the choice for each dictation language.
+  **Interrupt by speaking** keeps the microphone on during replies. Start your
+  correction while PM is speaking or say “Stop” to end playback without sending
+  another message. You can also interrupt with the button. If the speakers are
+  picked up by the microphone, try headphones or turn off **Interrupt by speaking**.
 - **GPT Live.** Choose this mode in **Settings → Voice** for OpenAI’s real-time
   conversation and task controls. Audio is sent to OpenAI. This requires your
   own API key and is billed separately from ChatGPT. Existing profiles with a
   saved voice key keep this mode until you choose another one. Opening settings
-  does not start the microphone.
+  does not start the microphone. In 0.79.0, choose the speaker before starting
+  the next call. Browsing the list does not start a paid session.
 - **Mac access:** use the access selector in the composer. Chat-only is the
   default. Full access allows operations on this Mac, including outside a
   selected project, and can be remembered when you explicitly choose it.
@@ -156,6 +163,11 @@ Turn this off in **Settings → Advanced**. The sidebar **Update** button opens
 the release details when a newer Mac DMG is available. Download it, finish
 running tasks, quit PM and replace the copy in Applications. An older release
 needs one manual installation to gain this feature.
+
+In the 0.79.0 development build, **Update** shows the version and the next
+action. With the sidebar closed, look in the chat toolbar. If PM detects a new
+copy at its running location, it offers **Restart**. Finish active tasks, calls,
+dictation and recordings first. PM never replaces the application automatically.
 
 Use Settings → Data and backups to create a private backup before an update.
 Recovery currently requires the same profile paths; automatic migration to a

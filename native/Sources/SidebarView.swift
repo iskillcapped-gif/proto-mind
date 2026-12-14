@@ -48,7 +48,7 @@ struct SidebarView: View {
                     .background {
                         Button("") { searchVisible = true; searchFocused = true }.keyboardShortcut("f", modifiers: [.command, .shift]).hidden().accessibilityHidden(true)
                     }
-                PublishedUpdateButton(app: model, monitor: model.appUpdate)
+                UpdateOfferButton(app: model, monitor: model.appUpdate)
                     .disabled(presentationLocked)
                 Button { model.newSidebarConversation() } label: {
                     HStack {

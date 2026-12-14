@@ -11,6 +11,7 @@ final class ResponseReader: ObservableObject {
     }
     @Published private(set) var current: Target?
     @Published private(set) var issue: String?
+    @Published private(set) var previewing = false
     private let output: MacVoiceSpeaking
     private var token = UUID()
     private var parts: [String] = []
@@ -63,9 +64,36 @@ final class ResponseReader: ObservableObject {
         let body = MacVoiceConversation.readingText(text)
         parts = Self.segments(body)
         locale = Self.language(body, fallback: app.dictation.language.locale)
-        speaker = app.liveVoice.voiceIdentifier
+        speaker = app.liveVoice.speakerID(for: locale)
         current = target
         advance()
+    }
+
+    /// Audition the exact local voice without creating a message or opening the microphone.
+    func preview(app: AppModel) {
+        let wasPreviewing = previewing
+        stop()
+        guard !wasPreviewing, !app.liveVoice.inCall, !app.dictation.active, !app.showMe.capturingAudio else { return }
+        let id = UUID()
+        token = id
+        let language = app.dictation.language.locale
+        let text: String
+        switch language.language.languageCode?.identifier {
+        case "ru": text = "Привет! Я на связи. С чего начнём?"
+        case "uk": text = "Привіт! Я на зв’язку. З чого почнемо?"
+        default: text = "Hi, I'm here. Where should we start?"
+        }
+        previewing = true
+        do {
+            try output.speak(text, locale: language, identifier: app.liveVoice.speakerID(for: language)) { [weak self] in
+                guard let self, self.token == id else { return }
+                self.previewing = false
+            }
+        } catch { stop(); issue = error.localizedDescription }
+    }
+
+    func stopPreview() {
+        if previewing { stop() }
     }
 
     private func advance() {
@@ -87,7 +115,7 @@ final class ResponseReader: ObservableObject {
 
     func stop() {
         token = UUID()
-        if current != nil { current = nil; output.stop() }
+        if current != nil || previewing { current = nil; previewing = false; output.stop() }
         parts = []
         index = 0
         if issue != nil { issue = nil }

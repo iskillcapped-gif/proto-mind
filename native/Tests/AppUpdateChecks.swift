@@ -30,6 +30,10 @@ extension NativeChecks {
         for _ in 0..<50 where automatic.offeredRelease == nil { try await Task.sleep(for: .milliseconds(5)) }
         try check(requests == 1 && automatic.offeredRelease == newer && !automatic.available,
                   "Portable builds check once on launch and offer a download without a restart")
+        try check(automatic.offer == .download(newer), "The visible update action names the available DMG")
+        await automatic.checkPublished { throw URLError(.notConnectedToInternet) }
+        try check(automatic.published == .failed && automatic.offer == .download(newer),
+                  "An offline refresh does not turn an existing installer into a restart or a dead end")
         let cached = AppUpdateMonitor(bundle: bundle, stateDirectory: root, defaults: defaults, automaticDefault: true) {
             requests += 1
             return nil
@@ -52,7 +56,7 @@ extension NativeChecks {
                           PublishedAppRelease(tag: "v0.9.0", hasInstaller: true),
                           PublishedAppRelease(tag: "v2.0.0-beta", hasInstaller: false)] {
             await disabled.checkPublished { candidate }
-            try check(disabled.offeredRelease == nil, "No download button for an older, equal or assetless release")
+            try check(disabled.offeredRelease == nil && disabled.offer == nil, "No download button for an older, equal or assetless release")
         }
         try check(PublishedAppRelease(tag: "v9.1.2-beta/foo", hasInstaller: true) == nil &&
                   PublishedAppRelease(tag: "v9.1.2-beta\n", hasInstaller: true) == nil,
@@ -69,12 +73,14 @@ extension NativeChecks {
         try install(version: "1.0", number: "1", binary: "rebuilt")
         monitor.check()
         try check(monitor.available && monitor.installed?.number == "1", "A swapped executable of the same version is an installed update")
+        try check(monitor.offer == monitor.installed.map(AppUpdateMonitor.Offer.restart),
+                  "The same visible update action offers a restart for a replacement on disk")
         try install(version: "1.1", number: "2", binary: "newer")
         monitor.check()
         try check(monitor.installed?.version == "1.1" && monitor.installed?.number == "2", "The update names the installed version")
         let current = AppUpdateMonitor(bundle: bundle)
         current.check()
-        try check(!current.available, "After a restart the same build is current again")
+        try check(!current.available && current.offer == nil, "After a restart the same build is current again")
         try Data("not a property list".utf8).write(to: contents.appendingPathComponent("Info.plist"))
         current.check()
         try check(!current.available, "A bundle caught mid-swap is not reported as an update")

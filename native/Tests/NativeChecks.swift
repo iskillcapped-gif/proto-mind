@@ -374,6 +374,9 @@ struct NativeChecks {
     @MainActor
     static func modelMenuLayout(root: URL) throws {
         try check(SettingsDestination.matches("English").contains(.page(.appearance)) &&
+                  SettingsDestination.matches("перебивать голосом") == [.page(.voice)] &&
+                  SettingsDestination.matches("voice preview") == [.page(.voice)] &&
+                  SettingsDestination.matches("Обновить") == [.page(.advanced)] &&
                   SettingsDestination.matches("русский").contains(.page(.appearance)) &&
                   SettingsDestination.matches("TELEGRAM  бот") == [.connection(.telegramBot)] &&
                   SettingsDestination.matches("  ").count == NativeSettingsSection.allCases.count &&

@@ -10,6 +10,7 @@ struct WorkspaceView: View {
     @ObservedObject var desktop: DesktopPresentation
     private func openSettings() { model.openSettings() }
     @State private var libraryExpanded = false
+    @State private var columns: NavigationSplitViewVisibility = .automatic
 
     init(model: AppModel) {
         self.model = model
@@ -97,7 +98,7 @@ struct WorkspaceView: View {
     }
 
     private var regularWorkspace: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columns) {
             SidebarView(model: model, libraryExpanded: $libraryExpanded, openSettings: { openSettings() })
                 .navigationSplitViewColumnWidth(min: 225, ideal: 280, max: 340)
         } detail: {
@@ -130,6 +131,9 @@ struct WorkspaceView: View {
                 }
                 ToolbarItem(placement: .primaryAction) {
                     HStack(spacing: 8) {
+                        if columns == .detailOnly {
+                            UpdateOfferButton(app: model, monitor: model.appUpdate, compact: true)
+                        }
                         Button { model.openWorkSessions() } label: { Image(systemName: "clock.arrow.circlepath") }
                             .accessibilityLabel(L10n.text("Журнал работы"))
                             .help(L10n.text("Журнал работы и ручное продолжение"))

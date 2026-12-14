@@ -92,6 +92,20 @@ struct FloatingWelcomeView: View {
     }
 }
 
+private struct VoiceCubeEmblem: View {
+    @ObservedObject var levels: VoiceLevels
+    let connected: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let level = max(levels.input, levels.output)
+        CubeEmblem().frame(width: 51, height: 60)
+            .shadow(color: Color.teal.opacity(connected ? 0.16 + level * 0.5 : 0.1), radius: 8)
+            .scaleEffect(reduceMotion ? 1 : 1 + level * 0.045)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: level)
+    }
+}
+
 struct DesktopCoreView: View {
     @ObservedObject var app: AppModel
     @ObservedObject var voice: LiveVoiceModel
@@ -100,7 +114,6 @@ struct DesktopCoreView: View {
 
     private var working: Bool { app.executions.values.contains { $0.running } }
     private var active: Bool { working || voice.inCall }
-    private var voiceLevel: Double { max(voice.inputLevel, voice.outputLevel) }
     var body: some View {
         HStack(spacing: 4) {
             // Small controls; their groups keep the former slots, so the cube itself never moves.
@@ -139,10 +152,7 @@ struct DesktopCoreView: View {
                             .frame(width: 72, height: 72).rotationEffect(.degrees(angle))
                     }
                 }
-                CubeEmblem().frame(width: 51, height: 60)
-                    .shadow(color: Color.teal.opacity(voice.connected ? 0.16 + voiceLevel * 0.5 : 0.1), radius: 8)
-                    .scaleEffect(reduceMotion ? 1 : 1 + voiceLevel * 0.045)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: voiceLevel)
+                VoiceCubeEmblem(levels: voice.levels, connected: voice.connected)
                 if voice.inCall {
                     Circle().fill(voice.micListening ? Color.teal : .secondary)
                         .frame(width: 5, height: 5).offset(x: 25, y: 26)

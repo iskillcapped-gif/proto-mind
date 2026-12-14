@@ -33,6 +33,7 @@ final class DictationSpeech: DictationRecognizing {
     var onLevel: ((Double) -> Void)?
     var onFailure: ((String) -> Void)?
     private let audio: DictationAudioSource
+    private let replyGate: PlaybackInputGate?
     private var recognizer: SFSpeechRecognizer?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
@@ -42,7 +43,10 @@ final class DictationSpeech: DictationRecognizing {
     private var monitor: Task<Void, Never>?
     private var receivingAudio = false
 
-    init(audio: DictationAudioSource? = nil) { self.audio = audio ?? LiveVoiceAudio() }
+    init(audio: DictationAudioSource? = nil, replyGate: PlaybackInputGate? = nil) {
+        self.audio = audio ?? LiveVoiceAudio()
+        self.replyGate = replyGate
+    }
 
     func start(locale: Locale) async throws {
         cancel()
@@ -67,13 +71,23 @@ final class DictationSpeech: DictationRecognizing {
         request.shouldReportPartialResults = true
         request.taskHint = .dictation
         request.addsPunctuation = true
+        if replyGate?.active == true {
+            switch locale.language.languageCode?.identifier {
+            case "ru": request.contextualStrings = ["Стоп", "Подожди", "Погоди", "Пауза", "Секунду"]
+            case "uk": request.contextualStrings = ["Стоп", "Зачекай", "Почекай", "Пауза"]
+            case "en": request.contextualStrings = ["Stop", "Wait", "Pause", "Hold on"]
+            default: break
+            }
+        }
         request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
         self.request = request; self.recognizer = recognizer; receivingAudio = true
         audio.onPCM = { [weak self] data in
             guard let self, self.generation == token, self.receivingAudio else { return }
-            guard let buffer = Self.pcmBuffer(data) else { return }
-            self.onLevel?(LiveVoiceSignal.level(data))
-            self.request?.append(buffer)
+            let level = LiveVoiceSignal.level(data)
+            self.onLevel?(level)
+            if let replyGate = self.replyGate {
+                replyGate.feed(data, level: level) { self.append($0) }
+            } else { self.append(data) }
         }
         audio.onFailure = { [weak self] message in
             guard let self, self.generation == token else { return }
@@ -123,6 +137,10 @@ final class DictationSpeech: DictationRecognizing {
                 }
             }
         }
+    }
+
+    private func append(_ data: Data) {
+        if let buffer = Self.pcmBuffer(data) { request?.append(buffer) }
     }
 
     func finish() {
