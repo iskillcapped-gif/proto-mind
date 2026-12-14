@@ -133,8 +133,11 @@ enum VoiceOrbField {
         let strength = 0.12 + energy * 0.145
 
         // A slow twist carries the sound wave around both sides of the sphere.
-        for row in 0...48 {
-            let f = Double(row) / 48
+        // The cube is only ~75 pt wide. Dense additive lines would wash it out.
+        let compact = length < 140
+        let lastRow = compact ? 18 : 48
+        for row in 0...lastRow {
+            let f = Double(row) / Double(lastRow)
             let latitude = (f - 0.5) * 3.05
             let y = sin(latitude), r = cos(latitude)
             let tint = f < 0.5 ? north.toward(middle, f * 2) : middle.toward(south, f * 2 - 1)
@@ -143,6 +146,7 @@ enum VoiceOrbField {
             var last: CGPoint?
             var wasFront = false
             for (column, sample) in circle.enumerated() {
+                if compact && column % 3 != 0 { continue }
                 let (angle, c, s) = sample
                 let wave = sin(3 * angle + y * 3.8 - t * 2.2)
                 let warp = cos(2 * angle - y * 4.6 + t * 1.8)
@@ -178,7 +182,7 @@ enum VoiceOrbField {
         }
 
         // Stable seeds keep the specks moving continuously instead of flickering.
-        for star in dust {
+        for star in dust.prefix(compact ? 44 : dust.count) {
             let angle = star.angle + t * (0.12 + 0.13 * star.brightness)
             let radius = star.radius + 0.09 * sin(3 * angle + t) + energy * 0.07
             let x = cos(angle) * radius, y = sin(angle) * radius

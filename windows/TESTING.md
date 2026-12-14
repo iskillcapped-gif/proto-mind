@@ -90,7 +90,11 @@ the Windows implementation. The second uses the actual Swift PM Remote client
 code against a temporary loopback endpoint. It does not establish that an
 iPhone and a user's Tailscale route are configured correctly.
 
-## Before an external beta
+## Remaining checks on a personal PC
+
+The Windows x64 preview publishes the hosted test coverage separately from
+the following manual checks. A hosted Windows Server run cannot establish
+microphone quality, real account access or Windows 11 hardware compatibility.
 
 1. Install under a standard Windows 11 account with 125% and 150% display
    scaling. Check touchpad dragging, screen edges, the system tray, restoring
@@ -109,5 +113,5 @@ iPhone and a user's Tailscale route are configured correctly.
    the PC. Verify the optional Telegram and GitHub integrations using test
    accounts without private projects or conversations.
 6. Test a real version-to-version upgrade with a prior installer and a test
-   profile. The automated reinstall check uses the same version. Check the
-   signed installer and public package metadata before announcing availability.
+   profile. The automated reinstall check uses the same version. Compare
+   the public digest with the downloaded installer. This preview is unsigned.

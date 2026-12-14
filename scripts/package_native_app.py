@@ -81,7 +81,7 @@ def source_inventory(root: Path) -> list[Path]:
         allowed = (path.parent in {PurePosixPath("proto_mind"), PurePosixPath("proto_mind/reasoners")}
                    and path.suffix == ".py") or (
             path.parent == PurePosixPath("proto_mind/persona") and path.suffix == ".json") or raw in {
-                "proto_mind/starter_skills.json", "scripts/native_github_cli.py"}
+                "proto_mind/starter_skills.json", "proto_mind/voice_samples.json", "scripts/native_github_cli.py"}
         if allowed:
             source = root / raw
             if source.is_symlink() or not source.is_file():

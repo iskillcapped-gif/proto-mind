@@ -4,6 +4,13 @@ Decision date: 2026-08-31. This is post-contest work for the operator's personal
 
 For the current priority map, see [Current Direction](PROTO_MIND_EVOLUTION_ROADMAP.md). This file preserves release contracts and historical evidence; a limitation or proposal in an older section is scoped to that release.
 
+## Voice in the cube — Native 0.79.1 (148)
+
+- An active call borrows the cube when minimized. Restore, mute and end remain accessible while folded. A temporary orb in normal mode leaves the main workspace untouched. A connection failure brings the panel back.
+- Both modes can start, inspect and stop tasks. Mac voice accepts corrections to the running task in the current chat when it supports updates. A late correction cannot silently start another turn. “Stop” during playback ends speech. “Stop the task” requests task cancellation.
+- **Settings → Voice** can preview individual system voices and play available public OpenAI recordings. Other GPT Live examples require a separately confirmed API call. A fixed greeting and digital silence keep the demo separate from the microphone, chats and project tools.
+- [Windows x64](windows/README.md) is a separate early preview with the shared engine and a per-user installer. Hosted Windows checks do not cover a personal PC or a live billed conversation.
+
 ## Voice and updates — Native 0.79.0 (147), local development
 
 - The standalone voice panel shows listening, waiting, speaking and muted states through motion, color and text. Transcript and call controls remain accessible with Reduce Motion.

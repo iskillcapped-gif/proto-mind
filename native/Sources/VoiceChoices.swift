@@ -80,6 +80,11 @@ struct VoiceChoice: Identifiable {
 struct VoiceChoicePicker: View {
     let choices: [VoiceChoice]
     let selected: String
+    let playing: String?
+    var loading = false
+    var disabled = false
+    var needsAPI: (String) -> Bool = { _ in false }
+    let audition: (String) -> Void
     let choose: (String) -> Void
     @State private var expanded = false
     @State private var query = ""
@@ -95,24 +100,27 @@ struct VoiceChoicePicker: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
             if let current = choices.first(where: { $0.id == selected }) ?? choices.first {
-                Button {
-                    expanded.toggle()
-                    query = ""
-                } label: {
-                    HStack(spacing: 11) {
-                        PanelIcon(name: "waveform", size: 34)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(current.name).font(.system(size: 14, weight: .semibold))
-                            Text(current.detail).font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 4)
-                        Text(L10n.pick("Голос", "Voice")).foregroundStyle(.secondary)
-                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                    }.padding(.vertical, 3).contentShape(Rectangle())
-                }.buttonStyle(.plain)
-                    .accessibilityLabel(L10n.pick("Выбор голоса", "Choose voice"))
-                    .accessibilityValue(current.name + ", " + current.detail)
+                HStack(spacing: 8) {
+                    Button {
+                        expanded.toggle()
+                        query = ""
+                    } label: {
+                        HStack(spacing: 11) {
+                            PanelIcon(name: "waveform", size: 34)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(current.name).font(.system(size: 14, weight: .semibold))
+                                Text(current.detail).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 4)
+                            Text(L10n.pick("Голос", "Voice")).foregroundStyle(.secondary)
+                            Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                        }.padding(.vertical, 3).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                        .accessibilityLabel(L10n.pick("Выбор голоса", "Choose voice"))
+                        .accessibilityValue(current.name + ", " + current.detail)
+                    listen(current)
+                }
             }
             if expanded {
                 if choices.count > 8 {
@@ -120,29 +128,56 @@ struct VoiceChoicePicker: View {
                         .textFieldStyle(.roundedBorder)
                 }
                 if results.isEmpty { Text(L10n.pick("Голос не найден", "No voices found")).foregroundStyle(.secondary) }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 144), spacing: 7)], spacing: 7) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 169), spacing: 7)], spacing: 7) {
                     ForEach(results) { choice in
                         let active = choice.id == selected
-                        Button {
-                            choose(choice.id)
-                            expanded = false
-                            query = ""
-                        } label: {
-                            HStack(spacing: 4) {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(choice.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
-                                    Text(choice.detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
-                                }
-                                Spacer(minLength: 1)
-                                if active { Image(systemName: "checkmark.circle.fill").foregroundStyle(PanelDesign.tint) }
-                            }.padding(.horizontal, 9).frame(height: 46)
-                                .background(active ? PanelDesign.tint.opacity(0.14) : PanelDesign.fill, in: RoundedRectangle(cornerRadius: 9))
-                                .contentShape(Rectangle())
-                        }.buttonStyle(.plain).help(choice.name + " · " + choice.detail)
-                            .accessibilityAddTraits(active ? .isSelected : [])
+                        HStack(spacing: 4) {
+                            Button {
+                                choose(choice.id)
+                                expanded = false
+                                query = ""
+                            } label: {
+                                HStack(spacing: 4) {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(choice.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                                        Text(choice.detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                                    }
+                                    Spacer(minLength: 1)
+                                    if active { Image(systemName: "checkmark.circle.fill").foregroundStyle(PanelDesign.tint) }
+                                }.padding(.leading, 9).frame(height: 48).contentShape(Rectangle())
+                            }.buttonStyle(.plain).help(choice.name + " · " + choice.detail)
+                                .accessibilityAddTraits(active ? .isSelected : [])
+                            listen(choice).padding(.trailing, 6)
+                        }.background(active ? PanelDesign.tint.opacity(0.14) : PanelDesign.fill, in: RoundedRectangle(cornerRadius: 9))
                     }
                 }
             }
         }.padding(.vertical, 2)
+    }
+
+    private func listen(_ choice: VoiceChoice) -> some View {
+        let active = playing == choice.id
+        let paid = needsAPI(choice.id)
+        let hint = active ? L10n.pick("Остановить пример", "Stop preview") :
+            paid ? L10n.pick("Создать платный пример через API", "Generate a paid API preview") :
+            L10n.pick("Прослушать голос", "Preview voice")
+        return Button { audition(choice.id) } label: {
+            VStack(spacing: 1) {
+                if active && loading {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: active ? "stop.fill" : "play.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                if paid && !active { Text("API").font(.system(size: 8, weight: .bold)) }
+            }
+            .foregroundStyle(active ? .white : PanelDesign.tint)
+            .frame(width: 32, height: 32)
+            .background(PanelDesign.tint.opacity(active ? 0.92 : 0.13), in: Circle())
+            .contentShape(Rectangle())
+        }.buttonStyle(.nativeHover(minSize: 32, cornerRadius: 16))
+            .disabled(disabled && !active)
+            .help(hint + " · " + choice.name)
+            .accessibilityLabel(hint + " · " + choice.name)
     }
 }

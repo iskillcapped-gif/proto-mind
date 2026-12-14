@@ -65,9 +65,11 @@ def draw(p, rect, phase, elapsed, energy):
     roll = -0.4 + 0.24 * cos(t * 0.61)
     cr, sr, cs, ss = cos(roll), sin(roll), cos(slope), sin(slope)
     strength = 0.12 + energy * 0.145
-    circle = [(a, co, si, sin(a + t * 1.2) * 0.17) for a, co, si in CIRCLE]
-    for row in range(39):
-        f = row / 38
+    compact = scale < 50
+    circle = [(a, co, si, sin(a + t * 1.2) * 0.17) for a, co, si in (CIRCLE[::2] if compact else CIRCLE)]
+    rows = 16 if compact else 38
+    for row in range(rows + 1):
+        f = row / rows
         lat = (f - 0.5) * 3.05
         y, r = sin(lat), cos(lat)
         col = tint(top, mid, f * 2) if f < 0.5 else tint(mid, low, f * 2 - 1)
@@ -105,7 +107,7 @@ def draw(p, rect, phase, elapsed, energy):
         p.strokePath(front, QPen(light(col, (0.52 + 0.4 * bright) * dim), 0.72 + 0.35 * bright))
         if row % 2 == 0:
             p.strokePath(front, QPen(light(col, dim * (0.04 + 0.104 * bright)), 4.8))
-    for a, r, b in DUST:
+    for a, r, b in DUST[:42] if compact else DUST:
         a += t * (0.12 + 0.13 * b)
         r += 0.09 * sin(3 * a + t) + energy * 0.07
         if r > 1.54:

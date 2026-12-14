@@ -109,7 +109,7 @@ no account, API key or pre-generated answer.
   ordinary chats and waits for **Send** with Full Mac access or API models.
   Switching chats ends Mac voice. Ending voice leaves accepted tasks running.
   The composer microphone still dictates a draft that you send yourself.
-  In the 0.79.0 development build, select an installed voice and use **Preview
+  Select an installed voice and use **Preview
   voice** to hear it. PM remembers the choice for each dictation language.
   **Interrupt by speaking** keeps the microphone on during replies. Start your
   correction while PM is speaking or say “Stop” to end playback without sending
@@ -119,8 +119,20 @@ no account, API key or pre-generated answer.
   conversation and task controls. Audio is sent to OpenAI. This requires your
   own API key and is billed separately from ChatGPT. Existing profiles with a
   saved voice key keep this mode until you choose another one. Opening settings
-  does not start the microphone. In 0.79.0, choose the speaker before starting
-  the next call. Browsing the list does not start a paid session.
+  does not start the microphone. Choose the speaker before the next call.
+  Use the play button to hear an available OpenAI recording. Other speakers
+  show an API label and require confirmation to generate a paid sample. The
+  short greeting uses no microphone or chat data. Replay a generated sample
+  from memory during this app session without another request.
+- **Manage a task by voice.** With Mac voice, say “Task status” or “Stop the
+  task” in the current chat. Give a correction while a supported Codex or
+  Claude task is taking updates. The chat’s access and send rules still
+  apply. With GPT Live, ask for a project, a task or its status in your own
+  words. Check the chat for delivery and results.
+- **Fold the conversation.** Minimize the voice window to show the animated
+  orb where the cube lives. Use its three buttons to reopen the call, mute
+  the microphone or hang up. A normal workspace remains open. If the cube
+  was already visible it returns when you expand or end the call.
 - **Mac access:** use the access selector in the composer. Chat-only is the
   default. Full access allows operations on this Mac, including outside a
   selected project, and can be remembered when you explicitly choose it.
@@ -131,7 +143,7 @@ no account, API key or pre-generated answer.
   the conversation. API/local routes do not inherit those screen tools.
 - **Claude:** uses the unmodified Claude Code sign-in and the account's available
   models and usage limits. PM supports one Claude login; multiple ChatGPT
-  accounts remain independent. See [Claude setup](https://github.com/iskillcapped-gif/proto-mind/blob/v0.78.0-beta/CLAUDE_CONNECTION.md).
+  accounts remain independent. See [Claude setup](https://github.com/iskillcapped-gif/proto-mind/blob/v0.79.1-beta/CLAUDE_CONNECTION.md).
 - **Connected tools:** add your own MCP connections in Settings → Connections.
   Enabled services can perform actions on your behalf in authorized tasks.
 - **Saved attachments:** Library → Images / Files keeps copies of sent pictures,
@@ -140,7 +152,7 @@ no account, API key or pre-generated answer.
 - **iPhone preview:** the optional PM Remote connection starts off. PM Remote 0.2.0 supports replies to active questions in shared chats. The separate
   iOS project needs Xcode installation and private Tailscale pairing; no iPhone
   app is included in this DMG or published on the App Store. Physical-phone
-  verification is still pending. See [PM Remote setup](https://github.com/iskillcapped-gif/proto-mind/blob/v0.78.0-beta/ios/README.md).
+  verification is still pending. See [PM Remote setup](https://github.com/iskillcapped-gif/proto-mind/blob/v0.79.1-beta/ios/README.md).
 - **GitHub:** connect your own account in Settings → Connections. GitHub CLI
   (`gh`) is currently a separate prerequisite; follow the connection screen.
 - **Local models:** install and run Ollama separately, then select it in
@@ -164,7 +176,7 @@ the release details when a newer Mac DMG is available. Download it, finish
 running tasks, quit PM and replace the copy in Applications. An older release
 needs one manual installation to gain this feature.
 
-In the 0.79.0 development build, **Update** shows the version and the next
+**Update** shows the version and the next
 action. With the sidebar closed, look in the chat toolbar. If PM detects a new
 copy at its running location, it offers **Restart**. Finish active tasks, calls,
 dictation and recordings first. PM never replaces the application automatically.

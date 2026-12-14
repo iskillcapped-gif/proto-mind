@@ -10,6 +10,28 @@ extension NativeChecks {
 
     @MainActor
     static func liveVoiceContracts(root: URL) throws {
+        let sources = PublicVoiceSamples.load(from: URL(fileURLWithPath: FileManager.default.currentDirectoryPath))
+        try check(sources.count == 15 && sources["ripple"]?.pathExtension == "wav" && sources["nira"]?.pathExtension == "mp3",
+                  "The packaged sample index contains the expected public GPT Live examples")
+        for voice in LiveSpeaker.allCases {
+            let item = VoiceSampleRequest(voice, locale: Locale(identifier: "uk-UA"))
+            let sample = item.start["session"]
+            try check(sample["audio"]["output"]["voice"].text == voice.rawValue && sample["store"] == .bool(false)
+                      && sample["delegation"].isNull && sample["tools"].isNull
+                      && sample["input"].items.first?["role"].text == "developer"
+                      && sample["input"].items.first?["content"].items.first?["text"].text.contains("Привіт") == true,
+                      "Generated preview of \(voice.name) is scoped to the selected voice and one fixed phrase")
+        }
+        let silent = Data(base64Encoded: VoiceSampleRequest.silence["audio"].text)!
+        var audio = VoiceSampleBuffer()
+        try audio.push(silent)
+        try check(silent == Data(count: 2400) && audio.wave() == nil, "Demo clocks use silence and ignore empty output")
+        try audio.push(Data(repeating: 14, count: 12000))
+        for _ in 0..<11 { try audio.push(silent) }
+        let sample = try AVAudioPlayer(data: audio.wave()!)
+        try check(audio.full && abs(sample.duration - 0.8) < 0.01, "The bounded sample buffer produces valid local 24 kHz audio")
+        try audio.push(Data(repeating: 13, count: 600000))
+        try check(audio.wave()?.count == 240044, "A long server reply never exceeds five seconds of PCM")
         let start = LiveVoiceProtocol.start(context: "Selected: fixture")
         try check(start["type"] == .string("session.start") && start["session"]["model"] == .string("gpt-live-1")
                   && start["session"]["store"] == .bool(false), "Live uses its own protocol and disables remote session storage")
@@ -74,6 +96,12 @@ extension NativeChecks {
             try check(rejected, "Live rejects an unknown tool, extra field, invalid ID or invalid argument type: \(name)")
         }
         let app = AppModel(configuration: LaunchConfiguration(projectRoot: root, python: root, stateDirectory: root.appendingPathComponent("voice-defaults")))
+        let audition = app.responseReader.livePreview
+        let paid = VoiceSampleRequest(.marin, locale: Locale(identifier: "en-US"))
+        audition.play(paid, app: app)
+        try check(audition.current == nil && !audition.loading && !app.liveVoice.inCall, "No sample session without explicit cost confirmation")
+        audition.play(paid, app: app, confirmed: true)
+        try check(audition.current == nil && audition.issue != nil && !app.cloudConsent, "Missing credentials and consent do not fall back to a different speaker")
         defer { app.shutdown() }
         try check(!app.liveVoice.inCall && app.liveVoice.captions.isEmpty && !app.liveVoice.hasKey,
                   "Launching an isolated app never activates the microphone or imports a real API key")
@@ -99,7 +127,7 @@ extension NativeChecks {
         defer { app.shutdown() }
         await app.start(); app.setProvider("codex"); app.cloudConsent = true; app.setAutoSkillsEnabled(false)
         app.requestAgentAccess(); await app.confirmAgentAccess()
-        let a = app.selectedID!, session = UUID()
+        let a = app.selectedID!, session = app.liveVoice.generation
         app.setComposer("Несвязанный черновик A")
         let file: JSONValue = .object(["path": .string("draft-only.txt"), "sha256": .string(String(repeating: "0", count: 64)),
                                       "included_chars": .number(4), "truncated": .bool(false)])
@@ -121,6 +149,10 @@ extension NativeChecks {
         let status = try await app.executeLiveVoiceCall(voiceCall("task_status", ["conversation_id": .string(a.uuidString)]), session: session)
         try check(status["status"] == .string("running"), "Voice reports the actual running state of a background task")
         app.liveVoice.shutdown()
+        do {
+            _ = try await app.executeLiveVoiceCall(voiceCall("stop_task", ["conversation_id": .string(a.uuidString)]), session: session)
+            try check(false, "A delayed stop from a closed voice session cannot reach the task")
+        } catch is CancellationError {}
         try check(app.isRunning(a), "Hanging up the voice channel leaves the working task running")
         try Data().write(to: stateDirectory.appendingPathComponent("finish-steering-" + a.uuidString.lowercased()))
         try await awaitVoiceCondition { !app.isRunning(a) }
@@ -135,6 +167,15 @@ extension NativeChecks {
         defer { restart.shutdown() }
         try check(restart.conversations == app.conversations && !restart.liveVoice.inCall,
                   "Voice task history survives restart without automatically opening a paid call")
+        let nextSession = app.liveVoice.generation
+        let task = ["conversation_id": JSONValue.string(b.uuidString)]
+        _ = try await app.executeLiveVoiceCall(voiceCall("send_task_message", task.merging(["text": .string("Test stop B")]) { $1 }), session: nextSession)
+        try await awaitVoiceCondition { app.executions[b]?.updateTarget != nil }
+        let cancel = try await app.executeLiveVoiceCall(voiceCall("stop_task", task), session: nextSession)
+        try check(cancel["status"].text == "cancellation_requested", "Live voice requests cancellation for the exact running task")
+        try await awaitVoiceCondition { !app.isRunning(b) }
+        try check(app.composer == "Черновик B" && !app.isRunning(a), "A voice cancellation leaves previous results and the typed draft alone")
+        try await localTaskCommands(project: project, python: python, root: root)
     }
 
     @MainActor

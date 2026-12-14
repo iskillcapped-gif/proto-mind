@@ -303,6 +303,7 @@ class MediaPreview(Sheet):
     def capture(self):
         from windows.recording import Capture
 
+        self.host.stop_samples()
         d = Capture(self)
         d.recorded.connect(lambda path: self.probe(Path(path)))
         d.show()

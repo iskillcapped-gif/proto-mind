@@ -60,6 +60,7 @@ final class DesktopPresentation: ObservableObject {
     @Published private(set) var chatTransparency: Double
     @Published private(set) var sidebarTransparency: Double
     @Published private(set) var coreHovered = false
+    @Published private(set) var voiceFolded = false
     private(set) weak var window: NSWindow?
     private(set) var regularWorkspaceVisible = true
     private var regularContentRect: NSRect?
@@ -144,7 +145,7 @@ final class DesktopPresentation: ObservableObject {
 
     func openVoice() { app?.presentLiveVoice(openSettings: openSettings) }
     func updateCoreHover(_ inside: Bool) {
-        guard enabled else { return }
+        guard enabled || voiceFolded else { return }
         guard coreHovered != inside else { return }
         coreHovered = inside
         if !inside { hoverSuppressed = false }
@@ -246,17 +247,48 @@ final class DesktopPresentation: ObservableObject {
     }
 
     func toggleWorkspace() {
+        guard enabled else {
+            if voiceFolded { openVoice() }
+            return
+        }
         if expanded && !previewing { collapse() }
         else { expand() }
     }
 
+    // Folding borrows the cube, including its last position, without changing
+    // workspace mode or the lifetime of either voice backend.
+    func voiceDidEnd(app: AppModel, failed: Bool) {
+        guard voiceFolded else { return }
+        releaseVoiceCore()
+        if failed { app.showLiveVoice = true }
+    }
+
+    private func releaseVoiceCore() {
+        guard voiceFolded else { return }
+        voiceFolded = false
+        if !enabled {
+            corePanel?.orderOut(nil)
+            coreHovered = false
+            hoverSuppressed = false
+        }
+    }
+
     func setVoiceVisible(_ visible: Bool, app: AppModel) {
-        guard visible else { voicePanel?.orderOut(nil); return }
+        guard visible else {
+            voicePanel?.orderOut(nil)
+            guard app.liveVoice.inCall, app.liveVoice.phase != .closing else { releaseVoiceCore(); return }
+            voiceFolded = true
+            let core = makeCore(app: app)
+            if !enabled { placeCore(core) }
+            if presentsWindows { core.orderFrontRegardless() }
+            return
+        }
+        releaseVoiceCore()
         let panel: DesktopVoicePanel
         if let existing = voicePanel { panel = existing }
         else {
             panel = DesktopVoicePanel(contentRect: NSRect(x: 0, y: 0, width: 410, height: 545),
-                                      styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+                                      styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
             panel.title = L10n.text("Голос Proto-Mind"); panel.titleVisibility = .hidden; panel.titlebarAppearsTransparent = true
             panel.isReleasedWhenClosed = false; panel.isFloatingPanel = true; panel.hidesOnDeactivate = false
             panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = true
@@ -369,11 +401,7 @@ final class DesktopPresentation: ObservableObject {
         window.minSize = DesktopGeometry.minimumWorkspace
         let core = makeCore(app: app)
         let screens = NSScreen.screens.map(\.visibleFrame)
-        let savedCore = savedFrame("core")
-        let screen = DesktopGeometry.screen(for: savedCore ?? window.frame, screens: screens)
-        let initial = NSRect(origin: NSPoint(x: screen.maxX - 116, y: screen.midY - DesktopGeometry.coreSize.height / 2), size: DesktopGeometry.coreSize)
-        let coreOrigin = (savedCore ?? initial).origin
-        core.setFrame(DesktopGeometry.fit(NSRect(origin: coreOrigin, size: DesktopGeometry.coreSize), within: screen), display: false)
+        let screen = placeCore(core)
         let savedWorkspace = (app.desktop === self ? app.projectWindows.frame(floating: true) : nil) ?? savedFrame("workspace")
         let size = savedWorkspace?.size ?? NSSize(width: 1080, height: 760)
         let target = savedWorkspace.map { frame in
@@ -516,7 +544,7 @@ final class DesktopPresentation: ObservableObject {
         companions.prepareModeChange()
         regularWorkspaceVisible = true
         coreHovered = false; workspaceHovered = false; companionHovered = false; coreInteracting = false; hoverSuppressed = false
-        corePanel?.orderOut(nil)
+        if !voiceFolded { corePanel?.orderOut(nil) }
         window.alphaValue = 1
         for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
             window.standardWindowButton(kind)?.isHidden = false
@@ -546,7 +574,7 @@ final class DesktopPresentation: ObservableObject {
     func coreMoved() {
         guard let corePanel else { return }
         defaults.set(NSStringFromRect(corePanel.frame), forKey: preferenceKey + ".core")
-        if !expanded, let window {
+        if enabled, !expanded, let window {
             let screen = DesktopGeometry.screen(for: corePanel.frame, screens: NSScreen.screens.map(\.visibleFrame))
             changingWindow = true
             window.setFrame(DesktopGeometry.workspace(beside: corePanel.frame, size: window.frame.size, screen: screen), display: false)
@@ -557,6 +585,7 @@ final class DesktopPresentation: ObservableObject {
     }
 
     func shutdown() {
+        voiceFolded = false
         cancelWindowTransition()
         cancelHoverTransition()
         companions.shutdown(); companionSubscription = nil
@@ -589,16 +618,25 @@ final class DesktopPresentation: ObservableObject {
 
     private func recoverVisibleFrames() {
         guard let window else { return }
-        guard enabled else { companions.layout(); return }
         changingWindow = true
         let screens = NSScreen.screens.map(\.visibleFrame)
-        for surface in [window, corePanel].compactMap({ $0 }) {
+        for surface in [enabled ? window : nil, enabled || voiceFolded ? corePanel : nil, voicePanel].compactMap({ $0 }) {
             let screen = DesktopGeometry.screen(for: surface.frame, screens: screens)
             let target = DesktopGeometry.fit(surface.frame, within: screen)
             if surface.frame != target { surface.setFrame(target, display: true) }
         }
         changingWindow = false
         companions.layout()
+    }
+
+    @discardableResult
+    private func placeCore(_ core: NSPanel) -> NSRect {
+        let saved = savedFrame("core")
+        let screen = DesktopGeometry.screen(for: saved ?? window?.frame ?? voicePanel?.frame ?? .zero,
+                                            screens: NSScreen.screens.map(\.visibleFrame))
+        let origin = saved?.origin ?? NSPoint(x: screen.maxX - 116, y: screen.midY - DesktopGeometry.coreSize.height / 2)
+        core.setFrame(DesktopGeometry.fit(NSRect(origin: origin, size: DesktopGeometry.coreSize), within: screen), display: false)
+        return screen
     }
 
     private func makeCore(app: AppModel) -> NSPanel {
@@ -696,7 +734,7 @@ final class DesktopCoreDragView: NSView {
         defer { desktop?.endCoreInteraction() }
         let menu = NSMenu()
         let toggle = NSMenuItem(title: desktop?.previewing == true ? L10n.text("Оставить открытым") : desktop?.expanded == true ? L10n.text("Свернуть в ядро") : L10n.text("Открыть Proto-Mind"), action: #selector(toggleWorkspace), keyEquivalent: "")
-        toggle.target = self; menu.addItem(toggle)
+        toggle.target = self; if desktop?.enabled == true { menu.addItem(toggle) }
         let voice = NSMenuItem(title: L10n.text("Голос Proto-Mind"), action: #selector(openVoice), keyEquivalent: "")
         voice.target = self; menu.addItem(voice)
         for (title, action) in [(L10n.text("Боковое окно 1"), #selector(toggleFirstCompanion)), (L10n.text("Боковое окно 2"), #selector(toggleSecondCompanion))] {
@@ -704,7 +742,7 @@ final class DesktopCoreDragView: NSView {
             item.target = self; menu.addItem(item)
         }
         let restore = NSMenuItem(title: L10n.text("Обычное окно"), action: #selector(restoreWorkspace), keyEquivalent: "")
-        restore.target = self; menu.addItem(restore)
+        restore.target = self; if desktop?.enabled == true { menu.addItem(restore) }
         NSMenu.popUpContextMenu(menu, with: event, for: self)
     }
     @objc private func toggleWorkspace() { desktop?.toggleWorkspace() }
@@ -714,7 +752,9 @@ final class DesktopCoreDragView: NSView {
     @objc private func toggleSecondCompanion() { desktop?.companions.toggle(.second) }
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .button }
-    override func accessibilityLabel() -> String? { L10n.text("Ядро Proto-Mind") }
+    override func accessibilityLabel() -> String? {
+        desktop?.voiceFolded == true ? L10n.text("Голос Proto-Mind") : L10n.text("Ядро Proto-Mind")
+    }
     override func accessibilityHelp() -> String? { L10n.text("Наведите курсор, чтобы заглянуть в чат и боковую панель. Нажмите, чтобы оставить открытыми, ещё раз — свернуть. Перетащите в удобное место.") }
     override func accessibilityPerformPress() -> Bool { toggleWorkspace(); return true }
     override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {

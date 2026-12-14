@@ -1,4 +1,4 @@
-"""Reproducible private-build inventory. Preserve every wheel's own metadata and notices."""
+"""Reproducible package inventory. Preserve every wheel's own metadata and notices."""
 
 import json
 import re
@@ -7,6 +7,14 @@ from importlib.metadata import distributions
 from pathlib import Path
 
 EXTRA_NOTICES = {
+    "LGPL-2.1.txt": (
+        "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n9.1/COPYING.LGPLv2.1",
+        "246041b6ecf9bc32d718a62c57877c78b5eb397b6467e74ed7ae2626ab189c30",
+    ),
+    "GPL-2.0.txt": (
+        "https://raw.githubusercontent.com/qt/qtbase/v6.12.1/LICENSES/GPL-2.0-only.txt",
+        "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643",
+    ),
     "Qt-LGPL-3.0.txt": (
         "https://raw.githubusercontent.com/qt/qtbase/v6.12.1/LICENSES/LGPL-3.0-only.txt",
         "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768",
@@ -31,7 +39,9 @@ EXTRA_NOTICES = {
 
 INFO = """Proto-Mind for Windows  |  VIRENCORE
 The application source license is in LICENSE. Third-party components retain
-their own terms. This development build keeps the libraries separate.
+their own terms. The libraries are dynamically loaded and replaceable.
+To rebuild, use the instructions in windows/TESTING.md in the source tree.
+https://github.com/iskillcapped-gif/proto-mind/releases
 
 Python 3.13.17    runtime/LICENSE.txt
 https://www.python.org/downloads/release/python-31317/
@@ -42,23 +52,32 @@ Bundled voice components include codex/codex-resources/voice/NOTICE.md.
 
 Claude Agent SDK and Claude Code
 https://github.com/anthropics/claude-agent-sdk-python
+https://code.claude.com/docs/en/legal-and-compliance
 https://www.anthropic.com/legal/commercial-terms
 The SDK and the included provider executable have separate terms.
+Claude Code is installed unmodified. Each user signs in with their own account.
 See claude_packages for the installed components and their original notices.
 
 Qt 6.12.1 / PySide6 and Shiboken
 Qt libraries are dynamically loaded. The application does not prevent
 replacement of these libraries with ABI-compatible versions or debugging
 modifications to the libraries. See notices/Qt-LGPL-3.0.txt and Qt-GPL-3.0.txt.
-https://code.qt.io/cgit/pyside/pyside-setup.git/
-https://code.qt.io/cgit/qt/
-https://download.qt.io/official_releases/QtForPython/
+Corresponding source archives and build instructions
+https://download.qt.io/archive/qt/6.12/6.12.1/single/qt-everywhere-src-6.12.1.tar.xz
+https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.1-src/pyside-setup-everywhere-src-6.12.1.tar.xz
+https://doc.qt.io/qtforpython-6/building_from_source/windows.html
 https://doc.qt.io/qtforpython-6/licenses.html
 Chromium and other Qt WebEngine dependencies
 https://doc.qt.io/qt-6/qtwebengine-licensing.html
 
-The multimedia stack includes PyAV and FFmpeg.
-https://pyav.org/
+The multimedia stack includes PyAV 19.1.0 and its FFmpeg 9.1 shared libraries.
+Library licenses are separate. See notices/LGPL-2.1.txt, GPL-2.0.txt,
+Qt-LGPL-3.0.txt and Qt-GPL-3.0.txt. The upstream build includes x264 and x265.
+Source, patches, exact dependency versions and build scripts
+https://github.com/PyAV-Org/PyAV/tree/v19.1.0
+https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+https://github.com/PyAV-Org/pyav-ffmpeg/tree/9.1-2
+https://github.com/PyAV-Org/pyav-ffmpeg/blob/9.1-2/scripts/build-ffmpeg.py
 https://ffmpeg.org/legal.html
 Vosk speech recognition 0.3.45    notices/Vosk-LICENSE.txt
 https://github.com/alphacep/vosk-api/tree/v0.3.45

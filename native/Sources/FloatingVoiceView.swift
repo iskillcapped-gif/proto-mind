@@ -5,6 +5,8 @@ final class DesktopVoicePanel: NSPanel {
     var onClose: (() -> Void)?
     override var canBecomeMain: Bool { false }
     override func close() { orderOut(nil); onClose?() }
+    override func miniaturize(_ sender: Any?) { onClose?() }
+    override func performMiniaturize(_ sender: Any?) { onClose?() }
 }
 
 struct FloatingVoiceView: View {

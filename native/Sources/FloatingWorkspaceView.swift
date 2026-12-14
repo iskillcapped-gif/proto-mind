@@ -144,7 +144,16 @@ struct DesktopCoreView: View {
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: desktop.coreHovered)
         VStack(spacing: 4) {
             ZStack {
-                Ellipse().fill(Color.teal.opacity(active ? 0.18 : 0.07)).frame(width: 57, height: 29).blur(radius: 10).offset(y: 27)
+                if desktop.voiceFolded {
+                    VoiceOrb(state: voice.orbState, levels: voice.levels, visible: true).equatable()
+                        .frame(width: 79, height: 79)
+                        .background(Circle().fill(Color(red: 0.026, green: 0.043, blue: 0.083).opacity(0.94)).padding(5))
+                        .clipShape(Circle())
+                        .shadow(color: voice.orbState.accent.opacity(0.28), radius: 4)
+                } else {
+                    Ellipse().fill(Color.teal.opacity(active ? 0.18 : 0.07)).frame(width: 57, height: 29).blur(radius: 10).offset(y: 27)
+                    VoiceCubeEmblem(levels: voice.levels, connected: voice.connected)
+                }
                 if working {
                     TimelineView(.animation(minimumInterval: 1 / 20, paused: reduceMotion)) { context in
                         let angle = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3) / 3 * 360
@@ -152,15 +161,31 @@ struct DesktopCoreView: View {
                             .frame(width: 72, height: 72).rotationEffect(.degrees(angle))
                     }
                 }
-                VoiceCubeEmblem(levels: voice.levels, connected: voice.connected)
                 if voice.inCall {
-                    Circle().fill(voice.micListening ? Color.teal : .secondary)
-                        .frame(width: 5, height: 5).offset(x: 25, y: 26)
+                    Circle().fill(voice.micListening ? Color.mint : .secondary)
+                        .frame(width: 7, height: 7)
+                        .overlay(Circle().stroke(.black.opacity(0.58), lineWidth: 1))
+                        .offset(x: 25, y: 26)
                 }
             }.frame(width: 80, height: 78)
                 .overlay(DesktopCoreHandle(desktop: desktop))
                 .overlay(alignment: .topLeading) { CoreQuestionBadge(app: app).offset(x: -2, y: -2) }
                 .overlay(alignment: .topTrailing) { CoreResponseBadge(app: app).offset(x: 3, y: -2) }
+            if desktop.voiceFolded {
+                FoldedVoiceControls(app: app, voice: voice)
+                    .frame(height: 38, alignment: .top)
+            } else {
+                workspaceControls
+            }
+        }.frame(width: 88, height: DesktopGeometry.coreSize.height)
+        }.frame(width: DesktopGeometry.coreSize.width, height: DesktopGeometry.coreSize.height)
+            .contentShape(Rectangle())
+            .help(desktop.voiceFolded ? voice.statusLabel :
+                  voice.connected ? (voice.muted ? L10n.text("Микрофон выключен") : L10n.text("Голос включён"))
+                  : voice.inCall ? L10n.text("Подключение или завершение разговора…") : L10n.text("Proto-Mind · микрофон выключен"))
+    }
+
+    private var workspaceControls: some View {
             HStack(spacing: 1) {
                 Button { desktop.openVoice() } label: {
                     Image(systemName: voice.inCall ? (voice.micListening ? "mic.fill" : "mic.slash.fill") : "mic")
@@ -179,13 +204,35 @@ struct DesktopCoreView: View {
                 .opacity(desktop.coreHovered ? 1 : 0)
                 .allowsHitTesting(desktop.coreHovered)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: desktop.coreHovered)
-        }.frame(width: 88, height: DesktopGeometry.coreSize.height)
-        }.frame(width: DesktopGeometry.coreSize.width, height: DesktopGeometry.coreSize.height)
-            .contentShape(Rectangle())
-            .help(voice.connected ? (voice.muted ? L10n.text("Микрофон выключен") : L10n.text("Голос включён"))
-                  : voice.inCall ? L10n.text("Подключение или завершение разговора…") : L10n.text("Proto-Mind · микрофон выключен"))
+    }
+}
+
+private struct FoldedVoiceControls: View {
+    @ObservedObject var app: AppModel
+    @ObservedObject var voice: LiveVoiceModel
+
+    var body: some View {
+        HStack(spacing: 0) {
+            control("arrow.up.left.and.arrow.down.right", L10n.pick("Развернуть разговор", "Expand conversation"),
+                    voice.orbState == .review ? .mint : .white) { app.showLiveVoice = true }
+            control(voice.muted ? "mic.slash.fill" : "mic.fill", voice.muteAction,
+                    voice.muted ? .orange : voice.micListening ? .mint : .white) { voice.toggleMute() }
+                .disabled(!voice.connected)
+            control("phone.down.fill", L10n.pick("Завершить разговор", "End conversation"),
+                    Color(red: 1, green: 0.39, blue: 0.44)) { voice.stop() }
+        }
+        .buttonStyle(.nativeHover(minSize: 28, cornerRadius: 14))
+        .padding(2).background(Color(red: 0.06, green: 0.08, blue: 0.13).opacity(0.96), in: Capsule())
+        .overlay(Capsule().strokeBorder(.white.opacity(0.2)).allowsHitTesting(false))
+        .environment(\.colorScheme, .dark)
     }
 
+    private func control(_ image: String, _ hint: String, _ tint: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: image).font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(tint).frame(width: 28, height: 28).contentShape(Rectangle())
+        }.help(hint).accessibilityLabel(hint)
+    }
 }
 
 /// A vector counterpart of the app's cube, crisp at small desktop sizes.

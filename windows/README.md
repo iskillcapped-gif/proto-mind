@@ -1,15 +1,16 @@
 # Proto-Mind for Windows
 
-**0.79.0 · x64 development preview** · [Первый запуск на русском](START_RU.md)
+**0.79.1 · Windows x64 preview** · [Первый запуск на русском](START_RU.md)
 
 The Windows desktop runs locally on the PC. It shares the Python engine and
 provider protocols with macOS. The Qt interface, floating cube, audio devices,
 terminal and window controls run on Windows. No Mac or remote desktop is required.
 
-## Install a test build
+## Install the preview
 
-Use the per-user setup program and its matching SHA256SUMS from the same
-trusted build. This preview has no publisher signature. It has been tested on
+Download the [Windows x64 installer](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.79.1-beta/Proto-Mind-0.79.1-Windows-x64-Setup.exe)
+and [SHA256SUMS](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.79.1-beta/SHA256SUMS).
+This preview has no publisher signature. It has been tested on
 a hosted Windows Server x64 desktop. A Windows 11 PC with real audio devices
 is the recommended next testing environment. No ARM64 build has been tested.
 
@@ -17,9 +18,11 @@ is the recommended next testing environment. No ARM64 build has been tested.
    Compare against a checksum obtained through a trusted channel before running.
 
    ```powershell
-   $setup = 'Proto-Mind-0.79.0-Windows-x64-Setup.exe'
-   $expected = ((Get-Content -LiteralPath .\SHA256SUMS -Raw) -split '\s+')[0]
-   if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash -ne $expected) {
+   $setup = 'Proto-Mind-0.79.1-Windows-x64-Setup.exe'
+   $rows = @(Get-Content -LiteralPath .\SHA256SUMS | Where-Object {
+       $_ -match ('^[0-9a-f]{64}\s+\*?' + [regex]::Escape($setup) + '$')
+   })
+   if ($rows.Count -ne 1 -or (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash -ne $rows[0].Substring(0, 64)) {
        throw 'The installer checksum did not match.'
    }
    ```
@@ -65,6 +68,16 @@ is the recommended next testing environment. No ARM64 build has been tested.
   playback or turn interruption off. Dictation and local playback do not
   require a voice API key. The selected chat still processes the text.
   GPT Live uses a separate OpenAI API key and can incur charges.
+- The play button in **Settings → Voice** previews an installed Windows voice
+  or an available OpenAI recording. Other GPT Live voices show **API** and
+  require confirmation before a paid sample is requested. The preview uses
+  a fixed greeting, without microphone input or chat context.
+- Collapse the call to replace the cube with a live orb. Restore, mute or
+  hang up from the orb. Hanging up leaves accepted tasks running.
+  Say “Task status” or “Stop the task” in local voice, or give a correction
+  to a running Codex or Claude task that accepts steering. The active chat’s
+  access and voice send policy apply. With GPT Live, ask for the task in
+  your own words. Check the chat for the result.
 - Use **+ → Video or audio** with Codex to review a recording or direct HTTPS
   media file. Select a segment, inspect the preview and decide whether to
   include sound. Repair mode needs a Git repository and a separate checkout.

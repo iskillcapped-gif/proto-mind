@@ -12,6 +12,8 @@ final class ResponseReader: ObservableObject {
     @Published private(set) var current: Target?
     @Published private(set) var issue: String?
     @Published private(set) var previewing = false
+    private(set) var previewSpeaker: String?
+    let livePreview = LiveVoicePreview()
     private let output: MacVoiceSpeaking
     private var token = UUID()
     private var parts: [String] = []
@@ -71,7 +73,11 @@ final class ResponseReader: ObservableObject {
 
     /// Audition the exact local voice without creating a message or opening the microphone.
     func preview(app: AppModel) {
-        let wasPreviewing = previewing
+        preview(app: app, speakerID: app.liveVoice.speakerID(for: app.dictation.language.locale) ?? "")
+    }
+
+    func preview(app: AppModel, speakerID: String) {
+        let wasPreviewing = previewing && previewSpeaker == speakerID
         stop()
         guard !wasPreviewing, !app.liveVoice.inCall, !app.dictation.active, !app.showMe.capturingAudio else { return }
         let id = UUID()
@@ -83,10 +89,12 @@ final class ResponseReader: ObservableObject {
         case "uk": text = "Привіт! Я на зв’язку. З чого почнемо?"
         default: text = "Hi, I'm here. Where should we start?"
         }
+        previewSpeaker = speakerID
         previewing = true
         do {
-            try output.speak(text, locale: language, identifier: app.liveVoice.speakerID(for: language)) { [weak self] in
+            try output.speak(text, locale: language, identifier: speakerID.isEmpty ? nil : speakerID) { [weak self] in
                 guard let self, self.token == id else { return }
+                self.previewSpeaker = nil
                 self.previewing = false
             }
         } catch { stop(); issue = error.localizedDescription }
@@ -115,6 +123,8 @@ final class ResponseReader: ObservableObject {
 
     func stop() {
         token = UUID()
+        if livePreview.current != nil || livePreview.issue != nil { livePreview.stop() }
+        previewSpeaker = nil
         if current != nil || previewing { current = nil; previewing = false; output.stop() }
         parts = []
         index = 0

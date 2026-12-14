@@ -40,14 +40,14 @@ struct VoiceSettings: View {
                         .disabled(model.globalBusy)
                 }
             } header: { Text(L10n.pick("Разговор в текущем чате", "Talk in the current chat")) } footer: {
-                SettingsFooter(sendNotice + " " + L10n.pick("Язык общий с диктовкой. Если распознавание на устройстве недоступно, Apple может обрабатывать звук на своих серверах.",
+                SettingsFooter(sendNotice + " " + L10n.pick("Скажите «Статус задачи» или «Останови задачу». В Codex и Claude можно уточнить задачу на ходу. Завершение разговора оставит задачу в чате.",
+                                                           "Say “Task status” or “Stop the task”. You can also correct Codex and Claude tasks as they run. Hanging up leaves the task running.") + " " + L10n.pick("Язык общий с диктовкой. Если распознавание на устройстве недоступно, Apple может обрабатывать звук на своих серверах.",
                                                            "The language is shared with dictation. Apple may process audio on its servers if on-device recognition is unavailable."))
             }
         } else {
             Section {
-                VoiceChoicePicker(choices: VoiceChoice.live, selected: voice.liveSpeaker.rawValue) { id in
-                    if let choice = LiveSpeaker(rawValue: id) { voice.setLiveSpeaker(choice) }
-                }.disabled(voice.inCall)
+                LiveSpeakerSettings(app: model, voice: voice, dictation: dictation, preview: model.responseReader.livePreview)
+                    .disabled(voice.inCall)
                 Toggle(L10n.text("Разрешить обработку в OpenAI"), isOn: $model.cloudConsent).disabled(model.globalBusy)
             } header: { Text("GPT Live 1") } footer: {
                 SettingsFooter(L10n.pick("Выбор голоса применяется со следующего разговора. Просмотр списка не запускает платный сеанс.",
@@ -106,7 +106,9 @@ private struct MacSpeakerSettings: View {
     var body: some View {
         let chosen = voice.speakerID(for: locale)
         let selected = choices.contains { $0.id == chosen } ? chosen ?? "" : ""
-        VoiceChoicePicker(choices: choices, selected: selected) { id in
+        VoiceChoicePicker(choices: choices, selected: selected, playing: reader.previewSpeaker,
+                          disabled: dictation.active || app.showMe.capturingAudio,
+                          audition: { reader.preview(app: app, speakerID: $0) }) { id in
             reader.stopPreview()
             voice.setSpeaker(id.isEmpty ? nil : id, for: locale)
         }
@@ -115,11 +117,52 @@ private struct MacSpeakerSettings: View {
             if state == .active { loadVoices() }
         }
         .onDisappear { reader.stopPreview() }
-        Button { reader.preview(app: app) } label: {
-            Label(reader.previewing ? L10n.pick("Остановить пример", "Stop preview") : L10n.pick("Прослушать голос", "Preview voice"),
-                  systemImage: reader.previewing ? "stop.circle.fill" : "play.circle.fill")
-                .foregroundStyle(PanelDesign.tint)
-        }.buttonStyle(.plain).disabled(dictation.active || app.showMe.capturingAudio)
         if let issue = reader.issue { SettingsNotice(text: issue, failed: true) }
+    }
+}
+
+private struct LiveSpeakerSettings: View {
+    @ObservedObject var app: AppModel
+    @ObservedObject var voice: LiveVoiceModel
+    @ObservedObject var dictation: DictationModel
+    @ObservedObject var preview: LiveVoicePreview
+    @State private var pending: VoiceSampleRequest?
+
+    private func request(_ id: String) -> VoiceSampleRequest {
+        VoiceSampleRequest(LiveSpeaker(rawValue: id) ?? voice.liveSpeaker, locale: dictation.language.locale)
+    }
+
+    private func play(_ id: String) {
+        let item = request(id)
+        if preview.current != id, preview.source(for: item, app: app) == .api, voice.hasKey && app.cloudConsent {
+            preview.stop()
+            pending = item
+        } else { preview.play(item, app: app) }
+    }
+
+    var body: some View {
+        VoiceChoicePicker(choices: VoiceChoice.live, selected: voice.liveSpeaker.rawValue,
+                          playing: preview.current, loading: preview.loading,
+                          disabled: dictation.active || app.showMe.capturingAudio,
+                          needsAPI: { preview.source(for: request($0), app: app) == .api }, audition: play) { id in
+            preview.stop()
+            if let choice = LiveSpeaker(rawValue: id) { voice.setLiveSpeaker(choice) }
+        }
+        .onChange(of: dictation.language) { _, _ in pending = nil; preview.stop() }
+        .onChange(of: app.cloudConsent) { _, allowed in if !allowed { pending = nil; preview.stop() } }
+        .onDisappear { pending = nil; preview.stop() }
+        .alert(L10n.pick("Создать пример через платный API?", "Generate a paid API preview?"),
+               isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }), presenting: pending) { item in
+            Button(L10n.pick("Создать пример", "Generate preview")) { preview.play(item, app: app, confirmed: true) }
+            Button(L10n.pick("Отмена", "Cancel"), role: .cancel) {}
+        } message: { item in
+            Text(item.voice.name + " · " + L10n.pick(
+                "Один короткий сеанс GPT Live 1 по тарифу API, до 10 секунд. Только тестовая фраза, без микрофона и доступа к чатам. Повторное прослушивание готовой записи бесплатно.",
+                "One short GPT Live 1 session at API rates, up to 10 seconds. Only a sample phrase, no microphone or chats. Replay the generated clip for free."))
+        }
+        if let issue = preview.issue { SettingsNotice(text: issue, failed: true) }
+        Text(L10n.pick("▶ — готовая запись OpenAI или уже созданный пример. ▶ API — платная генерация только после подтверждения.",
+                       "▶ plays an OpenAI sample or a saved preview. ▶ API generates a paid preview only after confirmation."))
+            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 }

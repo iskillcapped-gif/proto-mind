@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 @MainActor
 private final class FixtureSpeaker: MacVoiceSpeaking {
@@ -18,6 +18,71 @@ private final class FixtureSpeaker: MacVoiceSpeaking {
 
 extension NativeChecks {
     @MainActor
+    static func localTaskCommands(project: URL, python: URL, root: URL) async throws {
+        let state = root.appendingPathComponent("local-voice-control")
+        let suite = "local-control." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let input = FixtureDictationSpeech(), output = FixtureSpeaker()
+        let engine = MacVoiceConversation(speech: input, speaker: output, quietPeriod: .milliseconds(100))
+        let app = AppModel(configuration: LaunchConfiguration(projectRoot: project, python: python, stateDirectory: state),
+                           uiDefaults: defaults, macVoice: engine)
+        defer { app.shutdown() }
+        await app.start()
+        app.setProvider("codex")
+        app.cloudConsent = true
+        app.setAutoSkillsEnabled(false)
+        app.setComposer("Text draft")
+        let id = app.selectedID!
+        let voice = app.liveVoice
+        voice.setAllowsInterruption(false)
+        voice.setMode(.mac)
+        try check(SpokenTaskCommand.parse("Останови текущую задачу!") == .stop &&
+                  SpokenTaskCommand.parse("Task status?") == .status &&
+                  SpokenTaskCommand.parse("Зупини завдання.") == .stop &&
+                  SpokenTaskCommand.parse("не останови задачу") == nil &&
+                  SpokenTaskCommand.parse("stop") == nil,
+                  "Only exact task commands are shortcuts. Stop alone never cancels a task")
+        await voice.start(app: app)
+        input.onText?("First task", true)
+        try await awaitVoiceCondition { app.executions[id]?.updateTarget != nil && voice.micListening }
+        try check(engine.working && app.composer == "Text draft", "A long voice turn listens for corrections without consuming the editor")
+        input.onText?("Статус задачи?", true)
+        try check(engine.phase == .speaking && app.messages.count == 1 && output.utterances.count == 1,
+                  "Spoken status uses local task state without contacting the model")
+        output.completion?()
+        try await awaitVoiceCondition { voice.micListening }
+        input.onText?("Include pricing", true)
+        try await awaitVoiceCondition { app.messages.first?.taskUpdates?.first?.state == .accepted }
+        try check(engine.phase == .speaking && app.messages.first?.taskUpdates?.first?.text == "Include pricing",
+                  "An actual correction reaches the active provider through the voice channel")
+        output.completion?()
+        try await awaitVoiceCondition { voice.micListening }
+        let finished = state.appendingPathComponent("finish-steering-" + id.uuidString.lowercased())
+        input.onText?("Late correction", false)
+        try Data().write(to: finished)
+        try await awaitVoiceCondition { !app.isRunning(id) }
+        input.onText?("Late correction", true)
+        try check(app.messages.filter({ $0.role == "user" }).count == 1 && !app.isRunning(id),
+                  "Finishing during dictation cannot convert a late correction into a new task")
+        output.completion?()
+        try await awaitVoiceCondition { output.utterances.last?.contains("Include pricing") == true }
+        try check(engine.phase == .speaking, "A reply arriving during a spoken correction is kept and read back")
+        voice.stop()
+        try FileManager.default.removeItem(at: finished)
+        _ = try await app.sendExternalTaskMessage("Second task", id: id)
+        try await awaitVoiceCondition { app.executions[id]?.updateTarget != nil }
+        voice.setSendMode(.manual)
+        await voice.start(app: app)
+        input.onText?("Stop the task.", true)
+        try check(engine.phase == .review && app.isRunning(id), "Attach to a running task without bypassing manual confirmation")
+        engine.send()
+        try await awaitVoiceCondition { !app.isRunning(id) && engine.phase == .speaking }
+        try check(voice.inCall && app.composer == "Text draft" && app.messages.filter({ $0.role == "user" }).count == 2,
+                  "An explicit task stop leaves the conversation and unsent draft intact")
+    }
+
+    @MainActor
     static func macVoiceIntegration(fixture: URL, python: URL, root: URL) async throws {
         let state = root.appendingPathComponent("mac-voice")
         let suite = "mac-voice." + UUID().uuidString
@@ -26,8 +91,13 @@ extension NativeChecks {
         let input = FixtureDictationSpeech(), output = FixtureSpeaker()
         let engine = MacVoiceConversation(speech: input, speaker: output, quietPeriod: .milliseconds(80))
         let configuration = LaunchConfiguration(projectRoot: fixture, python: python, stateDirectory: state)
-        let app = AppModel(configuration: configuration, uiDefaults: defaults, macVoice: engine)
-        defer { app.shutdown() }
+        let desktop = DesktopPresentation(stateDirectory: state, defaults: defaults, presentsWindows: false, pointerLocation: nil)
+        let app = AppModel(configuration: configuration, uiDefaults: defaults, macVoice: engine, desktop: desktop)
+        let workspace = NSWindow(contentRect: NSRect(x: 50, y: 70, width: 940, height: 660),
+                                 styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        workspace.isReleasedWhenClosed = false
+        desktop.attach(window: workspace, app: app)
+        defer { app.shutdown(); workspace.close() }
         await app.start()
         app.setProvider("mock")
         app.setComposer("Do not send this draft")
@@ -52,11 +122,36 @@ extension NativeChecks {
         await voice.start(app: app)
         try check(voice.micListening && input.starts == 1 && engine.automatic && voice.connected,
                   "Mac voice uses the selected local provider without a Live session")
+        let generation = voice.generation
+        app.showLiveVoice = true
+        desktop.voicePanel?.performMiniaturize(nil)
+        let core = desktop.corePanel
+        let frame = workspace.frame
+        core?.setFrameOrigin(NSPoint(x: 120, y: 230))
+        desktop.coreMoved()
+        try check(desktop.voiceFolded && core != nil && !app.showLiveVoice && frame == workspace.frame
+                  && !desktop.enabled && voice.orbState == .listening,
+                  "Minimizing voice in classic mode borrows a movable core without moving the main window")
+        desktop.toggleWorkspace()
+        try check(app.showLiveVoice && !desktop.voiceFolded && voice.generation == generation && input.starts == 1,
+                  "The temporary orb restores the same session without a second microphone start")
+        desktop.enable(animated: false)
+        desktop.collapse(animated: false)
+        let position = core?.frame
+        desktop.voicePanel?.performClose(nil)
+        try check(desktop.voiceFolded && !desktop.expanded && desktop.corePanel === core && position == core?.frame,
+                  "Folding an active call replaces the existing cube in its exact position")
         voice.setMode(.live)
         try check(voice.mode == .mac, "Changing providers cannot turn an active Mac session into a billed call")
         let first = input.onText
         first?("do not send", false)
         voice.toggleMute()
+        try check(desktop.voiceFolded && voice.orbState == .muted && !voice.micListening,
+                  "Mute while folded updates the orb and stops listening")
+        desktop.openVoice()
+        try check(app.showLiveVoice && voice.generation == generation && voice.muted && !desktop.expanded,
+                  "Voice expands independently of the workspace and stays muted")
+        desktop.restoreWindow()
         first?("too late", true)
         try await Task.sleep(for: .milliseconds(140))
         try check(engine.phase == .paused && engine.transcript.isEmpty && app.selected?.messages.isEmpty == true,
@@ -81,7 +176,9 @@ extension NativeChecks {
         finished?()
         try await awaitVoiceCondition { voice.micListening }
         try check(input.starts == 3 && voice.inputLevel == 0, "After speaking, the microphone starts a new utterance")
+        app.showLiveVoice = false
         voice.stop()
+        try check(!desktop.voiceFolded && !app.showLiveVoice && !desktop.enabled, "Hangup retires the temporary voice core")
         finished?()
         current?("late from the first call", true)
         try check(!voice.inCall && engine.phase == .idle && app.selected?.messages == messages,
@@ -234,6 +331,15 @@ extension NativeChecks {
                   && app.selected?.messages.isEmpty == true, "Voice preview uses local output only and ignores stale completions")
         previewOutput.completion?()
         try check(!reader.previewing, "Preview completion resets the listen button")
+        reader.preview(app: app, speakerID: "alternative")
+        let old = previewOutput.completion
+        reader.preview(app: app, speakerID: "")
+        old?()
+        try check(previewOutput.identifier == nil && reader.previewSpeaker == "" && reader.previewing &&
+                  voice.speakerID(for: app.dictation.language.locale) == "voice-ru",
+                  "Auditioning another speaker and the system default never changes the saved voice")
+        reader.preview(app: app, speakerID: "")
+        try check(!reader.previewing && reader.previewSpeaker == nil, "A second click on the same preview stops playback")
 
         voice.setAllowsInterruption(true)
         await voice.start(app: app)

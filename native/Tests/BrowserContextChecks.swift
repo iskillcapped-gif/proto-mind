@@ -99,13 +99,13 @@ extension NativeChecks {
                   "Long browser pages are bounded before crossing WebKit and visibly marked partial")
         _ = try await browser.webView.evaluateJavaScript("(() => { document.getElementById('selected').textContent='Keep the proposal concise.'; const r=document.createRange(); r.selectNodeContents(document.getElementById('selected')); window.getSelection().addRange(r); return true; })()")
         app.cloudConsent = true
-        let metadata = try await app.executeLiveVoiceCall(voiceCall("list_browser_pages"), session: UUID())
+        let metadata = try await app.executeLiveVoiceCall(voiceCall("list_browser_pages"), session: app.liveVoice.generation)
         try check(metadata["pages"].items.contains(where: { $0["browser_id"].text == browser.id.uuidString })
                   && !metadata.pretty.contains("Keep the proposal concise"),
                   "Voice page discovery returns exact tab IDs without reading or forwarding page text")
         app.setComposer("Keep the voice-independent draft")
         let result = try await app.executeLiveVoiceCall(voiceCall("send_browser_page", ["browser_id": .string(browser.id.uuidString),
-            "conversation_id": .string(main.uuidString), "text": .string("Summarize this selection")]), session: UUID())
+            "conversation_id": .string(main.uuidString), "text": .string("Summarize this selection")]), session: app.liveVoice.generation)
         try check(result["status"].text == "preparing", "Voice page request uses the selected task's normal execution")
         app.select(destination)
         try await awaitBrowser { !app.isRunning(main) }

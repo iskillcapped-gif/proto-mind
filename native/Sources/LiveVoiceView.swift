@@ -3,8 +3,13 @@ import SwiftUI
 extension AppModel {
     /// Every voice entry uses the same one-click path. An existing call only reveals its controls.
     func presentLiveVoice(openSettings: () -> Void) {
+        if liveVoice.inCall {
+            if showLiveVoice { desktop.setVoiceVisible(true, app: self) }
+            else { showLiveVoice = true }
+            return
+        }
         dictation.stop()
-        guard liveVoice.inCall || liveVoice.canStart(app: self) else {
+        guard liveVoice.canStart(app: self) else {
             showLiveVoice = false
             settingsSection = .voice
             openSettings()
@@ -36,22 +41,15 @@ struct LiveVoiceButton: View {
     }
 }
 
-struct LiveVoiceView: View {
-    @ObservedObject var app: AppModel
-    @ObservedObject var voice: LiveVoiceModel
-    @State private var history = false
-    @State private var localName = ""
-    @Environment(\.accessibilityReduceTransparency) private var opaque
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var orb: VoiceOrb.State {
-        if voice.error != nil { return .error }
-        if !voice.inCall { return .ready }
-        if !voice.connected { return .connecting }
-        if voice.mode == .live {
-            return voice.liveReplyPlaying ? .speaking : voice.muted ? .muted : .listening
+extension LiveVoiceModel {
+    var orbState: VoiceOrb.State {
+        if error != nil { return .error }
+        if !inCall { return .ready }
+        if !connected { return .connecting }
+        if mode == .live {
+            return liveReplyPlaying ? .speaking : muted ? .muted : .listening
         }
-        switch voice.mac.phase {
+        switch mac.phase {
         case .speaking: return .speaking
         case .waiting, .finishing: return .thinking
         case .paused: return .muted
@@ -61,6 +59,20 @@ struct LiveVoiceView: View {
         }
     }
 
+    var muteAction: String {
+        muted ? L10n.text("Включить микрофон") : L10n.pick("Выключить микрофон", "Mute microphone")
+    }
+}
+
+struct LiveVoiceView: View {
+    @ObservedObject var app: AppModel
+    @ObservedObject var voice: LiveVoiceModel
+    @State private var history = false
+    @State private var localName = ""
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var orb: VoiceOrb.State { voice.orbState }
     private var draft: String { voice.mode == .mac && voice.inCall ? voice.mac.transcript : "" }
     private var canShowHistory: Bool { !voice.captions.isEmpty || !draft.isEmpty }
     private var showingHistory: Bool { history && canShowHistory }
@@ -216,8 +228,7 @@ struct LiveVoiceView: View {
     private var controls: some View {
         HStack(spacing: 25) {
             if voice.inCall {
-                let micHint = voice.muted ? L10n.text("Включить микрофон") : L10n.pick("Выключить микрофон", "Mute microphone")
-                VoiceDisc(voice.muted ? "mic.slash.fill" : "mic.fill", micHint, size: 48,
+                VoiceDisc(voice.muted ? "mic.slash.fill" : "mic.fill", voice.muteAction, size: 48,
                           color: voice.muted ? .white : nil) { voice.toggleMute() }
                     .disabled(!voice.connected)
                 VoiceDisc("phone.down.fill", L10n.text("Завершить"), size: 59,
@@ -254,7 +265,10 @@ struct LiveVoiceView: View {
             return L10n.pick("Можно свернуть окно и продолжать разговор.", "You can minimize the window and keep talking.")
         }
         switch voice.mac.phase {
-        case .waiting: return L10n.pick("Микрофон на паузе. Задача идёт в чате.", "Mic paused while your task runs in chat.")
+        case .waiting: return L10n.pick("Отправляю запрос в чат…", "Sending the request to the chat…")
+        case .listening where voice.mac.working:
+            return L10n.pick("Скажите «Статус задачи», «Останови задачу» или уточните задание.",
+                             "Say “Task status”, “Stop the task”, or give a correction.")
         case .listening: return voice.mac.automatic
             ? L10n.pick("Отправлю реплику после паузы.", "I’ll send your message after a pause.")
             : L10n.pick("Для отправки нажмите «Отправить».", "Press Send to submit your message.")

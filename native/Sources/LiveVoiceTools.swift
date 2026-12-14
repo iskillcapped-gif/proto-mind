@@ -23,6 +23,7 @@ extension AppModel {
     }
 
     func executeLiveVoiceCall(_ call: LiveVoiceCall, session: UUID) async throws -> JSONValue {
+        guard session == liveVoice.generation, !Task.isCancelled else { throw CancellationError() }
         guard cloudConsent, !privateBackupRestartRequired, !operationBusy else {
             throw NativeError.message(L10n.text("Сейчас управление задачами недоступно. Проверьте настройки и восстановление данных."))
         }
@@ -64,6 +65,8 @@ extension AppModel {
             conversation.title = title; conversation.workspacePath = path
             conversation.provider = selected?.provider ?? "codex"; conversation.model = selected?.model ?? ""
             conversation.reasoningEffort = selected?.reasoningEffort ?? ""
+            conversation.codexAccountID = selected?.codexAccountID
+            conversation.apiConnectionID = selected?.apiConnectionID
             conversations.insert(conversation, at: 0)
             guard persist() else { conversations.removeAll { $0.id == conversation.id }; throw NativeError.message(L10n.text("Не удалось сохранить новый диалог.")) }
             select(conversation.id)
@@ -91,8 +94,12 @@ extension AppModel {
                   let browser = browserPages.first(where: { $0.browser.id == browserID })?.browser else {
                 throw NativeError.message(L10n.pick("Вкладка браузера уже закрыта. Обновите список страниц.", "That browser tab is closed. List the pages again."))
             }
+            let binding = conversations.first(where: { $0.id == id }).map(workspaceToolBinding)
+            let run = executions[id]?.activeRunID
             let snapshot = try await browser.capturePage()
-            guard cloudConsent, !operationBusy, !privateBackupRestartRequired,
+            guard session == liveVoice.generation, !Task.isCancelled, cloudConsent, !operationBusy, !privateBackupRestartRequired,
+                  binding == conversations.first(where: { $0.id == id }).map(workspaceToolBinding),
+                  run == executions[id]?.activeRunID,
                   conversations.contains(where: { $0.id == id && !$0.archived }) else {
                 throw NativeError.message(L10n.pick("Условия отправки изменились. Страница не отправлена.", "The destination changed. The page was not sent."))
             }
@@ -104,7 +111,9 @@ extension AppModel {
 
     /// Explicit voice input carries its own context and never consumes the editor.
     private func sendLiveVoiceTaskMessage(_ supplied: String, id: UUID, session: UUID) async throws -> JSONValue {
-        try await sendExternalTaskMessage(supplied, id: id, finished: { [weak self] result in
+        try await sendExternalTaskMessage(supplied, id: id, authorized: { [weak self] in
+            self?.liveVoice.generation == session && self?.cloudConsent == true
+        }, finished: { [weak self] result in
             self?.liveVoice.taskFinished(id, session: session, result: result)
         })
     }

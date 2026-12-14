@@ -439,8 +439,12 @@ class Live(QObject):
             path = args["project_path"]
             if path is not None and path not in self.folders:
                 raise ValueError("Choose a known folder.")
-            key = self.host.new_chat(self.folders[path] if path is not None else "")
-            self.store.update(key, title=args["title"][:128].strip())
+            title = args["title"][:128].strip()
+            if not title:
+                raise ValueError("Name the task.")
+            source = self.store.chat(self.host.active_chat())
+            key = self.host.new_chat(self.folders[path] if path is not None else "", model=source.model)
+            self.store.update(key, title=title)
             self.targets[key] = self.binding(key)
             return dict(status="created", conversation_id=key)
         if name == "list_browser_pages":

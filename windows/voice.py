@@ -7,6 +7,7 @@ import time
 from PySide6.QtCore import QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen
 from PySide6.QtWidgets import QDialog
+from shiboken6 import isValid
 
 from windows.audio import Speaker
 from windows.design import (
@@ -100,7 +101,7 @@ class VoicePanel(QDialog):
         self.clock = text("00:00", 13, TEXT, True)
         bar.addWidget(self.clock)
         bar.addWidget(round_control("settings", t("Voice settings", "Настройки голоса"), self.settings, 32))
-        self.shrink = round_control("shrink", t("Compact mode", "Компактный вид"), self.collapse, 32)
+        self.shrink = round_control("shrink", t("Fold into the cube", "Свернуть в куб"), self.collapse, 32)
         bar.addWidget(self.shrink)
         self.main.addLayout(bar)
         self.orb = Orb()
@@ -226,6 +227,7 @@ class VoicePanel(QDialog):
         }
         self.title.setText(titles.get(phase, ""))
         self.mic.setEnabled(phase not in ("connecting", "ended", "error"))
+        self.shrink.setEnabled(phase not in ("ended", "error"))
         self.render()
         self.host.cube.refresh()
 
@@ -238,6 +240,8 @@ class VoicePanel(QDialog):
         if not value:
             self.message = ""
         self.render()
+        if self.compact:
+            self.host.cube.sync_controls()
 
     def render(self):
         speaking = self.local and self.phase == "speaking"
@@ -247,7 +251,7 @@ class VoicePanel(QDialog):
         self.skip.setVisible(speaking)
         self.tools.setVisible(ready or speaking)
         if self.compact and self.phase in ("error", "ended"):
-            self.collapse()
+            self.restore()
         if self.phase in ("error", "ended"):
             value = self.message or t(
                 "Close this window to start again.", "Закройте окно, чтобы начать заново."
@@ -262,6 +266,11 @@ class VoicePanel(QDialog):
             value = t("Waiting for the chat model…", "Жду ответ модели чата…")
         elif self.phase == "paused":
             value = t("Unmute to continue.", "Чтобы продолжить, включите микрофон.")
+        elif self.local and self.phase == "listening" and self.key in self.host.tasks.running:
+            value = t(
+                "Say “Task status”, “Stop the task”, or give a correction.",
+                "Скажите «Статус задачи», «Останови задачу» или уточните задание.",
+            )
         elif self.local and self.phase == "listening":
             value = (
                 t("I'll send your words after a pause.", "Отправлю реплику после паузы.")
@@ -298,6 +307,7 @@ class VoicePanel(QDialog):
         self.mic.setToolTip(hint)
         self.mic.setAccessibleName(hint)
         self.channel.mute(self.muted)
+        self.host.cube.sync_controls()
 
     def append(self, role, value, combine=False):
         if combine and self.transcript and self.transcript[-1][0] == role:
@@ -327,16 +337,28 @@ class VoicePanel(QDialog):
         self.host.settings(self.host, "voice")
 
     def collapse(self):
-        self.compact = not self.compact
-        self.orb.setVisible(not self.compact)
-        self.title.setVisible(not self.compact)
-        self.footer.setVisible(not self.compact)
-        self.setFixedHeight(242 if self.compact else min(558, self.screen().availableGeometry().height()))
-        hint = t("Expand", "Развернуть") if self.compact else t("Compact mode", "Компактный вид")
-        self.shrink.setIcon(icon("expand" if self.compact else "shrink", TEXT, 16))
-        self.shrink.setToolTip(hint)
-        self.shrink.setAccessibleName(hint)
+        if self.compact or self.closed or self.phase in ("error", "ended"):
+            return
+        self.compact = True
+        self.host.cube.fold_voice(self)
+        self.hide()
+
+    def restore(self):
+        if self.closed:
+            return
+        self.host.cube.release_voice(self)
+        self.compact = False
         self.move(fit_rect(None, QRect(self.pos(), self.size())).topLeft())
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def reject(self):
+        # Escape must never hide an open microphone without a visible control.
+        if self.phase in ("error", "ended"):
+            self.close()
+        else:
+            self.collapse()
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
@@ -355,6 +377,7 @@ class VoicePanel(QDialog):
         if not self.closed:
             self.closed = True
             self.timer.stop()
+            self.host.cube.release_voice(self)
             if self.channel:
                 self.channel.close()
             self.store.set("voice.frame", [self.x(), self.y(), 414, 558])
@@ -368,11 +391,19 @@ class Voices:
     def install_voice(self):
         self.dictation = None
         self.reader = None
+        self.voice_samples = {}
+        self.sample_owner = None
+
+    def stop_samples(self):
+        owner, self.sample_owner = self.sample_owner, None
+        if owner and isValid(owner):
+            owner.stop_samples()
 
     def voice_active(self):
         return bool(self.voice and self.voice.phase not in ("error", "ended") and not self.voice.closed)
 
     def stop_voice(self):
+        self.stop_samples()
         self.stop_dictation()
         if self.reader:
             self.reader.stop()
@@ -385,9 +416,7 @@ class Voices:
 
     def voice_for(self, key, parent):
         if self.voice and self.voice_active():
-            self.voice.showNormal()
-            self.voice.raise_()
-            self.voice.activateWindow()
+            self.voice.restore()
             return
         self.stop_voice()
         live = self.store.get("voice.mode") == "live"
@@ -397,15 +426,6 @@ class Voices:
         else:
             if not PACKS[selected_language(self.store)].available(self.store.profile.root):
                 return self.configure_voice(parent)
-            if key in self.tasks.running:
-                self.cube.hold()
-                return self.toast(
-                    t(
-                        "Wait for this task or choose a different chat.",
-                        "Дождитесь завершения задачи или выберите другой чат.",
-                    ),
-                    parent,
-                )
             if not self.ready(key, parent):
                 self.cube.hold()
                 return
@@ -424,6 +444,7 @@ class Voices:
             p.chat.mic.setAccessibleName(name)
 
     def dictate(self, key, view):
+        self.stop_samples()
         if self.dictation:
             if self.dictation.key == key:
                 return self.dictation.flush()
@@ -444,6 +465,7 @@ class Voices:
             active.stop()
 
     def read_aloud(self, parent, value):
+        self.stop_samples()
         if self.voice_active() or self.dictation:
             return self.toast(
                 t("Finish your voice session first.", "Сначала завершите голосовой сеанс."), parent

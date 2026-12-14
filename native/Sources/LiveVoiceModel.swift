@@ -11,7 +11,13 @@ struct LiveVoiceCaption: Identifiable {
 @MainActor
 final class LiveVoiceModel: ObservableObject {
     enum Phase { case idle, connecting, active, closing, failed }
-    @Published private(set) var phase: Phase = .idle
+    @Published private(set) var phase: Phase = .idle {
+        didSet {
+            if oldValue != phase, let app, app.liveVoice === self, !inCall || phase == .closing {
+                app.desktop.voiceDidEnd(app: app, failed: phase == .failed)
+            }
+        }
+    }
     @Published private(set) var hasKey: Bool
     @Published private(set) var muted = false
     @Published private(set) var error: String?
@@ -66,6 +72,7 @@ final class LiveVoiceModel: ObservableObject {
             case .waiting: return L10n.pick("Жду ответа модели…", "Waiting for a reply…")
             case .finishing: return L10n.pick("Уточняю текст…", "Finishing transcription…")
             case .review: return L10n.pick("Проверьте реплику", "Review your message")
+            case .listening where mac.working: return L10n.pick("Слушаю · задача в работе", "Listening · task in progress")
             case .speaking: return L10n.pick("Читаю ответ", "Reading the reply")
             case .starting: return L10n.text("Подключаю микрофон…")
             default: break

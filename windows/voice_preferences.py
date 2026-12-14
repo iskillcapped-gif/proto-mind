@@ -19,6 +19,7 @@ from windows.design import (
     ask,
     box,
     button,
+    icon,
     line,
     panel,
     text,
@@ -27,6 +28,7 @@ from windows.design import (
 from windows.language import t
 from windows.language_packs import PACKS, install
 from windows.live import VOICES
+from windows.voice_preview import LivePreview
 
 
 def selected_language(store):
@@ -47,6 +49,7 @@ class VoicePreferences(QWidget):
         super().__init__()
         self.host, self.store, self.vault = host, host.store, host.tasks.vault
         self.preview = None
+        self.sample = LivePreview(self, host)
         self.download = None
         self.progress = [0]
         self.check_timer = QTimer(self, interval=210)
@@ -86,10 +89,24 @@ class VoicePreferences(QWidget):
         for voice in VOICES:
             self.speakers.addItem(live_name(voice), voice)
         self.speakers.setCurrentIndex(max(0, self.speakers.findData(self.store.get("voice.live", "marin"))))
-        self.speakers.currentIndexChanged.connect(
-            lambda _: self.store.set("voice.live", self.speakers.currentData())
+        self.speakers.currentIndexChanged.connect(self.change_live)
+        row = box(row=True, gap=8)
+        row.addWidget(self.speakers, 1)
+        self.audition = button(
+            "play",
+            t("Preview voice", "Прослушать голос"),
+            self.play_live,
+            style="neutral",
+            size=34,
+            color=MINT,
         )
-        cloud.addWidget(self.speakers)
+        self.audition.setFixedWidth(78)
+        row.addWidget(self.audition)
+        cloud.addLayout(row)
+        self.demo_note = text("", 12, SOFT, wrap=True)
+        cloud.addWidget(self.demo_note)
+        self.sample.changed.connect(self.sample_state)
+        self.sample.failed.connect(self.demo_note.setText)
         self.key = QLineEdit()
         self.key.setEchoMode(QLineEdit.Password)
         self.key.setMaxLength(2048)
@@ -160,8 +177,8 @@ class VoicePreferences(QWidget):
         local.addWidget(
             text(
                 t(
-                    "The microphone stays on while the assistant speaks.",
-                    "Микрофон остаётся включённым во время ответа.",
+                    "Listen during replies. Say “Task status”, “Stop the task”, or correct a running Codex or Claude task. Hanging up leaves work running.",
+                    "Микрофон включён во время ответа. Скажите «Статус задачи», «Останови задачу» или уточните задание в Codex и Claude. Завершение разговора оставит задачу в чате.",
                 ),
                 12,
                 SOFT,
@@ -204,6 +221,83 @@ class VoicePreferences(QWidget):
             )
             self.setEnabled(False)
 
+    def stop_samples(self):
+        self.sample.stop()
+        if self.preview:
+            self.preview.stop()
+        if self.host.sample_owner is self:
+            self.host.sample_owner = None
+
+    def sample_state(self):
+        voice, lang = self.speakers.currentData(), self.lang.currentData()
+        paid = self.sample.billable(voice, lang)
+        active = self.sample.active
+        self.audition.setIcon(icon("stop" if active else "play", MINT))
+        self.audition.setText("  API" if paid and not active else "")
+        hint = t("Preview voice", "Прослушать голос")
+        if active:
+            hint = t("Stop preview", "Остановить пример")
+            detail = (
+                t("Playing example…", "Воспроизвожу пример…")
+                if self.sample.playback.output
+                else t("Preparing example…", "Готовлю пример…")
+            )
+        elif paid:
+            hint = t("Paid API preview", "Платный пример через API")
+            detail = t(
+                "Generate a sample via the paid API after confirmation.",
+                "Создать платный пример через API можно только после подтверждения.",
+            )
+        elif voice in self.sample.public:
+            detail = t("Listen to an OpenAI recording for free.", "Бесплатно прослушайте запись OpenAI.")
+        else:
+            detail = t("Replay your sample for free.", "Повторное прослушивание бесплатно.")
+        self.audition.setToolTip(hint)
+        self.audition.setAccessibleName(hint)
+        self.demo_note.setText(detail)
+
+    def change_live(self, *_):
+        self.stop_samples()
+        self.store.set("voice.live", self.speakers.currentData())
+
+    def play_live(self):
+        if self.sample.active:
+            return self.stop_samples()
+        voice, lang = self.speakers.currentData(), self.lang.currentData()
+        paid = self.sample.billable(voice, lang)
+        if paid:
+            if not self.store.get("consent") or not self.vault.has("live"):
+                self.demo_note.setText(
+                    t(
+                        "Add your API key and allow cloud processing.",
+                        "Добавьте ключ API и разрешите облачную обработку.",
+                    )
+                )
+                return
+            if not ask(
+                self,
+                t("Generate a paid API preview?", "Создать пример через платный API?"),
+                live_name(voice)
+                + " · "
+                + t(
+                    "One GPT Live 1 session at API rates, up to 10 seconds. Only a sample phrase, no microphone or chats. Replay the generated clip for free.",
+                    "Один сеанс GPT Live 1 по тарифу API, до 10 секунд. Только тестовая фраза, без микрофона и чатов. Повторное прослушивание бесплатно.",
+                ),
+                ok=t("Generate preview", "Создать пример"),
+            ):
+                return
+        if (
+            not self.isVisible()
+            or not self.cloud.isChecked()
+            or (voice, lang) != (self.speakers.currentData(), self.lang.currentData())
+        ):
+            return
+        self.host.stop_samples()
+        if self.host.reader:
+            self.host.reader.stop()
+        self.host.sample_owner = self
+        self.sample.play(voice, lang, confirmed=paid)
+
     def choose(self, mode, save=True):
         active = mode == "live"
         self.local.setChecked(not active)
@@ -221,12 +315,12 @@ class VoicePreferences(QWidget):
                 "Речь распознаётся и озвучивается на компьютере. Текст получает модель чата с её лимитами и тарифами.",
             )
         )
-        if self.preview:
-            self.preview.stop()
+        self.stop_samples()
         if save:
             self.store.set("voice.mode", mode)
 
     def refresh(self, *_):
+        self.stop_samples()
         lang = self.lang.currentData()
         pack = PACKS[lang]
         if _:
@@ -278,6 +372,12 @@ class VoicePreferences(QWidget):
     def read(self):
         if self.preview.busy:
             return self.preview.stop()
+        if self.host.voice_active() or self.host.dictation:
+            return
+        self.host.stop_samples()
+        if self.host.reader:
+            self.host.reader.stop()
+        self.host.sample_owner = self
         self.preview.say(
             {
                 "ru": "Привет! Чем займёмся сегодня?",
@@ -372,6 +472,5 @@ class VoicePreferences(QWidget):
             self.reload_key()
 
     def hideEvent(self, event):
-        if self.preview:
-            self.preview.stop()
+        self.stop_samples()
         super().hideEvent(event)

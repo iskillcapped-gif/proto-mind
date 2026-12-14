@@ -79,6 +79,7 @@ def run(app, out):
             from windows.voice import VoicePanel
 
             display = VoicePanel(window, window.active_chat(), demo=True)
+            window.voice = display
             display.show()
             display.show_phase("listening")
             display.orb.meter(0.4)
@@ -88,8 +89,30 @@ def run(app, out):
             snap(display, "voice-reply")
             display.collapse()
             pump()
-            assert not display.orb.animate.isActive()
-            display.close()
+            cube = window.cube
+            expand, mic, end = cube.call_controls
+            assert mic.isEnabled() and mic.accessibleName()
+            assert not display.orb.animate.isActive() and not display.isVisible()
+            assert cube.folded is display and cube.isVisible() and not cube.enabled_mode
+            assert all(c.isVisible() for c in cube.call_controls)
+            snap(cube, "voice-cube")
+            expand.click()
+            assert display.isVisible() and not cube.isVisible() and window.voice is display
+            window.toggle_cube()
+            at = cube.pos()
+            display.reject()
+            assert cube.folded is display and cube.pos() == at and not display.isVisible()
+            window.voice_for(display.key, window)
+            assert cube.folded is None and cube.isVisible() and display.isVisible() and display.transcript
+            display.collapse()
+            display.failure("Test disconnect")
+            assert display.isVisible() and cube.folded is None and display.phase == "error"
+            display.show_phase("listening")
+            display.collapse()
+            window.toggle_cube()
+            assert cube.isVisible() and not cube.enabled_mode and end.isVisible()
+            end.click()
+            assert window.voice is None and not cube.isVisible() and cube.folded is None
             pump()
             from windows.clip import wave_bytes
             from windows.media import MediaPreview

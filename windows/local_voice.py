@@ -9,6 +9,7 @@ from difflib import SequenceMatcher
 from PySide6.QtCore import QObject, QTimer, Signal
 from shiboken6 import isValid
 
+from windows.agent import task_info
 from windows.audio import Microphone, Recognition, Speaker
 from windows.language import t
 
@@ -44,6 +45,36 @@ UNCERTAIN = {"сто", "сотня", "one hundred", "a hundred", "100"}
 
 def normalize(value):
     return " ".join(re.findall(r"[\w']+", value.casefold().replace("ё", "е")))
+
+
+# Match the entire utterance. A bare "stop" only interrupts speech.
+TASK_STATUS = {
+    "статус задачи",
+    "какой статус задачи",
+    "как там задача",
+    "что с задачей",
+    "статус завдання",
+    "який статус завдання",
+    "як там завдання",
+    "task status",
+    "check task status",
+    "what is the task status",
+    "how is the task going",
+}
+TASK_STOP = {
+    "останови задачу",
+    "останови текущую задачу",
+    "отмени задачу",
+    "останови выполнение задачи",
+    "зупини завдання",
+    "зупини поточне завдання",
+    "скасуй завдання",
+    "stop the task",
+    "stop task",
+    "stop the current task",
+    "cancel the task",
+    "cancel task",
+}
 
 
 class Echo:
@@ -209,6 +240,9 @@ class LocalVoice(QObject):
         self.partial = ""
         self.interrupted = False
         self.turn = ""
+        self.language = language
+        self.heard_turn = None
+        self.waiting_answer = None
         self.state = "connecting"
 
     def binding(self):
@@ -219,7 +253,11 @@ class LocalVoice(QObject):
 
     def current(self):
         try:
-            return not self.closed and self.binding() == self.target
+            return (
+                not self.closed
+                and self.binding() == self.target
+                and (not self.target[0].cloud or self.store.get("consent", False))
+            )
         except (KeyError, ValueError):
             return False
 
@@ -314,6 +352,8 @@ class LocalVoice(QObject):
                 self.echo_until = now + 1.6
         if value or final:
             self.quiet.stop()
+            if value and not self.transcript:
+                self.heard_turn = self.current_turn()
             self.partial = value
             if final:
                 self.buffer = self.transcript
@@ -331,6 +371,7 @@ class LocalVoice(QObject):
 
     def clear(self):
         self.quiet.stop()
+        self.heard_turn = None
         self.buffer = self.partial = ""
         self.interrupted = False
         self.asr.reset()
@@ -339,7 +380,30 @@ class LocalVoice(QObject):
 
     def discard(self):
         self.clear()
-        self.set_state("listening")
+        self.resume()
+
+    def current_turn(self):
+        run = self.tasks.running.get(self.key)
+        return run.turn if run else None
+
+    def local(self, en, ru, uk):
+        return {"ru": ru, "uk": uk}.get(self.language, en)
+
+    def status_line(self):
+        if self.current_turn():
+            return self.local("The task is running.", "Задача выполняется.", "Завдання виконується.")
+        status = task_info(self.store, self.tasks, self.key)["status"]
+        if status == "complete":
+            return self.local("The reply is in the chat.", "Ответ уже в чате.", "Відповідь уже в чаті.")
+        if status == "new":
+            return self.local(
+                "No task is running in this chat.",
+                "Активных задач в этом чате нет.",
+                "У цьому чаті немає активних завдань.",
+            )
+        return self.local(
+            "Check the result in the chat.", "Проверьте результат в чате.", "Перевірте результат у чаті."
+        )
 
     def send(self, explicit=True):
         if self.closed or self.state != "listening" or not self.transcript:
@@ -357,7 +421,7 @@ class LocalVoice(QObject):
                     "Параметры чата изменились. Ничего не отправлено.",
                 )
             )
-        if message.startswith("/") or self.key in self.tasks.running:
+        if message.startswith("/"):
             self.activity.emit(
                 t(
                     "Check the task in the chat. Voice message not sent.",
@@ -365,14 +429,59 @@ class LocalVoice(QObject):
                 )
             )
             return
+        heard_turn = self.heard_turn
         self.caption.emit("me", message, False)
         self.clear()
         self.echo = None
-        self.set_state("thinking")
         try:
+            command = normalize(message)
+            if command in TASK_STATUS:
+                return self.say(self.status_line())
+            if self.current_turn() != heard_turn:
+                return self.say(
+                    self.local(
+                        "The task changed. Your message wasn't sent.",
+                        "Задача сменилась. Реплика не отправлена.",
+                        "Завдання змінилося. Репліку не надіслано.",
+                    )
+                )
+            if command in TASK_STOP:
+                if not heard_turn:
+                    return self.say(
+                        self.local(
+                            "There is no active task to stop.",
+                            "Сейчас нечего останавливать.",
+                            "Зараз немає що зупиняти.",
+                        )
+                    )
+                self.turn = ""
+                self.tasks.stop(self.key)
+                return self.say(
+                    self.local(
+                        "Cancellation requested.",
+                        "Запросил остановку задачи.",
+                        "Надіслано запит на зупинку завдання.",
+                    )
+                )
+            if heard_turn:
+                try:
+                    self.tasks.steer(self.key, message, preserve=True)
+                except ValueError:
+                    return self.say(
+                        self.local(
+                            "This task can't take a correction right now. Your message wasn't sent.",
+                            "Задача пока не принимает уточнения. Реплика не отправлена.",
+                            "Завдання поки не приймає уточнень. Репліку не надіслано.",
+                        )
+                    )
+                return self.say(
+                    self.local("Correction queued.", "Уточнение в очереди.", "Уточнення в черзі.")
+                )
             self.turn = self.tasks.start(self.key, message, preserve=True)
             if self.key not in self.tasks.running:
                 self.completed(self.key, self.turn, "failed")
+            else:
+                self.set_state("listening")
         except (ValueError, RuntimeError, OSError) as exc:
             self.abort(str(exc))
 
@@ -388,6 +497,12 @@ class LocalVoice(QObject):
             return self.abort(
                 t("Check the chat. No request was repeated.", "Проверьте ответ в чате. Запрос не повторялся.")
             )
+        if self.transcript or self.state == "speaking":
+            self.waiting_answer = answer
+            return
+        self.say(answer)
+
+    def say(self, answer):
         self.caption.emit("pm", answer[:6000], False)
         spoken = spoken_markdown(answer)
         if len(spoken) > 1500:
@@ -414,7 +529,14 @@ class LocalVoice(QObject):
             return
         self.asr.reset()
         self.echo_until = time.monotonic() + 1.7
-        self.set_state("listening")
+        self.resume()
+
+    def resume(self):
+        if self.waiting_answer and self.current():
+            answer, self.waiting_answer = self.waiting_answer, None
+            self.say(answer)
+        else:
+            self.set_state("listening")
 
     def abort(self, reason):
         if self.closed:

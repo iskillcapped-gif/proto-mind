@@ -95,6 +95,26 @@ final class MacSpeechOutput: NSObject, MacVoiceSpeaking, AVSpeechSynthesizerDele
     }
 }
 
+/// Only an entire, explicit command may interrupt a task. In particular "stop"
+/// by itself belongs to speech playback, and quoted instructions stay chat text.
+enum SpokenTaskCommand {
+    case status, stop
+    static func parse(_ phrase: String) -> Self? {
+        let words = phrase.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
+        switch words {
+        case "статус задачи", "какой статус задачи", "как там задача", "что с задачей",
+             "статус завдання", "який статус завдання", "як там завдання",
+             "task status", "check task status", "what is the task status", "how is the task going":
+            return .status
+        case "останови задачу", "останови текущую задачу", "отмени задачу", "останови выполнение задачи",
+             "зупини завдання", "зупини поточне завдання", "скасуй завдання",
+             "stop the task", "stop task", "stop the current task", "cancel the task", "cancel task":
+            return .stop
+        default: return nil
+        }
+    }
+}
+
 /// Capture, submit one normal text turn, speak its answer and optionally
 /// listen during playback so the first words of an interruption survive.
 /// Only the transcript reaches the chat. Speech callbacks from a previous
@@ -150,6 +170,17 @@ final class MacVoiceConversation {
     private var settleWord: Task<Void, Never>?
     private var pauseTimer: Task<Void, Never>?
     private var operation: Task<Void, Never>?
+    private var replyTicket: UUID?
+    private var pendingReply: JSONValue?
+    // An utterance belongs to the run visible at its first recognized word.
+    // Never turn a late correction into a new (possibly paid) request.
+    private enum Target: Equatable { case idle, busy(String?) }
+    private var target: Target?
+    private var currentTarget: Target {
+        guard let id = destination?.id, let state = app?.executions[id], state.running else { return .idle }
+        return .busy(state.activeRunID)
+    }
+    var working: Bool { currentTarget != .idle }
     private var muted = false
     private(set) var monitoringReply = false { didSet { if oldValue != monitoringReply { changed?() } } }
     var armingMicrophone: Bool { phase == .speaking && monitoring != nil && !monitoringReply }
@@ -185,7 +216,6 @@ final class MacVoiceConversation {
               !app.historyPersistence.blocksSubmission, !app.store.writeBlocked else {
             throw NativeError.message(L10n.pick("Сейчас в этот чат нельзя отправить сообщение.", "This chat cannot receive a message right now."))
         }
-        guard !app.isRunning(target.id) else { throw Self.busy }
         stop()
         self.app = app
         destination = target
@@ -194,11 +224,6 @@ final class MacVoiceConversation {
         interruptEnabled = allowsInterruption
         automatic = mode.sendsAfterPause(fullAccess: target.fullAccess, api: target.provider == "api")
         await listen()
-    }
-
-    private static var busy: NativeError {
-        .message(L10n.pick("В этом чате уже идёт задача. Дождитесь ответа или выберите другой чат.",
-                           "This chat is busy. Wait for the reply or choose another chat."))
     }
 
     private var current: Bool {
@@ -303,7 +328,10 @@ final class MacVoiceConversation {
             }
         }
         let revised = !text.isEmpty && transcript != text
-        if revised { transcript = text }
+        if revised {
+            if transcript.isEmpty { target = currentTarget }
+            transcript = text
+        }
         if final {
             finalize(send: phase == .finishing || automatic)
         } else if revised && phase != .finishing {
@@ -355,24 +383,93 @@ final class MacVoiceConversation {
         }
         guard send && !reviewNumber else { phase = .review; return }
         guard let app, let destination, current else { destinationChanged(); return }
-        guard !app.isRunning(destination.id) else { fail(Self.busy.localizedDescription); return }
         let text = transcript, token = call
+        let original = target
+        target = nil
         transcript = ""
         phase = .waiting
         caption?(L10n.text("Вы"), text)
+        let command = SpokenTaskCommand.parse(text)
+        if command == .status {
+            let status = (try? app.liveVoiceTaskStatus(destination.id))?["status"].text
+            switch status {
+            case "running": say(localized("Задача выполняется.", "Завдання виконується.", "The task is running."))
+            case "idle": say(localized("Активных задач в этом чате нет.", "У цьому чаті немає активних завдань.", "No task is running in this chat."))
+            case "response_received": say(localized("Ответ уже в чате.", "Відповідь уже в чаті.", "The reply is in the chat."))
+            default: say(localized("Проверьте результат в чате.", "Перевірте результат у чаті.", "Check the result in the chat."))
+            }
+            return
+        }
+        guard original == currentTarget else {
+            say(localized("Задача сменилась. Реплика не отправлена.", "Завдання змінилося. Репліку не надіслано.", "The task changed. Your message wasn't sent."))
+            return
+        }
+        if command == .stop {
+            guard case let .busy(run?) = original, let state = app.executions[destination.id] else {
+                say(localized("Сейчас нечего останавливать.", "Зараз немає що зупиняти.", "There is no active task to stop."))
+                return
+            }
+            operation = Task { [weak self, weak app] in
+                guard let self, let app, self.call == token, self.current, state.activeRunID == run else {
+                    if self?.call == token { self?.resume() }
+                    return
+                }
+                self.replyTicket = nil
+                do {
+                    _ = try await app.requestStop(state, run: run)
+                    guard self.call == token else { return }
+                    self.say(self.localized("Запросил остановку задачи.", "Надіслано запит на зупинку завдання.", "Cancellation requested."))
+                } catch {
+                    guard self.call == token else { return }
+                    self.say(self.localized("Проверьте остановку в чате.", "Перевірте зупинку в чаті.", "Check the cancellation in the chat."))
+                }
+            }
+            return
+        }
+        if working {
+            guard let state = app.executions[destination.id], !text.hasPrefix("/"),
+                  state.updateTarget != nil,
+                  (try? app.enqueueVoiceTaskUpdate(text, execution: state))?["status"].text == "queued" else {
+                say(localized("Задача пока не принимает уточнения. Реплика не отправлена.",
+                              "Завдання поки не приймає уточнень. Репліку не надіслано.",
+                              "This task can't take a correction right now. Your message wasn't sent."))
+                return
+            }
+            say(localized("Уточнение в очереди.", "Уточнення в черзі.", "Correction queued."))
+            return
+        }
+        let ticket = UUID()
+        replyTicket = ticket
         operation = Task { [weak self, weak app] in
             guard let self, let app, self.call == token, self.phase == .waiting else { return }
             do {
                 _ = try await app.sendExternalTaskMessage(text, id: destination.id, macVoice: true, authorized: { [weak self] in
                     guard let self else { return false }
-                    return self.call == token && self.phase == .waiting && self.current
+                    return self.call == token && self.replyTicket == ticket && self.current
                 }, finished: { [weak self] result in
-                    guard let self, self.call == token, self.phase == .waiting else { return }
+                    guard let self, self.call == token, self.replyTicket == ticket else { return }
+                    self.replyTicket = nil
+                    if !self.transcript.isEmpty || self.phase == .speaking || self.phase == .finishing {
+                        self.pendingReply = result
+                        return
+                    }
                     self.received(result)
                 })
+                // Short turns need no extra capture. Longer turns stay steerable.
+                do { try await Task.sleep(for: .milliseconds(650)) } catch { return }
+                guard self.call == token, self.replyTicket == ticket, self.phase == .waiting else { return }
+                await self.listen()
             } catch {
                 if self.call == token { self.fail(error.localizedDescription) }
             }
+        }
+    }
+
+    private func localized(_ ru: String, _ uk: String, _ en: String) -> String {
+        switch locale.language.languageCode?.identifier {
+        case "ru": return ru
+        case "uk": return uk
+        default: return en
         }
     }
 
@@ -384,6 +481,11 @@ final class MacVoiceConversation {
                            "Check the task in the chat. Nothing was resubmitted."))
             return
         }
+        say(answer)
+    }
+
+    private func say(_ answer: String) {
+        endCapture()
         caption?("Proto-Mind", answer)
         spokenReply = Self.speechText(answer)
         playback = UUID()
@@ -428,6 +530,7 @@ final class MacVoiceConversation {
         replyGate.endPlayback()
         clearPlayback()
         if interrupted { speaker.stop() }
+        if !interrupted, pendingReply != nil { resume(); return }
         if monitoringReply && !muted {
             echo?.finished()
             monitoringReply = false
@@ -455,6 +558,11 @@ final class MacVoiceConversation {
     }
 
     private func resume() {
+        if let pendingReply {
+            self.pendingReply = nil
+            received(pendingReply)
+            return
+        }
         guard !muted else { phase = .paused; return }
         phase = .starting
         let token = call
@@ -498,6 +606,9 @@ final class MacVoiceConversation {
         replyGate.reset()
         operation?.cancel()
         operation = nil
+        target = nil
+        replyTicket = nil
+        pendingReply = nil
         destination = nil
         clearPlayback()
         endCapture()

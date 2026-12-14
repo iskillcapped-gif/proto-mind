@@ -1,8 +1,11 @@
 """Deterministic voice tests. Never access the microphone or a paid API."""
 
+import base64
+import io
 import json
 import os
 import unittest
+import wave
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -18,6 +21,15 @@ from windows.live import VOICES, Delegations, Live, parse_call, start
 from windows.local_voice import Dictation, Echo, LocalVoice, spoken_markdown
 from windows.shell import Desktop
 from windows.storage import Model, Profile, Store
+from windows.tests.test_tasks import until
+from windows.voice import VoicePanel
+from windows.voice_preview import (
+    SILENCE,
+    LivePreview,
+    decode_example,
+    preview_request,
+    public_examples,
+)
 
 
 def command(name="send_task_message", args=None, cid="a"):
@@ -39,6 +51,34 @@ def event(kind, rid="resp", call=None):
 
 
 class AudioTests(unittest.TestCase):
+    def test_auditions_have_no_user_audio_tools_or_chat(self):
+        examples = public_examples()
+        self.assertEqual(len(examples), 15)
+        self.assertEqual(len(set(examples.values())), 15)
+        self.assertTrue(set(examples) <= set(VOICES))
+        for name in VOICES:
+            session = preview_request(name, "ru")["session"]
+            self.assertEqual(session["audio"]["output"]["voice"], name)
+            self.assertEqual(set(session), {"model", "store", "input", "audio"})
+            self.assertFalse(session["store"])
+            self.assertEqual([m["role"] for m in session["input"]], ["developer"])
+            self.assertIn("Привет!", session["input"][0]["content"][0]["text"])
+        self.assertEqual(SILENCE["type"], "session.input_audio.append")
+        self.assertEqual(base64.b64decode(SILENCE["audio"]), bytes(2400))
+        self.assertNotIn("event_id", SILENCE)
+        with self.assertRaises(ValueError):
+            preview_request("unknown", "en")
+
+    def test_audition_decoder_and_limits(self):
+        data = io.BytesIO()
+        with wave.open(data, "wb") as wav:
+            wav.setparams((1, 2, 16000, 16000, "NONE", "NONE"))
+            wav.writeframes(b"\x00\x01" * 16000)
+        samples = decode_example(data.getvalue())
+        self.assertLess(abs(len(samples) - 48000), 100)
+        with self.assertRaises(ValueError):
+            decode_example(bytes(1_000_000))
+
     def test_bounds(self):
         for voice in VOICES:
             session = start(str(uuid4()), voice, "en")["session"]
@@ -156,6 +196,87 @@ class VoiceTests(unittest.TestCase):
         self.assertEqual(v.transcript, "")
         self.assertFalse(self.host.tasks.busy)
 
+    def test_audition_requires_explicit_consent_and_replay_is_local(self):
+        preview = LivePreview(self.host, self.host)
+        self.addCleanup(preview.stop)
+        voice = next(name for name in VOICES if name not in preview.public)
+        with (
+            patch.object(self.host.tasks.vault, "read") as secret,
+            patch("windows.voice_preview.QWebSocket") as websocket,
+        ):
+            preview.play(voice, "en")
+            self.assertIsNone(preview.active)
+            self.store.set("consent", False)
+            preview.play(voice, "en", confirmed=True)
+            self.assertIsNone(preview.active)
+            self.host.voice_samples[(voice, "en")] = bytes(9000)
+            self.assertFalse(preview.billable(voice, "en"))
+            self.assertTrue(preview.billable(voice, "uk"))
+            with patch.object(preview, "listen") as listen:
+                preview.play(voice, "en")
+                listen.assert_called_once_with(bytes(9000))
+                self.host.dictation = object()
+                try:
+                    preview.play(voice, "en")
+                    self.assertIsNone(preview.active)
+                    listen.assert_called_once()
+                finally:
+                    self.host.dictation = None
+            websocket.assert_not_called()
+            secret.assert_not_called()
+        self.assertFalse(self.host.tasks.busy)
+
+    def test_call_uses_one_cube_in_classic_and_floating_modes(self):
+        cube = self.host.cube
+        self.host.tasks.start(self.key, "Keep going")
+        for floating in (False, True):
+            if floating:
+                cube.enter()
+            panel = self.host.voice = VoicePanel(self.host, self.key, demo=True)
+            panel.channel = channel = self.session()
+            channel.phase.connect(panel.show_phase)
+            channel.set_state("listening")
+            panel.show()
+            panel.shrink.click()
+            self.assertIs(cube.folded, panel)
+            self.assertTrue(cube.isVisible())
+            self.assertFalse(panel.isVisible())
+            expand, mic, end = cube.call_controls
+            self.assertTrue(all(b.isVisible() for b in cube.call_controls))
+            mic.click()
+            self.assertEqual(panel.phase, "paused")
+            self.assertTrue(channel.muted)
+            mic.click()
+            self.assertFalse(channel.muted)
+            expand.click()
+            self.assertIsNone(cube.folded)
+            self.assertTrue(panel.isVisible())
+            self.assertEqual(cube.isVisible(), floating)
+            self.assertFalse(channel.closed)
+            panel.reject()
+            self.assertIs(cube.folded, panel)
+            end.click()
+            self.assertTrue(channel.closed)
+            self.assertIsNone(self.host.voice)
+            self.assertIsNone(cube.folded)
+            self.assertEqual(cube.isVisible(), floating)
+            self.assertTrue(self.host.tasks.busy)
+        cube.leave()
+        until(lambda: not self.host.tasks.busy)
+        self.assertEqual(self.store.messages(self.key)[-1]["status"], "complete")
+
+    def test_folded_error_surfaces_and_releases_temporary_cube(self):
+        panel = self.host.voice = VoicePanel(self.host, self.key, demo=True)
+        panel.show()
+        panel.collapse()
+        self.assertFalse(self.host.cube.call_controls[1].isEnabled())
+        panel.failure("Audio device offline")
+        self.assertTrue(panel.isVisible())
+        self.assertFalse(self.host.cube.isVisible())
+        self.assertIsNone(self.host.cube.folded)
+        self.assertEqual(panel.detail.text(), "Audio device offline")
+        panel.close()
+
     def test_correction_and_manual_review(self):
         v = self.session()
         v.heard("please tell me the next step start with the invoices", True)
@@ -227,3 +348,90 @@ class VoiceTests(unittest.TestCase):
         live.close()
         with self.assertRaises(ValueError):
             live.execute("list_tasks", {})
+
+    def test_local_controls_a_running_task_and_handles_late_correction(self):
+        v = self.session()
+        v.echo = None
+        v.set_state("listening")
+        self.store.update(self.key, draft="untouched")
+        with patch.object(v.speaker, "say") as say:
+            v.heard("First task", True)
+            v.send()
+            run = self.host.tasks.running[self.key]
+            self.assertEqual(run.turn, v.turn)
+            self.assertEqual(v.state, "listening")
+            v.heard("Task status?", True)
+            v.send()
+            say.assert_called_with("The task is running.")
+            v.reply_done()
+            v.echo = None
+            run.steering = str(uuid4())
+            with patch.object(run.pipe, "request", side_effect=self.reply_to_steer) as rpc:
+                v.heard("Keep it short", True)
+                v.send()
+            self.assertEqual(rpc.call_args.args[1]["request_id"], run.turn)
+            self.assertEqual(rpc.call_args.args[1]["text"], "Keep it short")
+            self.assertEqual(self.store.chat(self.key).draft, "untouched")
+            v.reply_done()
+            v.echo = None
+            v.heard("Add the date", False)
+            until(lambda: not self.host.tasks.busy)
+            self.assertTrue(v.waiting_answer)
+            v.heard("Add the date", True)
+            v.send()
+            self.assertFalse(self.host.tasks.busy)
+            self.assertIn("wasn't sent", say.call_args.args[0])
+            v.reply_done()
+            self.assertIn("First task", say.call_args.args[0])
+            self.assertFalse(v.waiting_answer)
+            self.assertEqual(self.store.chat(self.key).draft, "untouched")
+
+    @staticmethod
+    def reply_to_steer(method, payload, callback):
+        if method != "steer":
+            raise AssertionError("Unexpected RPC")
+        callback(dict(status="accepted", message_id=payload["message_id"]), None)
+
+    def test_free_speech_attach_and_cancel(self):
+        tasks = self.host.tasks
+        tasks.start(self.key, "Independent work")
+        v = self.session()
+        v.echo = None
+        v.policy = "manual"
+        v.set_state("listening")
+        v.heard("Останови задачу!", True)
+        v.send(False)
+        self.assertFalse(tasks.running[self.key].stopping)
+        with patch.object(v.speaker, "say") as say:
+            v.send()
+            say.assert_called_with("Cancellation requested.")
+            self.assertTrue(tasks.running[self.key].stopping)
+            until(lambda: not tasks.busy)
+            self.assertFalse(v.closed)
+
+    def test_live_start_steer_status_cancel_and_end(self):
+        live = Live(self.host, self.key, self.host)
+        self.addCleanup(live.close)
+        live.running = True
+        live.send = lambda *_: None
+        live.execute("list_tasks", {})
+        self.store.update(self.key, draft="kept")
+        args = dict(conversation_id=self.key)
+        created = live.execute("send_task_message", dict(**args, text="New task"))
+        run = self.host.tasks.running[self.key]
+        self.assertEqual(created["turn"], run.turn)
+        self.assertEqual(live.execute("task_status", args)["status"], "running")
+        run.steering = str(uuid4())
+        with patch.object(run.pipe, "request", side_effect=self.reply_to_steer):
+            updated = live.execute("send_task_message", dict(**args, text="Correction"))
+        self.assertEqual(updated["turn"], run.turn)
+        self.assertEqual(live.execute("stop_task", args)["status"], "cancellation_requested")
+        self.assertTrue(run.stopping)
+        until(lambda: not self.host.tasks.busy)
+        self.assertEqual(self.store.chat(self.key).draft, "kept")
+        live.execute("list_tasks", {})
+        live.execute("send_task_message", dict(**args, text="Background work"))
+        live.close()
+        self.assertTrue(self.host.tasks.busy)
+        until(lambda: not self.host.tasks.busy)
+        self.assertEqual(self.store.messages(self.key)[-1]["status"], "complete")

@@ -30,6 +30,7 @@ from proto_mind.native_documents import environment as document_environment
 from windows.bridge import ROOT
 from windows.design import setup
 from windows.storage import Profile
+from windows.voice_preview import public_examples
 
 
 def verify_cpp_runtime():
@@ -132,6 +133,8 @@ for widget in (QWebEngineView, QPdfDocument, QAudioSink, QWebSocket):
     assert widget.staticMetaObject.className()
 app = QApplication([])
 setup(app)
+assert len(public_examples()) == 15
+print("Voice preview catalog in the standalone application verified")
 print("Embedded Qt", qVersion(), "and Windows components loaded")
 verify_cpp_runtime()
 print("TTS backends", QTextToSpeech.availableEngines())

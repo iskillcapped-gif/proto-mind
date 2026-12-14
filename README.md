@@ -10,27 +10,43 @@ jump in a screen recording and checks the total. Try the same
 [eight-second clip](https://virencore.com/assets/show-me/seat-picker.mp4)
 in **+ → Show Me → Analyze clip**. [Walkthrough and privacy notes](native/SHOW_ME.md).
 
-**Portable beta for other users:** the Apple Silicon macOS package includes its
-own runtimes, first-connection screen and per-user profile. It needs no source
-checkout, Homebrew or Node to launch. Published downloads and this development
-checkout can have different versions; a local build does not publish an update.
-[Install and connect](INSTALL_MACOS.md) · [Build and distribution status](native/Distribution/README.md).
-The beta is ad-hoc signed and not Apple-notarized. The developer installation
-and its personal data remain separate from portable builds.
+## Download 0.79.1
 
-**Windows 0.79.0 is a development build.** The Windows client works directly
-on the PC and includes its own runtimes. Start in offline demo mode or connect
-a model. See [Windows setup, testing and limitations](windows/README.md) ·
-[Установка и первый запуск на Windows](windows/START_RU.md). A development
-build does not create a public download.
+| Platform | Package | First launch |
+| --- | --- | --- |
+| macOS 14+ · Apple Silicon | [Mac beta · DMG](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.79.1-beta/Proto-Mind-0.79.1-arm64-beta.dmg) | [Mac instructions](INSTALL_MACOS.md) · Ad-hoc signed, without Apple notarization |
+| Windows x64 | [Windows preview · EXE](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.79.1-beta/Proto-Mind-0.79.1-Windows-x64-Setup.exe) | [Windows instructions](windows/README.md) · [Первый запуск](windows/START_RU.md) · Unsigned |
+
+[Checksums for both installers](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.79.1-beta/SHA256SUMS)
+· [Release notes](https://github.com/iskillcapped-gif/proto-mind/releases/tag/v0.79.1-beta)
+
+Both packages include their own runtimes and use per-user profiles. The Windows
+preview works directly on your PC. Its automated checks run on Windows Server
+x64. Tests on a personal Windows PC with physical audio devices are pending.
+The [portable Mac installation](native/Distribution/README.md) keeps the
+development profile separate.
+
+## Voice on both desktops
+
+- Fold an active conversation into the cube. The orb keeps the call visible
+  with controls to expand, mute and hang up. Ending voice leaves accepted work running.
+- With system speech, start work in the current chat, ask “Task status”, say
+  “Stop the task” or send a correction to a running Codex or Claude task that
+  accepts updates. “Stop” during playback interrupts the voice. Full access
+  and API models default to manual send. Model usage still applies.
+- GPT Live 1 can find and manage PM tasks through a separate paid API
+  connection. Choose a speaker in **Settings → Voice**. Preview system voices
+  and available OpenAI recordings for free. Other Live previews require a
+  confirmed API request for a short greeting. Previewing never opens the
+  microphone or sends chat content.
 
 For current development guidance, see [`AGENTS.md`](AGENTS.md). The [current priority map](PROTO_MIND_EVOLUTION_ROADMAP.md) identifies completed work and the next product stage. Architectural context and historical evidence live in `PROTO_MIND_ARCHITECT_LEDGER.md`.
 
 ## Native macOS Direction
 
-The current development workspace is **Native 0.79.0 / PM Remote 0.2.0 Preview**, built with SwiftUI/AppKit over the existing Python cognitive core. Models can work with PM projects, conversations, browser pages, documents and explicitly connected services. This development line is separate from the earlier submitted Build Week baseline. [Download the 0.78.0 portable beta for Apple Silicon](https://github.com/iskillcapped-gif/proto-mind/releases/tag/v0.78.0-beta).
+The current development workspace is **Native 0.79.1 / PM Remote 0.2.0 Preview**, built with SwiftUI/AppKit over the existing Python cognitive core. Models can work with PM projects, conversations, browser pages, documents and explicitly connected services. This development line is separate from the earlier submitted Build Week baseline.
 
-**New in 0.78.0** — switch projects and your window positions come back. Use
+**Window layouts** — switch projects and your window positions come back. Use
 the browser star to save a project bookmark, the speaker under a reply to hear
 it read aloud, or **Compare** next to an edited file to review the recorded
 changes. PM labels incomplete excerpts and keeps the file on disk untouched.
@@ -43,14 +59,9 @@ chat and reads the model’s reply. Model usage still applies. With Full Mac acc
 or an API model the default is to press **Send**. The separate GPT Live mode remains
 available. See [installation and privacy notes](INSTALL_MACOS.md).
 
-**In development (0.79.0).** Speak over a Mac voice reply to interrupt it or say
-“Stop” to end playback. Preview a Mac voice in **Settings → Voice** or select a
-GPT Live voice for the next call. The floating panel follows the conversation
-with a responsive light pattern, a text status and an optional transcript.
-
 The address bar suggests sites locally. Each file panel keeps its own project,
 folder and filter. Portable users get a sidebar **Update** offer when GitHub
-lists a newer Mac installer. In 0.79.0 the offer is also visible with the sidebar
+lists a newer Mac installer. The offer is also visible with the sidebar
 closed. When the app has already been replaced, the same control offers to restart
 after active work ends. The current pins are Codex 0.177.4 and Claude Code
 2.1.346 (SDK 0.2.193). **Persistent** appears in violet only when Codex advertises
