@@ -392,7 +392,7 @@ class ChatView(QFrame):
 
     def scrolled(self, value):
         bar = self.view.verticalScrollBar()
-        self.auto_bottom = value >= bar.maximum() - 34
+        self.auto_bottom = self.findbar.active is None and value >= bar.maximum() - 34
         self.jump.setVisible(not self.auto_bottom)
         self.jump.move(
             (self.view.viewport().width() - self.jump.width()) // 2, self.view.viewport().height() - 38
@@ -400,7 +400,9 @@ class ChatView(QFrame):
         self.jump.raise_()
 
     def grew(self, *args):
-        if self.auto_bottom:
+        # A queued layout or range change can land after a search result.
+        # Only an explicit jump to the end should dismiss a match.
+        if self.auto_bottom and self.findbar.active is None:
             self.bottom()
 
     def bottom(self):
@@ -542,7 +544,7 @@ class ChatView(QFrame):
             self.thread.addWidget(holder)
         self.thread.addStretch(1)
         if self.auto_bottom and self.findbar.active is None:
-            QTimer.singleShot(0, self, self.bottom)
+            QTimer.singleShot(0, self, self.grew)
 
     def more(self):
         self.shown_count += 40

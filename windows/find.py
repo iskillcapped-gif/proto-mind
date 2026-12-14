@@ -62,6 +62,7 @@ class FindBar(QFrame):
 
     def edited(self):
         self.token += 1
+        self.count.setToolTip("")
         self.matches = []
         self.index = 0
         self.count.setText("…")
@@ -96,6 +97,15 @@ class FindBar(QFrame):
         def done(data, error):
             if token != self.token or self.isHidden() or key != self.view.key:
                 return
+            if error:
+                self.count.setText("!")
+                self.count.setToolTip(
+                    t(
+                        "Unable to read messages. Try again.",
+                        "Не удалось прочитать сообщения. Повторите поиск.",
+                    )
+                )
+                return
             self.matches = data or []
             self.index = 0
             self.step(0)
@@ -114,7 +124,7 @@ class FindBar(QFrame):
 
     def jump(self, seq):
         self.active = seq
-        self.view.auto_bottom = False
+        self.view.auto_bottom = seq is None
         self.view.last_rows = None
         self.view.refresh(self.view.key)
 

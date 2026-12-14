@@ -208,9 +208,23 @@ def run(app, out):
             assert search.view.key == keys[0]
             search.reveal()
             search.query.setText("Review a proposal")
-            pump(5, lambda: bool(search.matches))
+            try:
+                pump(5, lambda: bool(search.matches))
+            except TimeoutError as exc:
+                raise AssertionError(
+                    (search.isHidden(), search.count.text(), search.token, search.view.key == keys[0])
+                ) from exc
             assert len(search.matches) >= 1 and search.active is not None
-            search.exit()
+            # A late scroll callback and dock resize must not close the search.
+            search.view.scrolled(search.view.view.verticalScrollBar().maximum())
+            search.view.grew()
+            window.expand(window.panes[1])
+            pump()
+            window.expand(window.panes[1])
+            pump()
+            assert search.isVisible() and search.active is not None
+            search.view.bottom()
+            assert search.isHidden() and search.active is None
             assert not s.get("plan." + keys[0])
             journal = window.panes[1].chat.journal()
             pump(5, lambda: bool(journal.records))
