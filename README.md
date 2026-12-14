@@ -1,6 +1,7 @@
 # Proto-Mind
 
-Proto-Mind is a personal cognitive-agent architecture and native macOS workspace.
+Proto-Mind is a personal AI workspace with a shared Python core, a native macOS app
+and a [Windows x64 desktop preview](windows/README.md).
 
 **[Watch Show Me in 43 seconds](https://virencore.com/#show-me)** · [Демо с русскими субтитрами](https://virencore.com/ru/#show-me)
 
@@ -16,6 +17,12 @@ checkout can have different versions; a local build does not publish an update.
 [Install and connect](INSTALL_MACOS.md) · [Build and distribution status](native/Distribution/README.md).
 The beta is ad-hoc signed and not Apple-notarized. The developer installation
 and its personal data remain separate from portable builds.
+
+**Windows 0.79.0 is a development build.** The Windows client works directly
+on the PC and includes its own runtimes. Start in offline demo mode or connect
+a model. See [Windows setup, testing and limitations](windows/README.md) ·
+[Установка и первый запуск на Windows](windows/START_RU.md). A development
+build does not create a public download.
 
 For current development guidance, see [`AGENTS.md`](AGENTS.md). The [current priority map](PROTO_MIND_EVOLUTION_ROADMAP.md) identifies completed work and the next product stage. Architectural context and historical evidence live in `PROTO_MIND_ARCHITECT_LEDGER.md`.
 

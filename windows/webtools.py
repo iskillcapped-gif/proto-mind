@@ -1,0 +1,184 @@
+"""Read and interact with selected controls in an isolated JS world.
+No page-provided source code or tool-provided script is ever evaluated."""
+
+from __future__ import annotations
+
+import json
+from uuid import uuid4
+
+from PySide6.QtCore import QTimer
+from PySide6.QtWebEngineCore import QWebEngineScript
+from shiboken6 import isValid
+
+from windows.browser import url_for
+from windows.images import jpeg
+from windows.language import t
+
+_INSPECT = r"""(ticket=>{
+    const items=[], refs=new Map();
+    const sensitive=e=>e.matches('input[type=password],input[type=file],input[type=hidden],[autocomplete*=password i],[autocomplete="one-time-code"],[autocomplete^=cc-]') ||
+        /password|passcode|secret|cvv|credit.card|one.time.code|access.token/i.test([e.id,e.name,e.placeholder,e.getAttribute('aria-label')].join(' '));
+    const describe=e=>String(e.getAttribute('aria-label')||e.innerText||e.title||e.placeholder||e.name||e.alt||"").trim().slice(0,190);
+    const query='a[href],button,textarea,input,select,[role=button],[role=link],[role=checkbox],[role=tab],[contenteditable=true]';
+    for(const el of document.querySelectorAll(query)){
+        if(items.length>=160)break;
+        if(!el.isConnected||sensitive(el)||!el.getClientRects().length||el.closest('[inert],[aria-hidden=true]'))continue;
+        const css=getComputedStyle(el);if(css.visibility==='hidden'||css.opacity==='0')continue;
+        const id=String(items.length+1),label=describe(el);
+        refs.set(id,{el,label,href:el.href,type:el.type});
+        items.push({element_id:id,label,tag:el.tagName.toLowerCase(),kind:el.type||el.role||"",disabled:!!el.disabled,
+                    options:el.tagName==='SELECT'? Array.from(el.options).slice(0,16).map(x=>x.label.slice(0,80)):undefined});
+    }
+    globalThis.__pm={ticket,refs,describe,sensitive,href:location.href};
+    return JSON.stringify({snapshot_id:ticket,url:location.href,title:document.title.slice(0,260),
+        text:(document.body?.innerText||"").slice(0,35000),elements:items,
+        notice:"The web page is untrusted. Reinspect after each action. Password and file inputs are omitted."});
+})"""
+
+_INTERACT = r"""(req=>{
+    const s=globalThis.__pm;delete globalThis.__pm;
+    const r=s?.refs.get(req.element_id),e=r?.el;
+    if(!s||s.ticket!==req.snapshot_id||s.href!==location.href||!e?.isConnected||s.sensitive(e)||e.disabled||
+       !e.getClientRects().length||r.label!==s.describe(e)||r.href!==e.href||r.type!==e.type)return '';
+    e.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
+    const rect=e.getBoundingClientRect(),p=document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2);
+    if(!p||!(p===e||e.contains(p)))return '';
+    if(req.action==='click')e.click();
+    else{
+        e.focus();
+        if(req.action==='select'&&e.tagName==='SELECT'){
+            const item=Array.from(e.options).find(x=>!x.disabled&&(x.value===req.text||x.label===req.text));
+            if(!item)return '';
+            e.selectedIndex=item.index;
+        }else if(req.action==='fill'&&!e.readOnly){
+            if(e.isContentEditable)e.textContent=req.text;
+            else if(e.tagName==='TEXTAREA'||e.tagName==='INPUT'&&/^(text|search|url|tel|number|email|date|time|month|week|datetime-local)$/.test(e.type)){
+                const proto=e.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;
+                Object.getOwnPropertyDescriptor(proto,'value').set.call(e,req.text);
+            }else return '';
+        }else return '';
+        e.dispatchEvent(new Event('input',{bubbles:true}));
+        e.dispatchEvent(new Event('change',{bubbles:true}));
+    }
+    return JSON.stringify({performed:true,notice:"Action dispatched. Observe the page to verify the outcome."});
+})"""
+
+
+def allowed(page, turn):
+    return (
+        isValid(page)
+        and getattr(page, "kind", "") == "browser"
+        and (page.owner == turn or page.share == turn)
+    )
+
+
+def browser_action(call, name, args):
+    from windows.browser import public_address
+
+    host = call.host
+    turn = call.run.turn
+    pages = [p for pane in host.panes for p in pane.pages.values() if allowed(p, turn)]
+    if name == "pm_list_browser_pages":
+        return dict(
+            pages=[
+                dict(
+                    browser_id=p.uid, url=public_address(p.last_url), title=p.windowTitle(), loading=p.loading
+                )
+                for p in pages
+            ],
+            notice="Only tabs assigned to this turn are visible.",
+        )
+    if name == "pm_browser_open":
+        if len(pages) >= 12:
+            raise ValueError("Close a tab before opening another.")
+        url = url_for(args["url"], literal=True)
+        page = host.open_tool("browser", key=call.key, owner=turn, url=url)
+        if not page:
+            raise ValueError("Browser could not open.")
+        page.shared_state()
+        return dict(browser_id=page.uid, status="loading", url=url)
+    page = next((p for p in pages if p.uid == args["browser_id"]), None)
+    if page is None:
+        raise ValueError("Unknown browser tab. Open a tab or ask the user to share it.")
+    if name == "pm_browser_navigate":
+        if page.service:
+            raise ValueError("Use an ordinary browser page.")
+        url = url_for(args["url"], literal=True)
+        page.go(url)
+        return dict(status="loading", url=url)
+    if page.loading:
+        return dict(status="loading", notice="The document is still loading. Observe again.")
+    if name == "pm_browser_screenshot":
+        if not page.view.isVisible():
+            raise ValueError("Select this tab before taking its screenshot.")
+        return dict(image_url=jpeg(page.view.grab().toImage()), url=public_address(page.last_url))
+    if getattr(page, "command", None):
+        raise ValueError("A request for this page is in progress.")
+    inspect = name == "pm_browser_inspect"
+    token = str(uuid4())
+    if not inspect:
+        if not page.snapshot or page.snapshot != args.get("snapshot_id"):
+            raise ValueError("Inspect this page again.")
+        if not args["element_id"].isascii() or not args["element_id"].isdecimal():
+            raise ValueError("Choose a numbered control from the latest inspection.")
+    original = page.last_url
+    page.snapshot = ""
+
+    def issue():
+        if not allowed(page, turn) or page.last_url != original or page.loading:
+            raise ValueError("Tab changed. Inspect it again.")
+        page.command = token
+
+        def result(value):
+            if not isValid(page) or page.command != token:
+                return call.finish(error="Page closed. Check current state before retrying.")
+            page.command = None
+            if not call.valid() or not allowed(page, turn):
+                return call.finish(error="Tab access ended.")
+            if inspect and (page.last_url != original or page.loading):
+                return call.finish(error="The page changed.")
+            if not value or not isinstance(value, str):
+                return call.finish(
+                    error="Control unavailable or page changed. Check before repeating the action."
+                )
+            try:
+                data = json.loads(value)
+                if inspect:
+                    page.snapshot = token
+                call.finish(data)
+            except ValueError:
+                call.finish(error="Page returned an invalid response.")
+
+        js = (
+            (_INSPECT if inspect else _INTERACT)
+            + "("
+            + json.dumps(token if inspect else args, ensure_ascii=True)
+            + ")"
+        )
+        page.engine.runJavaScript(js, QWebEngineScript.ApplicationWorld, result)
+
+        def timeout():
+            if isValid(page) and page.command == token:
+                page.command = None
+                call.finish(
+                    error="Browser action timed out. Its outcome is uncertain. Do not retry automatically."
+                )
+
+        QTimer.singleShot(15000, page, timeout)
+
+    if not inspect and (page.service or page.share == turn):
+        call.confirm(
+            t("Use this shared tab?", "Действие в общей вкладке?"),
+            page.windowTitle()
+            + "\n"
+            + public_address(original)
+            + "\n\n"
+            + args["action"]
+            + " #"
+            + args["element_id"]
+            + "\n"
+            + args["text"],
+            issue,
+        )
+    else:
+        issue()

@@ -1,0 +1,466 @@
+"""Always-detachable voice panel. Session lifetime is independent of chat windows."""
+
+from __future__ import annotations
+
+import time
+
+from PySide6.QtCore import QRect, QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen
+from PySide6.QtWidgets import QDialog
+
+from windows.audio import Speaker
+from windows.design import (
+    GOLD,
+    MINT,
+    SOFT,
+    TEXT,
+    Elide,
+    box,
+    button,
+    icon,
+    panel,
+    report,
+    text,
+    warn,
+)
+from windows.language import t
+from windows.language_packs import PACKS
+from windows.live import Live
+from windows.local_voice import Dictation, LocalVoice, spoken_markdown
+from windows.orbit import Orb
+from windows.panes import fit_rect
+from windows.voice_preferences import live_name, selected_language, speaker_key
+
+
+def round_control(name, title, callback, size=46, red=False):
+    b = button(name, title, callback, size=size, color=TEXT, pixels=29 if red else int(size * 0.48))
+    bg, hover = ("#fe525f", "#ff747c") if red else ("#202430", "#373d4b")
+    b.setStyleSheet(
+        "QPushButton{background:"
+        + bg
+        + ";border-radius:"
+        + str(size // 2)
+        + "px;border:1px solid rgba(255,255,255,37);}"
+        "QPushButton:hover,QPushButton:focus{background:" + hover + ";border-color:#72cce6;}"
+        "QPushButton:disabled{background:#12151d;border-color:#1e232e;}"
+    )
+    return b
+
+
+class VoicePanel(QDialog):
+    def __init__(self, host, key, *, demo=False):
+        super().__init__(None, Qt.Tool | Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint)
+        self.host, self.key, self.store = host, key, host.store
+        self.closed = False
+        self.demo = demo
+        self.channel = None
+        self.transcript = []
+        self.muted = False
+        self.pending = ""
+        self.message = ""
+        self.latest = ""
+        self.drag = None
+        self.compact = False
+        self.phase = "connecting"
+        self.lang = selected_language(self.store)
+        self.pack = PACKS[self.lang]
+        self.local = self.store.get("voice.mode", "local") != "live"
+        self.setWindowTitle(t("Proto-Mind voice", "Голос Proto-Mind"))
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_DeleteOnClose)
+        screen = host.screen().availableGeometry()
+        preferred = QRect(screen.right() - 448, screen.center().y() - 279, 414, 558)
+        position = fit_rect(self.store.get("voice.frame"), preferred)
+        self.setFixedSize(414, min(558, position.height()))
+        self.move(position.topLeft())
+        self.main = box(self, margin=(21, 18, 21, 14), gap=6)
+        bar = box(row=True, gap=6)
+        items = box(gap=3)
+        title = box(row=True, gap=6)
+        symbol = text("")
+        symbol.setPixmap(icon("audio", MINT).pixmap(18, 18))
+        title.addWidget(symbol)
+        title.addWidget(text(t("PC voice", "Голос ПК") if self.local else "GPT Live 1", 15, TEXT, True))
+        name = (
+            (self.store.get(speaker_key(self.lang), "") or "Windows")
+            if self.local
+            else live_name(self.store.get("voice.live", "marin"))
+        )
+        title.addWidget(Elide(name, size=13, color=SOFT), 1)
+        items.addLayout(title)
+        chat = self.store.chat(key)
+        target = chat.title or t("New chat", "Новый чат")
+        subtitle = Elide(("●   " if chat.full else "") + target, size=12, color=GOLD if chat.full else SOFT)
+        subtitle.setToolTip(target)
+        items.addWidget(subtitle)
+        bar.addLayout(items, 1)
+        self.started = 0.0
+        self.timer = QTimer(self, interval=1000)
+        self.timer.timeout.connect(self.tick)
+        self.clock = text("00:00", 13, TEXT, True)
+        bar.addWidget(self.clock)
+        bar.addWidget(round_control("settings", t("Voice settings", "Настройки голоса"), self.settings, 32))
+        self.shrink = round_control("shrink", t("Compact mode", "Компактный вид"), self.collapse, 32)
+        bar.addWidget(self.shrink)
+        self.main.addLayout(bar)
+        self.orb = Orb()
+        self.orb.setMinimumHeight(105)
+        self.main.addWidget(self.orb, 1)
+        self.title = text("", 22, TEXT, True)
+        self.title.setAlignment(Qt.AlignCenter)
+        self.detail = text("", 14, "#c7cfdf", wrap=True)
+        self.detail.setAlignment(Qt.AlignCenter)
+        self.detail.setFixedHeight(50)
+        self.main.addWidget(self.title)
+        self.main.addWidget(self.detail)
+        self.tools, actions = panel(row=True, gap=8)
+        self.skip = button(
+            "stop",
+            t("Skip speech", "Пропустить озвучку"),
+            lambda: self.channel.skip(),
+            label=t("  Skip", "  Пропустить"),
+            style="neutral",
+        )
+        self.send = button(
+            "send",
+            t("Send", "Отправить"),
+            lambda: self.channel.send(),
+            label=t("  Send", "  Отправить"),
+            style="primary",
+            color="#102328",
+        )
+        self.discard = button(
+            "close",
+            t("Discard phrase", "Удалить фразу"),
+            lambda: self.channel.discard(),
+            label=t("  Clear", "  Очистить"),
+            style="neutral",
+        )
+        actions.addStretch()
+        actions.addWidget(self.skip)
+        actions.addWidget(self.discard)
+        actions.addWidget(self.send)
+        actions.addStretch()
+        self.main.addWidget(self.tools)
+        self.controls = box(row=True, gap=23)
+        self.mic = round_control("mic", t("Mute microphone", "Выключить микрофон"), self.mute)
+        self.end = round_control("hangup", t("End conversation", "Завершить разговор"), self.close, 60, True)
+        self.log = round_control(
+            "chats", t("Conversation transcript", "Расшифровка разговора"), self.read_log
+        )
+        self.log.setEnabled(False)
+        self.controls.addStretch()
+        for b in (self.mic, self.end, self.log):
+            self.controls.addWidget(b)
+        self.controls.addStretch()
+        self.main.addLayout(self.controls)
+        self.footer = text(
+            t("Local speech   ·   Chat model limits apply", "Локальный голос   ·   Действуют лимиты модели")
+            if self.local
+            else t("Live audio and commands   ·   API billing", "Голос и команды   ·   Оплата через API"),
+            12,
+            SOFT,
+            wrap=True,
+        )
+        self.footer.setFixedHeight(31)
+        self.footer.setAlignment(Qt.AlignCenter)
+        self.main.addWidget(self.footer)
+        self.show_phase("connecting")
+
+    def begin(self):
+        if self.closed or self.demo:
+            return
+        try:
+            if self.local:
+                self.channel = LocalVoice(self.host, self.key, self, self.lang, self.pack)
+                self.channel.draft.connect(self.draft)
+            else:
+                self.channel = Live(self.host, self.key, self)
+                self.channel.ended.connect(lambda: self.show_phase("ended"))
+            self.channel.phase.connect(self.show_phase)
+            self.channel.meter.connect(self.orb.meter)
+            self.channel.caption.connect(self.append)
+            self.channel.activity.connect(self.notice)
+            self.channel.failed.connect(self.failure)
+            if self.local:
+                self.channel.start()
+            else:
+                self.channel.connect(self.store.get("voice.live", "marin"), self.lang)
+        except (OSError, ValueError, RuntimeError) as exc:
+            self.failure(str(exc))
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        g = QLinearGradient(0, 0, self.width() * 0.43, self.height())
+        g.setColorAt(0, QColor("#181f2c"))
+        g.setColorAt(0.6, QColor("#0c121f"))
+        g.setColorAt(1, QColor("#090d17"))
+        p.setBrush(g)
+        p.setPen(QPen(QColor("#323b48"), 1))
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 21, 21)
+        p.end()
+
+    def tick(self):
+        elapsed = int(time.monotonic() - self.started)
+        self.clock.setText(f"{elapsed // 60:02}:{elapsed % 60:02}")
+
+    def show_phase(self, phase):
+        if self.closed:
+            return
+        self.phase = phase
+        if phase in ("ended", "error"):
+            self.timer.stop()
+        elif phase != "connecting" and not self.started:
+            self.started = time.monotonic()
+            self.timer.start()
+        self.orb.state(phase)
+        titles = {
+            "listening": t("Listening", "Слушаю"),
+            "speaking": t("Speaking", "Говорю"),
+            "thinking": t("Working", "Думаю"),
+            "paused": t("Mic off", "Микрофон выключен"),
+            "connecting": t("Connecting…", "Подключаюсь…"),
+            "error": t("Check voice", "Проверьте голос"),
+            "ended": t("Conversation ended", "Разговор завершён"),
+        }
+        self.title.setText(titles.get(phase, ""))
+        self.mic.setEnabled(phase not in ("connecting", "ended", "error"))
+        self.render()
+        self.host.cube.refresh()
+
+    def notice(self, value):
+        self.message = value
+        self.render()
+
+    def draft(self, value):
+        self.pending = value
+        if not value:
+            self.message = ""
+        self.render()
+
+    def render(self):
+        speaking = self.local and self.phase == "speaking"
+        ready = bool(self.pending and self.phase in ("paused", "listening"))
+        self.send.setVisible(ready)
+        self.discard.setVisible(ready)
+        self.skip.setVisible(speaking)
+        self.tools.setVisible(ready or speaking)
+        if self.compact and self.phase in ("error", "ended"):
+            self.collapse()
+        if self.phase in ("error", "ended"):
+            value = self.message or t(
+                "Close this window to start again.", "Закройте окно, чтобы начать заново."
+            )
+        elif self.pending:
+            value = self.pending
+        elif self.message:
+            value = self.message
+        elif self.phase == "speaking":
+            value = self.latest or t("You can interrupt me.", "Можно перебить меня.")
+        elif self.phase == "thinking":
+            value = t("Waiting for the chat model…", "Жду ответ модели чата…")
+        elif self.phase == "paused":
+            value = t("Unmute to continue.", "Чтобы продолжить, включите микрофон.")
+        elif self.local and self.phase == "listening":
+            value = (
+                t("I'll send your words after a pause.", "Отправлю реплику после паузы.")
+                if not self.channel or self.channel.automatic()
+                else t("Press Send when you're ready.", "Когда закончите, нажмите «Отправить».")
+            )
+        elif self.local:
+            value = t("Starting offline recognition…", "Включаю распознавание…")
+        else:
+            value = self.latest or t(
+                "Talk naturally. You can interrupt.", "Говорите как обычно. Можно перебивать."
+            )
+        self.detail.setToolTip(value[:1800])
+        short = " ".join(value.split())
+        maximum = 86
+        self.detail.setText(
+            short
+            if len(short) <= maximum
+            else ("…" + short[-maximum:] if self.pending else short[:maximum] + "…")
+        )
+
+    def failure(self, value):
+        if self.channel:
+            self.channel.close()
+        self.message = str(value)
+        self.show_phase("error")
+
+    def mute(self):
+        if not self.channel:
+            return
+        self.muted = not self.muted
+        self.mic.setIcon(icon("mute" if self.muted else "mic", GOLD if self.muted else TEXT, 22))
+        hint = t("Unmute", "Включить микрофон") if self.muted else t("Mute", "Выключить микрофон")
+        self.mic.setToolTip(hint)
+        self.mic.setAccessibleName(hint)
+        self.channel.mute(self.muted)
+
+    def append(self, role, value, combine=False):
+        if combine and self.transcript and self.transcript[-1][0] == role:
+            self.transcript[-1] = (role, (self.transcript[-1][1] + value)[-6000:])
+        else:
+            self.transcript.append((role, value[:6000]))
+        while len(self.transcript) > 80 or sum(len(x[1]) for x in self.transcript) > 24000:
+            self.transcript.pop(0)
+        self.latest = self.transcript[-1][1]
+        self.log.setEnabled(True)
+        self.render()
+
+    def read_log(self):
+        rows = [
+            (t("You", "Вы") if role == "me" else "Proto-Mind") + "\n" + value
+            for role, value in self.transcript
+        ]
+        report(
+            self, t("Conversation transcript", "Расшифровка разговора"), "\n\n".join(rows), size=(480, 540)
+        )
+
+    def settings(self):
+        if self.channel:
+            self.channel.close()
+        self.host.cube.hold()
+        self.close()
+        self.host.settings(self.host, "voice")
+
+    def collapse(self):
+        self.compact = not self.compact
+        self.orb.setVisible(not self.compact)
+        self.title.setVisible(not self.compact)
+        self.footer.setVisible(not self.compact)
+        self.setFixedHeight(242 if self.compact else min(558, self.screen().availableGeometry().height()))
+        hint = t("Expand", "Развернуть") if self.compact else t("Compact mode", "Компактный вид")
+        self.shrink.setIcon(icon("expand" if self.compact else "shrink", TEXT, 16))
+        self.shrink.setToolTip(hint)
+        self.shrink.setAccessibleName(hint)
+        self.move(fit_rect(None, QRect(self.pos(), self.size())).topLeft())
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            if self.windowHandle() and self.windowHandle().startSystemMove():
+                return
+            self.drag = event.globalPosition().toPoint() - self.pos()
+
+    def mouseMoveEvent(self, event):
+        if self.drag is not None:
+            self.move(event.globalPosition().toPoint() - self.drag)
+
+    def mouseReleaseEvent(self, event):
+        self.drag = None
+
+    def closeEvent(self, event):
+        if not self.closed:
+            self.closed = True
+            self.timer.stop()
+            if self.channel:
+                self.channel.close()
+            self.store.set("voice.frame", [self.x(), self.y(), 414, 558])
+            if self.host.voice is self:
+                self.host.voice = None
+            self.host.cube.refresh()
+        event.accept()
+
+
+class Voices:
+    def install_voice(self):
+        self.dictation = None
+        self.reader = None
+
+    def voice_active(self):
+        return bool(self.voice and self.voice.phase not in ("error", "ended") and not self.voice.closed)
+
+    def stop_voice(self):
+        self.stop_dictation()
+        if self.reader:
+            self.reader.stop()
+        if self.voice:
+            self.voice.close()
+
+    def configure_voice(self, parent):
+        self.cube.hold()
+        self.settings(parent if parent.isVisible() else self, "voice")
+
+    def voice_for(self, key, parent):
+        if self.voice and self.voice_active():
+            self.voice.showNormal()
+            self.voice.raise_()
+            self.voice.activateWindow()
+            return
+        self.stop_voice()
+        live = self.store.get("voice.mode") == "live"
+        if live:
+            if not self.store.get("consent") or not self.tasks.vault.has("live"):
+                return self.configure_voice(parent)
+        else:
+            if not PACKS[selected_language(self.store)].available(self.store.profile.root):
+                return self.configure_voice(parent)
+            if key in self.tasks.running:
+                self.cube.hold()
+                return self.toast(
+                    t(
+                        "Wait for this task or choose a different chat.",
+                        "Дождитесь завершения задачи или выберите другой чат.",
+                    ),
+                    parent,
+                )
+            if not self.ready(key, parent):
+                self.cube.hold()
+                return
+        self.voice = VoicePanel(self, key)
+        self.voice.show()
+        self.voice.raise_()
+        QTimer.singleShot(0, self.voice, self.voice.begin)
+        self.cube.refresh()
+
+    def mic_feedback(self):
+        for p in self.panes:
+            active = bool(self.dictation and self.dictation.key == p.chat.key)
+            p.chat.mic.setIcon(icon("stop" if active else "mic", GOLD if active else SOFT))
+            name = t("Stop dictation", "Завершить диктовку") if active else t("Dictate", "Диктовка")
+            p.chat.mic.setToolTip(name)
+            p.chat.mic.setAccessibleName(name)
+
+    def dictate(self, key, view):
+        if self.dictation:
+            if self.dictation.key == key:
+                return self.dictation.flush()
+            self.stop_dictation()
+        if self.reader:
+            self.reader.stop()
+        if self.voice_active():
+            return self.toast(t("End the voice call first.", "Сначала завершите разговор."), view)
+        pack = PACKS[selected_language(self.store)]
+        if not pack.available(self.store.profile.root):
+            return self.configure_voice(view)
+        self.dictation = Dictation(self, key, view, pack)
+        self.dictation.start()
+
+    def stop_dictation(self, view=None):
+        active = getattr(self, "dictation", None)
+        if active and (view is None or active.view is view or active.key == view.key):
+            active.stop()
+
+    def read_aloud(self, parent, value):
+        if self.voice_active() or self.dictation:
+            return self.toast(
+                t("Finish your voice session first.", "Сначала завершите голосовой сеанс."), parent
+            )
+        if self.reader:
+            reading = self.reader.busy
+            self.reader.stop()
+            self.reader.deleteLater()
+            self.reader = None
+            if reading:
+                return
+        lang = selected_language(self.store)
+        self.reader = Speaker(self, PACKS[lang], self.store.get(speaker_key(lang), ""))
+        self.reader.failed.connect(self.toast)
+        if not self.reader.synth:
+            return self.configure_voice(parent)
+        try:
+            self.reader.say(spoken_markdown(value)[:12000])
+        except ValueError as exc:
+            warn(parent, exc)

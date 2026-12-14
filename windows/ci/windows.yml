@@ -1,0 +1,89 @@
+name: Windows desktop
+on:
+  workflow_dispatch:
+    inputs:
+      installer:
+        description: 'Create a private installer after runtime checks'
+        type: boolean
+        default: false
+      download:
+        description: 'Keep the checked installer as an artifact for one day'
+        type: boolean
+        default: false
+      runtime:
+        description: 'Verify the embedded interpreter, both CLIs and document runtimes'
+        type: boolean
+        default: true
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-2025
+    timeout-minutes: 24
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          architecture: 'x64'
+          cache: pip
+          cache-dependency-path: 'windows/packaging/*.txt'
+      - name: Install verified desktop wheels
+        run: |
+          python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r windows/packaging/ui.txt
+      - name: Test the portable core
+        run: |
+          python -X faulthandler -u -m unittest discover -v -s windows/tests
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "Test runner exited with $LASTEXITCODE"
+            exit 1
+          }
+      - name: Check concurrent bridge shutdown and repeated task loading
+        run: python -X faulthandler -u -m unittest -v windows.tests.test_suggestions windows.tests.test_tasks windows.tests.test_suggestions windows.tests.test_tasks
+      - name: Exercise the desktop with the Windows window system
+        env:
+          QT_QPA_PLATFORM: windows
+          PM_TEST_CAPTURE: '1'
+        run: |
+          python -X faulthandler -m windows --self-test "$env:RUNNER_TEMP\screens"
+          if ($LASTEXITCODE -ne 0) {
+            Get-Content "$env:RUNNER_TEMP\screens\failure.txt" -ErrorAction SilentlyContinue
+            exit 1
+          }
+          Get-Content "$env:RUNNER_TEMP\screens\check.json"
+      - name: Exercise compact layouts at 125 and 150 percent scaling
+        env:
+          QT_QPA_PLATFORM: windows
+        run: |
+          foreach ($scale in "1.25", "1.50") {
+            $env:QT_SCALE_FACTOR = $scale
+            python -X faulthandler -m windows.ci.display "$env:RUNNER_TEMP\screens"
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-screens
+          path: ${{ runner.temp }}/screens/*.png
+          retention-days: 1
+      - name: Verify standalone Windows runtime
+        if: inputs.runtime || inputs.installer
+        run: |
+          Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          python -u windows/packaging/assemble.py "$env:RUNNER_TEMP\pm"
+      - name: Exercise per-user installation, update interlock and uninstall
+        if: inputs.installer
+        run: python -u windows/packaging/installer.py "$env:RUNNER_TEMP\pm" --test-install
+      - uses: actions/upload-artifact@v4
+        if: inputs.installer && inputs.download
+        with:
+          name: Proto-Mind-Windows-x64
+          path: ${{ runner.temp }}/pm/output/*
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1

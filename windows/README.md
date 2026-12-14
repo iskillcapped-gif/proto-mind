@@ -1,0 +1,112 @@
+# Proto-Mind for Windows
+
+**0.79.0 · x64 development preview** · [Первый запуск на русском](START_RU.md)
+
+The Windows desktop runs locally on the PC. It shares the Python engine and
+provider protocols with macOS. The Qt interface, floating cube, audio devices,
+terminal and window controls run on Windows. No Mac or remote desktop is required.
+
+## Install a test build
+
+Use the per-user setup program and its matching SHA256SUMS from the same
+trusted build. This preview has no publisher signature. It has been tested on
+a hosted Windows Server x64 desktop. A Windows 11 PC with real audio devices
+is the recommended next testing environment. No ARM64 build has been tested.
+
+1. From the folder containing both files, verify the installer in PowerShell.
+   Compare against a checksum obtained through a trusted channel before running.
+
+   ```powershell
+   $setup = 'Proto-Mind-0.79.0-Windows-x64-Setup.exe'
+   $expected = ((Get-Content -LiteralPath .\SHA256SUMS -Raw) -split '\s+')[0]
+   if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash -ne $expected) {
+       throw 'The installer checksum did not match.'
+   }
+   ```
+
+2. Run the installer as your normal Windows user. Allow about 2 GiB for the
+   application in addition to the installer, profile, optional recognition
+   packs and your projects. Start **Proto-Mind** from the Start menu.
+   The included Python, Qt, WebEngine, Codex and Claude runtimes are private
+   to this installation. Optional services such as Ollama, Git for Windows,
+   GitHub CLI and Tailscale are installed separately.
+3. For a first run without an account, choose **Connect AI → Account or source
+   → Offline demo → Choose model for this chat → Select**. Send a sentence.
+   Demo replies are generated locally from a fixture. Use **Use for new chats**
+   in the picker only if you want a persistent default.
+4. For real work, open **Settings → Models**. Pick a ChatGPT account, Claude
+   subscription, an API connection or a locally running Ollama model. Enable
+   cloud processing before signing into a cloud provider. Use the provider's
+   sign-in window. The chat model selector controls the model and effort for
+   each conversation. Your provider's plan, limits and charges apply.
+5. Start with a small test folder. **Chat only** is the default. The shield
+   enables full access for one chat after confirmation. It grants command,
+   network and file access with the Windows user's rights. The choice
+   persists for that chat until revoked or the model changes. Desktop control
+   has separate grants. Test only with a disposable window.
+
+## Work in parallel
+
+- **Ctrl+N** opens a new chat. **Ctrl+O** chooses a folder. Empty chats
+  appear in history only after a message. **Ctrl+K** searches conversations,
+  **Ctrl+F** searches inside a chat and **Ctrl+J** shows tasks and replies.
+- **Ctrl+2** and **Ctrl+3** toggle the two side windows. Each can hold a
+  chat, project files, a browser, a PowerShell terminal or web messengers.
+  Select a pane first, then choose a conversation. Detach, enlarge or restore
+  panes with the header controls. Save a layout from the project context menu.
+- **Ctrl+Shift+Space** switches to the cube. Hover for a preview, click to
+  keep the workspace open. Background tasks continue when the workspace is
+  hidden. Closing the app is different. Check open tasks before quitting.
+- **Ctrl+Shift+V** starts a conversation. The microphone in a composer does
+  dictation. In **Settings → Voice** select a local voice or GPT Live.
+  Local dictation uses a separately downloaded Vosk language pack, available
+  for English, Russian and Ukrainian. Spoken answers require a compatible
+  installed Windows voice. You can interrupt a local reply, say “stop” to end
+  playback or turn interruption off. Dictation and local playback do not
+  require a voice API key. The selected chat still processes the text.
+  GPT Live uses a separate OpenAI API key and can incur charges.
+- Use **+ → Video or audio** with Codex to review a recording or direct HTTPS
+  media file. Select a segment, inspect the preview and decide whether to
+  include sound. Repair mode needs a Git repository and a separate checkout.
+  Review the changes and verification results before applying them.
+- Open **+ → Task history** to inspect outcomes and recorded changes.
+  A completed answer by itself cannot verify that a file was written. If a
+  provider connection ends unexpectedly, check its receipt before resending.
+
+## Profile, updates and privacy
+
+The normal profile is `%LOCALAPPDATA%\VIRENCORE\Proto-Mind`. The program files
+live under `%LOCALAPPDATA%\Programs\VIRENCORE\Proto-Mind`. Reopening the same
+profile activates the existing window. Keep profiles on a local user drive.
+
+- Chat transcripts, drafts, project paths and browser data are personal files.
+  PM does not encrypt the chat database. API keys saved through the Windows
+  credentials adapter use user-scoped DPAPI. Subscription CLIs manage their
+  own sign-in state. Keep all profile folders out of support reports.
+- **Settings → Privacy** exports a conversation archive and imports selected
+  chats from a compatible Mac or Windows export. Imported conversations get
+  new IDs. Review text and drafts before moving them. Files, memory databases,
+  sign-ins, full-access grants and provider session IDs are not carried over.
+  This is a text transfer, not automatic sync. Project folders must be selected
+  on the new computer. Retaining copies of sent attachments is opt-in.
+- **Settings → Connections** contains optional GitHub, MCP, PM Remote and
+  Telegram integrations. Remote control is initially off. PM Remote listens
+  on loopback when enabled and requires a separately configured private HTTPS
+  route and pairing. Never publish the phone endpoint or the pairing code.
+  Only share specific chats. Sharing a full-access chat can authorize changes
+  on the computer. The control strip stops screen access. The emergency
+  shortcut **Ctrl+Alt+F10** is displayed when Windows registered it.
+- The app can check GitHub at startup and every six hours. Disable this in
+  **Settings → General** to use manual checks only. A newer published Windows
+  x64 asset must have a recognized tag, file name and SHA-256 digest. The
+  Update button downloads and checks the file. Finish work, exit PM and run
+  the verified installer yourself. A digest checks file integrity. It does
+  not establish publisher identity. Removing the program keeps the profile.
+
+## Development
+
+[Build and test](TESTING.md) gives exact commands, boundaries of the automated
+tests and a hardware checklist. Entry points are [the launcher](__main__.py),
+[desktop](shell.py), [task ownership](tasks.py), [private bridge processes](bridge.py),
+[history](storage.py), [voice](voice.py) and [Windows packaging](packaging/assemble.py).
+The Mac and iPhone targets stay in their own directories.
