@@ -448,6 +448,9 @@ and device checks, see [PM Remote for iPhone](../ios/README.md).
   [tests](../proto_mind/tests/) and compile checks. `test_flow.py` aggregates `test_flow_*.py` and
   `flow_fixtures.py` supplies shared fixtures. Add flow tests to the relevant topic and keep the
   aggregate and provenance inventory aligned.
+- **Windows.** See [Windows desktop checks](../windows/TESTING.md) for the Qt client, installer
+  and cross-platform history and phone tests. On a Mac, the optional pytest pass includes the
+  Windows suite when PySide6 and PyAV are present. Windows CI runs the desktop suite explicitly.
 - **macOS.** [scripts/test_native.sh](../scripts/test_native.sh) builds Native and runs the
   [Native checks](Tests/) with temporary Python fixtures. Most fixture Codex turns disable auto
   skills. `autoSkillsCodexTurn` exercises the default enabled path, verified sources and local
