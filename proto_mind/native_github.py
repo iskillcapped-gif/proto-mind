@@ -1,11 +1,10 @@
 """GitHub CLI connection and bounded read views; credentials stay with gh/Keychain."""
 from __future__ import annotations
 
-import fcntl
+from proto_mind.platform_files import fcntl
 import json
-import os
+from proto_mind.platform_files import os
 from pathlib import Path
-import pwd
 import re
 import shlex
 import stat
@@ -29,12 +28,21 @@ class GitHubConnection:
     def __init__(self, state: Path, *, user_home: Path | None = None, runner=subprocess.run):
         self.state = Path(state)
         self.path = self.state / "integrations.json"
-        self.user_home = user_home or Path(pwd.getpwuid(os.getuid()).pw_dir)
+        if os.name == "nt":
+            self.user_home = user_home or Path.home()
+        else:
+            import pwd
+            self.user_home = user_home or Path(pwd.getpwuid(os.getuid()).pw_dir)
         self.config = self.user_home / ".config" / "gh"
+        if os.name == "nt":
+            self.config = Path(os.environ["APPDATA"]) / "GitHub CLI"
         self.runner = runner
 
     @property
     def executable(self) -> str | None:
+        if os.name == "nt":
+            from proto_mind.windows_process import find_program
+            return find_program("gh.exe")
         return next((str(p) for p in (Path("/opt/homebrew/bin/gh"), Path("/usr/local/bin/gh")) if os.access(p, os.X_OK)), None)
 
     def environment(self) -> dict[str, str]:
@@ -44,6 +52,9 @@ class GitHubConnection:
         env.update(HOME=str(self.user_home), GH_CONFIG_DIR=str(self.config), GH_HOST="github.com",
                    GH_PROMPT_DISABLED="1", GH_NO_UPDATE_NOTIFIER="1", GH_TELEMETRY="false",
                    GIT_TERMINAL_PROMPT="0", PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin")
+        if os.name == "nt":
+            from proto_mind.windows_process import base_environment
+            env.update(base_environment(user=True))
         return env
 
     def _json(self, args: list[str]):
@@ -52,7 +63,8 @@ class GitHubConnection:
             raise ValueError("Установите GitHub CLI, затем проверьте подключение.")
         try:
             result = self.runner([executable, *args], env=self.environment(), cwd=self.user_home,
-                                 capture_output=True, timeout=25, text=True)
+                                 capture_output=True, timeout=25, text=True,
+                                 **({"creationflags": subprocess.CREATE_NO_WINDOW, "encoding": "utf-8"} if os.name == "nt" else {}))
         except (OSError, subprocess.TimeoutExpired):
             raise ValueError("GitHub не ответил. Проверьте подключение и повторите вручную.") from None
         if result.returncode:
@@ -146,7 +158,8 @@ class GitHubConnection:
             if login is not None:
                 if self._account() != login:
                     raise ValueError("Аккаунт GitHub изменился. Проверьте подключение ещё раз.")
-                self._install_command()
+                if os.name != "nt":
+                    self._install_command()
             self._write({"schema": SCHEMA, "github": {"login": login} if login else None})
         finally:
             os.close(fd)
@@ -186,6 +199,16 @@ class GitHubConnection:
     def runtime_environment(self) -> dict[str, str]:
         if self.settings()["github"] is None:
             return {}
+        if os.name == "nt":
+            # The Windows CLI uses Credential Manager. Only an explicitly
+            # connected account reaches this method from a Full Access turn.
+            self.require_connection()
+            helper = Path(self.executable)
+            return {"PROTO_MIND_GITHUB_BIN": str(helper.parent), "GH_CONFIG_DIR": str(self.config),
+                    "GH_HOST": "github.com", "GH_PROMPT_DISABLED": "1", "GIT_TERMINAL_PROMPT": "0",
+                    "GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "credential.https://github.com.helper",
+                    "GIT_CONFIG_VALUE_0": "", "GIT_CONFIG_KEY_1": "credential.https://github.com.helper",
+                    "GIT_CONFIG_VALUE_1": "!" + shlex.quote(helper.as_posix()) + " auth git-credential"}
         helper = self.state / "integration-bin" / "proto-github"
         if not helper.is_file() or helper.is_symlink() or not os.access(helper, os.X_OK):
             raise ValueError("Команда GitHub недоступна. Переподключите GitHub в настройках.")

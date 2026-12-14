@@ -8,9 +8,9 @@ from __future__ import annotations
 from contextlib import contextmanager
 from copy import deepcopy
 from datetime import UTC, datetime
-import fcntl
+from proto_mind.platform_files import fcntl
 import json
-import os
+from proto_mind.platform_files import os
 from pathlib import Path
 import stat
 import threading

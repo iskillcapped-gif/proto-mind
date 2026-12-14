@@ -6,11 +6,11 @@ from proto_mind.native_auto_skills import validate_auto_skills
 from contextlib import contextmanager
 from copy import deepcopy
 from datetime import UTC, datetime
-import fcntl
+from proto_mind.platform_files import fcntl
 import hashlib
 import heapq
 import json
-import os
+from proto_mind.platform_files import os
 from pathlib import Path
 import stat
 import time

@@ -1,4 +1,5 @@
 """Explicit immutable snapshots of selected-skill evidence, never live pilot rehydration."""
+from proto_mind.platform_files import absolute_local
 from copy import deepcopy
 from dataclasses import fields
 from pathlib import Path
@@ -49,7 +50,7 @@ def validate_history(body: dict) -> None:
     if (set(body) != BODY_FIELDS or body["schema"] != SCHEMA or body["historical_only"] is not True
             or body["authority_restored"] is not False or body["automatic_learning"] is not False
             or body["quality_verification"] != "not_independently_verified" or not isinstance(body["name"], str)
-            or len(body["name"]) > 200 or not str(body["project_root"]).startswith("/")
+            or len(body["name"]) > 200 or not absolute_local(str(body["project_root"]))
             or not isinstance(body["skill_record"], dict) or body["skill_record"].get("id") != body["skill_id"]
             or not isinstance(body["receipts"], list) or len(body["receipts"]) > 40
             or not isinstance(body["events"], list) or len(body["events"]) > 64):
@@ -57,7 +58,7 @@ def validate_history(body: dict) -> None:
     UUID(body["conversation_id"])
     workspace = body["workspace"]
     if workspace is not None and (not isinstance(workspace, dict) or set(workspace) != {"path", "device", "inode"}
-                                  or not isinstance(workspace["path"], str) or not workspace["path"].startswith("/")
+                                  or not isinstance(workspace["path"], str) or not absolute_local(workspace["path"])
                                   or any(type(workspace[key]) is not int for key in ("device", "inode"))):
         raise ValueError("Historical workspace identity is malformed.")
     inspection = body["inspection"]

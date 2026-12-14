@@ -1,4 +1,5 @@
 """Read-only, bounded recall from explicitly saved notes in one exact workspace."""
+from proto_mind.platform_files import absolute_local
 from copy import deepcopy
 import hashlib
 from uuid import UUID
@@ -43,7 +44,7 @@ def validate_project_recall(value, *, notes=None, record=None):
         raise ValueError("Automatic project recall metadata does not verify.")
     workspace = value["workspace"]
     if workspace is not None and (not isinstance(workspace, dict) or set(workspace) != {"path", "device", "inode"}
-            or not isinstance(workspace["path"], str) or not workspace["path"].startswith("/") or len(workspace["path"]) > 4096
+            or not isinstance(workspace["path"], str) or not absolute_local(workspace["path"]) or len(workspace["path"]) > 4096
             or any(type(workspace[key]) is not int or workspace[key] < 0 for key in ("device", "inode"))):
         raise ValueError("Automatic recall requires an exact workspace identity.")
     count = len(value["selected_ids"])

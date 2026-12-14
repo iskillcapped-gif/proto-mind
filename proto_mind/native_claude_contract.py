@@ -1,4 +1,5 @@
 """PM-authored Claude instructions; the provider's own preset remains opaque."""
+import os
 from proto_mind.native_workspace_tools import GUIDANCE
 
 # Claude Code records a session's first system prompt and reuses it on resume,
@@ -22,7 +23,8 @@ on the first turn PM supplies quoted conversation context with any omissions
 marked explicitly. Do not infer missing details from omitted history. Each user
 message includes a <proto_mind_turn_context> block with PM's current Observer
 labels, selected core memory and correction hints for that turn.
-""" + ("\nThe user enabled Full Mac: tools run with their user permissions. The initial directory is not an access boundary.\n"
+""" + ("\nThe user enabled Full Mac: tools run with their user permissions. The initial directory is not an access boundary.\n".replace(
+            "Full Mac", "full PC access" if os.name == "nt" else "Full Mac")
         if full_access else "\nThis is a text conversation. No file, command, network or workspace tools are enabled.\n") + (GUIDANCE if workspace_tools else "")
 
 

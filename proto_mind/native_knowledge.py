@@ -1,4 +1,5 @@
 """Non-authorizing explicit knowledge input and compact, content-free run provenance."""
+from proto_mind.platform_files import absolute_local
 from copy import deepcopy
 import hashlib
 import json
@@ -51,7 +52,7 @@ def validate_knowledge_metadata(value):
                 or row["verification"] != "operator_asserted_not_independently_verified"
                 or type(row["characters"]) is not int or not 1 <= row["characters"] <= 4000
                 or not isinstance(row["workspace"], dict) or set(row["workspace"]) != {"path", "device", "inode"}
-                or not isinstance(row["workspace"]["path"], str) or not row["workspace"]["path"].startswith("/")
+                or not isinstance(row["workspace"]["path"], str) or not absolute_local(row["workspace"]["path"])
                 or any(type(row["workspace"][key]) is not int for key in ("device", "inode"))):
             raise ValueError("Project-note provenance does not verify.")
         seen.add(row["id"])
@@ -101,7 +102,7 @@ def validate_skill_task_metadata(value):
             or not isinstance(value["store_hashes"], dict) or set(value["store_hashes"]) != {"skills.jsonl", "persistent_memory.json", "context_injection.json"}
             or any(not isinstance(item, str) or not _HASH.fullmatch(item) for item in value["store_hashes"].values())
             or not isinstance(value["workspace"], dict) or set(value["workspace"]) != {"path", "device", "inode"}
-            or not isinstance(value["workspace"]["path"], str) or not value["workspace"]["path"].startswith("/")
+            or not isinstance(value["workspace"]["path"], str) or not absolute_local(value["workspace"]["path"])
             or any(type(value["workspace"][key]) is not int or value["workspace"][key] < 0 for key in ("device", "inode"))):
         raise ValueError("Skill-task provenance does not verify.")
     UUID(value["conversation_id"])

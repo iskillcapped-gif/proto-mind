@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 import hashlib
 import json
-import os
+from proto_mind.platform_files import os
 from pathlib import Path
 import re
 import stat
@@ -322,7 +322,7 @@ def _private_directory(path: Path, *, create: bool = False) -> Iterator[int | No
     parent: int | None = None
     try:
         flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-        parent = os.open("/", flags)
+        parent = os.open(directory.anchor, flags)
         parts = directory.parts[1:]
         for index, part in enumerate(parts):
             if not part or part in {".", ".."}:

@@ -38,7 +38,7 @@ def runtime_path() -> Path:
 
 def executable() -> Path:
     runtime = runtime_path()
-    binary = runtime / "claude_agent_sdk/_bundled/claude"
+    binary = runtime / "claude_agent_sdk/_bundled" / ("claude.exe" if os.name == "nt" else "claude")
     if not (runtime / "proto-mind-claude-runtime.json").is_file() or not binary.is_file() or not os.access(binary, os.X_OK):
         raise ValueError("Claude runtime is missing. Install the current Proto-Mind build.")
     return binary
@@ -62,6 +62,14 @@ def environment(state: Path) -> dict[str, str]:
     env.update(PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
                CLAUDE_CONFIG_DIR=str(profile_directory(state)), PYTHONNOUSERSITE="1",
                PYTHONDONTWRITEBYTECODE="1", DISABLE_UPDATES="1", ENABLE_CLAUDEAI_MCP_SERVERS="false")
+    if os.name == "nt":
+        from proto_mind.windows_process import base_environment, find_program
+        env.update(base_environment(user=True))
+        git = find_program("git.exe")
+        if git:
+            bash = Path(git).parent.parent / "bin/bash.exe"
+            if bash.is_file():
+                env["CLAUDE_CODE_GIT_BASH_PATH"] = str(bash)
     return env
 
 
@@ -76,7 +84,7 @@ def status(state: Path) -> dict:
     try:
         response = subprocess.run([str(binary), "auth", "status", "--json"], env=environment(state),
                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                  timeout=20, cwd=state)
+                                  timeout=20, cwd=state, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         if len(response.stdout) > 65_536:
             raise ValueError("Claude authentication status is too large.")
         value = json.loads(response.stdout)
@@ -136,6 +144,10 @@ class ClaudeTransport:
             # Cancellation and the stream's finally block can arrive together.
             # Reap before signalling: macOS may return EPERM for an exited group.
             if process.poll() is not None: return
+            if os.name == "nt":
+                from proto_mind.windows_process import terminate_tree
+                terminate_tree(process)
+                return
             try:
                 os.killpg(process.pid, signal.SIGTERM)
             except ProcessLookupError:
@@ -162,7 +174,13 @@ class ClaudeTransport:
                 {key: account.get(key) for key in ("email", "authMethod", "apiProvider")}, sort_keys=True)):
             raise ValueError("Claude account changed before dispatch. No task was sent.")
         with self.session_plan.lease() if self.session_plan else nullcontext():
-            return self._answer(model, instructions, history, prompt, on_delta)
+            try:
+                return self._answer(model, instructions, history, prompt, on_delta)
+            except ClaudeLimitReached as exc:
+                if os.name == "nt":
+                    from proto_mind.native_claude_metadata import account_ref
+                    exc.account_ref = account_ref(account)
+                raise
 
     def _write(self, process, value):
         # Tool replies and operator updates share the worker's stdin.
@@ -226,6 +244,7 @@ class ClaudeTransport:
         env["PYTHONPATH"] = os.pathsep.join([str(runtime_path()), str(Path(__file__).resolve().parent.parent)])
         if self.session_plan and self.session_plan.interrupted:
             prompt = INTERRUPTED_NOTICE + prompt
+        screen_tools = getattr(self.workspace_tools, "windows_tools", []) if os.name == "nt" else COMPUTER_TOOLS
         payload = {"model": model, "effort": self.effort, "instructions": instructions,
                    "history": self.session_plan.history if self.session_plan else history,
                    "session_id": self.session_plan.session_id if self.session_plan else None,
@@ -233,7 +252,7 @@ class ClaudeTransport:
                    "resume_at": self.session_plan.resume_at if self.session_plan else None,
                    "prompt": prompt, "full_access": self.full_access,
                    "cli": str(binary), "workspace": str(self.workspace or profile_directory(self.state)),
-                   "tools": (TOOLS + (COMPUTER_TOOLS if self.full_access else [])) if self.workspace_tools else [],
+                   "tools": (TOOLS + (screen_tools if self.full_access else [])) if self.workspace_tools else [],
                    "images": [{"type": "image", "source": {"type": "base64", "media_type": image.mime_type,
                                "data": base64.b64encode(image.data).decode()}} for image in self.images]}
         progress = WorkLog(self.on_progress, "full_access" if self.full_access else "chat")
@@ -244,9 +263,10 @@ class ClaudeTransport:
         try:
             with self.lock:
                 if self.cancelled.is_set(): raise TurnCancelled("Claude task stopped.")
-                process = subprocess.Popen([sys.executable, "-S", "-u", "-m", "proto_mind.native_claude_worker"],
+                process = subprocess.Popen([sys.executable, "-X", "utf8", "-B", "-S", "-u", "-m", "proto_mind.native_claude_worker"],
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                    env=env, cwd=profile_directory(self.state), start_new_session=True)
+                    env=env, cwd=profile_directory(self.state), start_new_session=os.name != "nt",
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
                 self.process = process
             self._write(process, payload)
             while not self.cancelled.is_set():

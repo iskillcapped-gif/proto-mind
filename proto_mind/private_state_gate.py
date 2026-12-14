@@ -1,7 +1,7 @@
 """Keep ordinary writers out of an explicitly interrupted private-state restore."""
 from contextvars import ContextVar
 from pathlib import Path
-import os
+from proto_mind.platform_files import os
 import stat
 
 RESTORE_MARKER = ".private-restore.json"

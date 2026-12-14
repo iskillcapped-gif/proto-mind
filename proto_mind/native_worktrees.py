@@ -11,8 +11,14 @@ from uuid import uuid4
 def git(root, *arguments):
     env = {key: value for key, value in os.environ.items() if key in {"PATH", "HOME", "TMPDIR", "LANG"}}
     env.update(GIT_TERMINAL_PROMPT="0", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
-    result = subprocess.run(["/usr/bin/git", "-c", "core.hooksPath=" + os.devnull, "-C", str(root), *arguments],
-                            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=35)
+    binary = "/usr/bin/git"
+    if os.name == "nt":
+        from proto_mind.windows_process import base_environment, git_executable
+        binary = git_executable()
+        env.update(base_environment())
+    result = subprocess.run([binary, "-c", "core.hooksPath=" + os.devnull, "-C", str(root), *arguments],
+                            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=35,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if result.returncode:
         raise ValueError("Git worktree operation failed. Inspect the repository; no cleanup, commit or retry was performed.")
     if len(result.stdout) > 1_000_000: raise ValueError("Git result exceeds its limit.")

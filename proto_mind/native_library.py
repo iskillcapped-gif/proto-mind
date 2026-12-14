@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import math
-import os
+from proto_mind.platform_files import os
 from pathlib import Path
 import stat
 
@@ -74,7 +74,7 @@ class NativeLibrary:
         directory = descriptor = None
         try:
             flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-            directory = os.open("/", flags)
+            directory = os.open(self.root.anchor, flags)
             for part in (*self.root.parts[1:], "proto_mind", "data"):
                 child = os.open(part, flags, dir_fd=directory)
                 os.close(directory)

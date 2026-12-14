@@ -37,6 +37,8 @@ def validate_connection(value):
                 or any(c in value["secret"] for c in "\r\n")):
             raise ValueError("Use HTTPS or a loopback HTTP MCP endpoint without embedded credentials.")
     elif value["transport"] == "stdio":
+        if os.name == "nt" and Path(value["command"]).suffix.lower() != ".exe":
+            raise ValueError("Select a Windows executable, not a command script.")
         if not Path(value["command"]).is_absolute() or not os.access(value["command"], os.X_OK) or value["secret"]:
             raise ValueError("Choose an executable's absolute path. Stdio credentials belong to that service's own login.")
     else:
@@ -57,8 +59,12 @@ class MCPClient:
         if self.closed.is_set(): raise ValueError("MCP connection closed. No action was started.")
         if self.configuration["transport"] == "stdio":
             env = {k: v for k, v in os.environ.items() if k in {"PATH", "HOME", "TMPDIR", "LANG", "USER"}}
+            if os.name == "nt":
+                from proto_mind.windows_process import base_environment
+                env = base_environment(user=True)
             self.process = subprocess.Popen([self.configuration["command"], *self.configuration["arguments"]],
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, cwd=Path.home(), start_new_session=True)
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, cwd=Path.home(),
+                start_new_session=os.name != "nt", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         try:
             if self.closed.is_set(): raise ValueError("MCP connection closed. No action was started.")
             result = self.request("initialize", {"protocolVersion": VERSION, "capabilities": {}, "clientInfo": {"name": "Proto-Mind", "version": "0.72.0"}})
@@ -86,6 +92,12 @@ class MCPClient:
         if connection is not None: connection.close()
         if process is not None:
             # This process group is created solely for this connection; never kill a shared desktop service.
+            if os.name == "nt":
+                from proto_mind.windows_process import terminate_tree
+                terminate_tree(process)
+                process.stdin.close()
+                process.stdout.close()
+                return
             import signal
             try: os.killpg(process.pid, signal.SIGTERM)
             except ProcessLookupError: pass
@@ -119,7 +131,11 @@ class MCPClient:
             process.stdin.write(raw + b"\n"); process.stdin.flush()
             if notification: return None
             deadline = time.monotonic() + self.timeout
-            with selectors.DefaultSelector() as selector:
+            reader = selectors.DefaultSelector
+            if os.name == "nt":
+                from proto_mind.windows_process import PipeReader
+                reader = PipeReader
+            with reader() as selector:
                 selector.register(process.stdout, selectors.EVENT_READ)
                 while time.monotonic() < deadline:
                     if self.closed.is_set(): raise ValueError("MCP connection closed. Outcome may be unknown; no retry.")

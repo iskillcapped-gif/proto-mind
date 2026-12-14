@@ -7,7 +7,7 @@ point; the only write is one metadata line that pins that point.
 from __future__ import annotations
 
 import json
-import os
+from proto_mind.platform_files import os
 from pathlib import Path
 import stat
 

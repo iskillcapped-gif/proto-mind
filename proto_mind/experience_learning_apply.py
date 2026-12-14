@@ -5,7 +5,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 import hashlib
 import json
-import os
+from proto_mind.platform_files import os
 from pathlib import Path
 import stat
 from threading import RLock
@@ -793,7 +793,8 @@ def _replace_store_bytes(path: Path, payload: bytes, *, expected_sha256: str) ->
         descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         created_temporary = True
         with os.fdopen(descriptor, "wb") as destination:
-            os.fchmod(destination.fileno(), stat.S_IMODE(path.stat().st_mode))
+            if os.name != "nt":  # New Windows files inherit the private parent directory ACL.
+                os.fchmod(destination.fileno(), stat.S_IMODE(path.stat().st_mode))
             destination.write(payload)
             destination.flush()
             os.fsync(destination.fileno())

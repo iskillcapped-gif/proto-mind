@@ -169,7 +169,15 @@ def find_codex_executable() -> str:
         candidate = Path(bundled)
         if not candidate.is_absolute() or not candidate.is_file() or not os.access(candidate, os.X_OK):
             raise CodexConnectionError("Встроенный Codex недоступен. Переустановите полную копию приложения.")
+        if os.name == "nt" and candidate.suffix.lower() != ".exe":
+            raise CodexConnectionError("Select a Windows Codex executable.")
         return str(candidate.resolve())
+    if os.name == "nt":
+        from proto_mind.windows_process import find_program
+        binary = find_program("codex.exe")
+        if not binary:
+            raise CodexConnectionError("Install the Proto-Mind package that includes Codex for Windows.")
+        return binary
     executable = shutil.which("codex") or next((candidate for candidate in
         ("/opt/homebrew/bin/codex", "/usr/local/bin/codex") if os.access(candidate, os.X_OK)), None)
     if not executable:
@@ -184,6 +192,14 @@ def codex_environment(home: Path, *, full_access: bool = False) -> dict[str, str
     env["CODEX_HOME"] = str(home)
     env["HOME"] = str(home.parent / "codex-user-home")
     env["TMPDIR"] = str(home / "tmp")
+    if os.name == "nt":
+        from proto_mind.windows_process import base_environment
+        env.update(base_environment())
+        user = Path(env["HOME"])
+        for key, path in (("APPDATA", user / "AppData/Roaming"), ("LOCALAPPDATA", user / "AppData/Local")):
+            path.mkdir(parents=True, exist_ok=True)
+            env[key] = str(path)
+        env.update(USERPROFILE=str(user), TMP=env["TMPDIR"], TEMP=env["TMPDIR"])
     # Finder does not run shell profiles. The npm Codex launcher uses /usr/bin/env
     # node, so finding codex by absolute path is insufficient without this PATH.
     paths = env.get("PATH", "").split(os.pathsep)
@@ -191,7 +207,8 @@ def codex_environment(home: Path, *, full_access: bool = False) -> dict[str, str
         paths = ["/opt/homebrew/bin", "/usr/local/bin", *paths]
     if os.environ.get("PROTO_MIND_CODEX_EXECUTABLE"):
         paths.insert(0, str(Path(find_codex_executable()).parent))
-    paths += ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+    if os.name != "nt":
+        paths += ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
     env["PATH"] = os.pathsep.join(dict.fromkeys(path for path in paths if os.path.isabs(path)))
     if full_access:
         github = GitHubConnection(home.parent).runtime_environment()
@@ -259,6 +276,13 @@ def codex_process_command(executable: str, home: Path, workspace: Path, *, full_
         # This branch is used only after the Native bridge validates a live grant.
         # It deliberately has no filesystem sandbox; do not describe it as scoped.
         return [executable, *codex_arguments(full_access=True, computer_use_command=computer_use_command)]
+    if sys.platform == "win32":
+        # Windows Codex enforces its own sandbox for tool children. Chat
+        # starts read-only in PM's empty directory with tool features off.
+        # The app-server itself runs with the user's Windows permissions.
+        if Path(executable).suffix.lower() != ".exe" or computer_use_command:
+            raise CodexConnectionError("Invalid Windows chat transport.")
+        return [executable, *codex_arguments()]
     sandbox = "/usr/bin/sandbox-exec"
     if sys.platform != "darwin" or not os.access(sandbox, os.X_OK):
         raise CodexConnectionError("macOS process isolation is unavailable; refusing an unsandboxed Codex connection.")
@@ -370,6 +394,7 @@ class CodexRPC:
                                   computer_use_command=computer_use.get("command", "") if computer_use else ""), cwd=workspace,
             env=codex_environment(home, full_access=full_access), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, bufsize=0,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
@@ -670,6 +695,12 @@ class CodexSubscription:
         if mode == "full_access" and self.workspace_tools is not None:
             from proto_mind.native_workspace_tools import GUIDANCE
             developer_instructions += GUIDANCE
+            if os.name == "nt":
+                # Tools live with the server thread. An old thread cannot be
+                # resumed under a different set of optional desktop tools.
+                extras = getattr(self.workspace_tools, "windows_tools", []) + getattr(self.workspace_tools, "media_tools", [])
+                if extras:
+                    developer_instructions += "\nTurn tools: " + ", ".join(item["name"] for item in extras)
         contract_hash = instruction_contract_hash(mode, developer_instructions)
         try:
             binding = self.threads.binding(conversation, logical_workspace, mode=mode)
@@ -683,6 +714,8 @@ class CodexSubscription:
         if mode == "full_access" and self.workspace_tools is not None:
             from proto_mind.native_workspace_tools import TOOLS
             start["dynamicTools"] = TOOLS + getattr(self.workspace_tools, "media_tools", [])
+            if os.name == "nt":
+                start["dynamicTools"] += getattr(self.workspace_tools, "windows_tools", [])
         if binding is None:
             result = rpc.request("thread/start", start)
             provider_id = self._validate_thread_policy(result, None, runtime_workspace, mode)
@@ -896,7 +929,8 @@ class CodexSubscription:
             if event.get("event") == "agent_activity":
                 progress.tool(event["item"])
 
-        run = AgentRun(workspace, activity, computer_use_available=computer_use.get("available") is True)
+        windows_tools = tuple(tool["name"] for tool in getattr(self.workspace_tools, "windows_tools", ())) if os.name == "nt" else ()
+        run = AgentRun(workspace, activity, computer_use_available=computer_use.get("available") is True or bool(windows_tools))
         run.publish()
         try:
             if self.cancelled.is_set():
@@ -915,6 +949,7 @@ class CodexSubscription:
                 criteria=[] if criteria is None else criteria,
                 version=contract_version,
                 media_tools=tuple(tool["name"] for tool in getattr(self.workspace_tools, "media_tools", ())),
+                windows_tools=windows_tools,
             ))
             run.publish()
             self.close()

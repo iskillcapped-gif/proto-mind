@@ -7,8 +7,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-import fcntl
-import os
+from proto_mind.platform_files import fcntl
+from proto_mind.platform_files import os
 import stat
 from collections.abc import Callable
 from functools import wraps
@@ -81,16 +81,14 @@ def _uuid(value):
     return normalized
 
 
-def exact_turn_history(raw: bytes, conversation_id: str, read_object: Callable[[str], bytes]) -> bytes:
-    manifest = _decode(raw)
+def manifest_entries(manifest: dict) -> dict:
+    """Index one complete v6 manifest without opening any referenced files."""
     if not isinstance(manifest, dict) or type(manifest.get("version")) is not int:
         raise NativeChatHistoryError("Unsupported history format.")
-    if manifest["version"] in {1, 2, 3, 4, 5}:
-        return raw
     if (manifest["version"] != 6 or set(manifest) - {"version", "selectedID", "conversations"}
             or not isinstance(manifest.get("conversations"), list) or len(manifest["conversations"]) > 10_000):
         raise NativeChatHistoryError("Unsupported conversation manifest.")
-    seen, runs, selected = set(), set(), None
+    seen, runs = {}, set()
     for entry in manifest["conversations"]:
         if not isinstance(entry, dict) or set(entry) != {"id", "sha256", "bytes", "runIDs"}:
             raise NativeChatHistoryError("Invalid conversation entry.")
@@ -101,18 +99,17 @@ def exact_turn_history(raw: bytes, conversation_id: str, read_object: Callable[[
                 or type(entry["bytes"]) is not int or not 0 < entry["bytes"] < FILE_LIMIT
                 or not isinstance(entry["runIDs"], list)):
             raise NativeChatHistoryError("Invalid conversation digest or size.")
-        seen.add(identifier)
+        seen[identifier] = entry
         for run in entry["runIDs"]:
             if _uuid(run) != run or run in runs:
                 raise NativeChatHistoryError("Ambiguous turn ownership in history.")
             runs.add(run)
-        if identifier == conversation_id:
-            selected = entry
     if manifest.get("selectedID") is not None and _uuid(manifest["selectedID"]) not in seen:
         raise NativeChatHistoryError("Selected conversation is absent.")
-    if selected is None:
-        raise NativeChatHistoryError("Exact conversation is absent.")
-    conversation_raw = read_object(selected["sha256"] + ".json")
+    return seen
+
+
+def verified_conversation(conversation_id: str, selected: dict, conversation_raw: bytes) -> dict:
     if (type(conversation_raw) is not bytes or len(conversation_raw) != selected["bytes"]
             or hashlib.sha256(conversation_raw).hexdigest() != selected["sha256"]):
         raise NativeChatHistoryError("Conversation bytes changed or disappeared.")
@@ -124,6 +121,18 @@ def exact_turn_history(raw: bytes, conversation_id: str, read_object: Callable[[
     references = [message.get("turnReference") for message in conversation["messages"] if message.get("turnReference") is not None]
     if any(not isinstance(reference, dict) for reference in references) or [ref.get("run_id") for ref in references] != selected["runIDs"]:
         raise NativeChatHistoryError("Conversation lineage differs from its manifest.")
+    return conversation
+
+
+def exact_turn_history(raw: bytes, conversation_id: str, read_object: Callable[[str], bytes]) -> bytes:
+    manifest = _decode(raw)
+    if isinstance(manifest, dict) and type(manifest.get("version")) is int and manifest["version"] in {1, 2, 3, 4, 5}:
+        return raw
+    selected = manifest_entries(manifest).get(conversation_id)
+    if selected is None:
+        raise NativeChatHistoryError("Exact conversation is absent.")
+    conversation_raw = read_object(selected["sha256"] + ".json")
+    verified_conversation(conversation_id, selected, conversation_raw)
     suffix = ('],"selectedID":"' + conversation_id.upper() + '","storage_manifest_sha256":"'
               + hashlib.sha256(raw).hexdigest() + '","version":5}').encode("ascii")
     return b'{"conversations":[' + conversation_raw + suffix

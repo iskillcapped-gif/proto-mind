@@ -5,6 +5,7 @@ model sees a compact catalog; only validated selections receive full contracts.
 """
 from __future__ import annotations
 
+from proto_mind.platform_files import absolute_local
 from copy import deepcopy
 import hashlib
 import json
@@ -121,7 +122,7 @@ def validate_auto_skills(value: dict, record: dict | None = None) -> None:
             raise ValueError("Invalid bundled/learned catalog attribution.")
     workspace = value["workspace"]
     if workspace is not None and (not isinstance(workspace, dict) or set(workspace) != {"path", "device", "inode"}
-            or not _plain(workspace["path"], 4096) or not workspace["path"].startswith("/")
+            or not _plain(workspace["path"], 4096) or not absolute_local(workspace["path"])
             or any(type(workspace[key]) is not int or workspace[key] < 0 for key in ("device", "inode"))):
         raise ValueError("Invalid automatic skill report workspace.")
     selected, checks = value["selected"], value["suggested_checks"]

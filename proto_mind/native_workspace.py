@@ -8,7 +8,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
-import os
+from proto_mind.platform_files import os
 from pathlib import Path, PurePosixPath
 import re
 import stat
@@ -46,6 +46,11 @@ class WorkspaceReader:
         path = Path(root)
         if not path.is_absolute():
             raise ValueError("Workspace path must be absolute.")
+        if os.name == "nt":
+            if not os.local_drive(path):
+                raise ValueError("Select a project on a local Windows drive.")
+            # Check junctions before resolve() would hide the original route.
+            os.close(os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW))
         try:
             self.root = path.resolve(strict=True)
         except (OSError, RuntimeError):
@@ -53,6 +58,11 @@ class WorkspaceReader:
         self.protected_roots = tuple(item.resolve() for item in protected_roots)
         system_path = any(self.root.is_relative_to(Path(item)) for item in ("/System", "/Library", "/private", "/dev", "/etc"))
         temporary_path = self.root.is_relative_to(Path(os.environ.get("TMPDIR", "/tmp")).resolve())
+        if os.name == "nt":
+            system_path = self.root in (Path(self.root.anchor), Path.home().parent) or any(
+                self.root.is_relative_to(Path(os.environ[key])) for key in
+                ("SYSTEMROOT", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMDATA") if os.environ.get(key))
+            temporary_path = False
         if (not self.root.is_dir() or self.root in {Path("/"), Path("/Users"), Path.home()}
                 or any(part.startswith(".") or part.casefold() in SKIP_NAMES for part in self.root.parts)
                 or (system_path and not temporary_path)
@@ -69,7 +79,7 @@ class WorkspaceReader:
         if path.is_absolute() or ".." in path.parts or not directory and not path.parts:
             raise ValueError("Only paths inside the selected workspace are allowed.")
         for part in path.parts:
-            if not self._visible_name(part):
+            if not self._visible_name(part) or (os.name == "nt" and ":" in part):
                 raise ValueError("Hidden, credential, generated, or backup paths are excluded.")
         if self._protected(self.root.joinpath(*path.parts)):
             raise ValueError("Proto-Mind core stores and native private state are not workspace attachments.")
@@ -85,7 +95,7 @@ class WorkspaceReader:
         descriptor = None
         try:
             flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-            descriptor = os.open("/", flags)
+            descriptor = os.open(self.root.anchor, flags)
             for part in (*self.root.parts[1:], *parts):
                 next_descriptor = os.open(part, flags, dir_fd=descriptor)
                 os.close(descriptor)

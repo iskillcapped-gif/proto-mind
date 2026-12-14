@@ -9,10 +9,10 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass
-import fcntl
+from proto_mind.platform_files import fcntl
 import hashlib
 import json
-import os
+from proto_mind.platform_files import os
 from pathlib import Path
 import re
 import stat
@@ -347,7 +347,7 @@ class SessionSpineIntentStore:
         parent: int | None = None
         try:
             flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-            parent = os.open("/", flags)
+            parent = os.open(self.directory.anchor, flags)
             for index, part in enumerate(self.directory.parts[1:]):
                 if not part or part in {".", ".."}:
                     raise SessionSpineIntentError("Session Spine intent path is not canonical.")

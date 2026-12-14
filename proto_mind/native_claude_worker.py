@@ -39,8 +39,12 @@ async def run(payload):
                                   AssistantMessage, UserMessage, StreamEvent, ResultMessage, SystemMessage,
                                   RateLimitEvent, TextBlock, ToolUseBlock, ToolResultBlock)
     replies = WorkspaceReplies(emit)
-    reader = asyncio.StreamReader(limit=MAX_UPDATE_LINE + 1)
-    pipe, _ = await asyncio.get_running_loop().connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader), sys.stdin.buffer)
+    if os.name == "nt":
+        from proto_mind.windows_process import AsyncPipeLines
+        pipe = reader = AsyncPipeLines(sys.stdin.buffer, MAX_UPDATE_LINE)
+    else:
+        reader = asyncio.StreamReader(limit=MAX_UPDATE_LINE + 1)
+        pipe, _ = await asyncio.get_running_loop().connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader), sys.stdin.buffer)
 
     def handler(name):
         async def call(arguments):

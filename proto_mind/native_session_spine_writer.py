@@ -10,7 +10,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 import hashlib
 import json
-import os
+from proto_mind.platform_files import os
 from pathlib import Path
 import re
 import stat

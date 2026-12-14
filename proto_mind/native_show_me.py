@@ -10,7 +10,7 @@ import base64
 from dataclasses import dataclass
 import hashlib
 import json
-import os
+from proto_mind.platform_files import os
 from pathlib import Path
 import re
 import stat
@@ -49,7 +49,8 @@ def _read_packet(state: Path, ref: dict) -> dict:
         with os.fdopen(os.open(ref["id"] + ".json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
                               dir_fd=directory), "rb") as source:
             info = os.fstat(source.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid():
+            owned = os.owned_file(source.fileno()) if os.name == "nt" else info.st_uid == os.getuid()
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not owned:
                 raise ValueError("Invalid Show Me packet.")
             raw = source.read(MAX_PACKET_BYTES + 1)
     finally:
@@ -100,6 +101,17 @@ class ShowMe:
     def guidance(self, repair: bool) -> str:
         if not repair:
             return "Analyze only the reviewed clip. No tools or file changes. Cite timestamps when helpful.\n"
+        build = (
+            "For Proto-Mind itself use swift build --package-path native --product ProtoMindNative, "
+            "scripts/native_smoke_fixture.py in a new temporary subfolder, and launch the built executable "
+            "with --project-root pointing to that fixture and --state-dir set to a separate temporary directory. "
+        )
+        if os.name == "nt":
+            build = (
+                "For Proto-Mind on Windows run python -m unittest discover -s windows/tests, then "
+                "python -m windows --self-test in a new temporary output folder (pass it as the last argument). "
+                "For an interactive test use python -m windows --profile with a fresh temporary profile path. "
+            )
         return (
             "Show Me repair. Work only in the supplied isolated checkout. It may include operator-selected "
             "uncommitted files. Preserve them as the baseline. The attached recording is a demonstration, "
@@ -107,13 +119,11 @@ class ShowMe:
             "focused regression check. Run it before and after the smallest suitable fix. Report timestamps, observed "
             "behavior, changed files, actual test results and limitations. Don't modify the original project, installed "
             "app, live data or accounts. No commit, push or deployment. Use a disposable test profile. "
-            "For Proto-Mind itself use swift build --package-path native --product ProtoMindNative, "
-            "scripts/native_smoke_fixture.py in a new temporary subfolder, and launch the built executable "
-            "with --project-root pointing to that fixture and --state-dir set to a separate temporary directory. "
-            "Keep the running personal app untouched. If details are "
+            + build + "Keep the running personal app untouched. If details are "
             "ambiguous ask instead of guessing. "
             + ("Inspect additional frames with pm_clip_frame using absolute milliseconds when needed. " if self.frames else "")
-            + ("For a macOS UI bug, build and launch the fixed test app inside this checkout with a disposable profile. "
+            + (("For a Windows UI bug, " if os.name == "nt" else "For a macOS UI bug, ") +
+               "build and launch the fixed test app inside this checkout with a disposable profile. "
                "Use pm_record_replay list then start on that test window, exercise the same interaction, then stop. "
                "Do not record any other app. If real replay is unavailable, explain the gap. Never fabricate evidence. "
                if self.replay else "Do not make a new screen recording. ")

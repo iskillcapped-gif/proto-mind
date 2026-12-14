@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import fcntl
+from proto_mind.platform_files import fcntl
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime

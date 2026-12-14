@@ -6,9 +6,9 @@ restored copy must never roll an already spent reset back into an unused attempt
 from __future__ import annotations
 
 from contextlib import contextmanager
-import fcntl
+from proto_mind.platform_files import fcntl
 import hashlib
-import os
+from proto_mind.platform_files import os
 from pathlib import Path
 import re
 import stat

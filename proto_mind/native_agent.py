@@ -8,6 +8,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 import hmac
 import json
+import os
 from pathlib import Path
 import re
 import secrets
@@ -29,7 +30,7 @@ from proto_mind.native_progress import PublicMessages, WorkLog
 from proto_mind.native_images import SelectedImage, image_input_items
 
 
-FULL_ACCESS_CONFIRMATION = "ALLOW FULL MAC ACCESS"
+FULL_ACCESS_CONFIRMATION = "ALLOW FULL WINDOWS ACCESS" if os.name == "nt" else "ALLOW FULL MAC ACCESS"
 _ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
 
 AUTOMATION_PERMISSION_CODE = "macos_automation_permission_denied"
@@ -174,7 +175,9 @@ class AgentRun:
         if (item_id not in self.items and len(self.items) >= MAX_RETAINED_ITEMS
                 and self.receipt.get("contract", {}).get("schema") == LEGACY_SCHEMA):
             raise CodexConnectionError("Agent activity limit reached. Inspect recorded actions before continuing manually.")
-        public_kind = "computerUse" if kind == "mcpToolCall" else kind
+        screen = self.receipt.get("contract", {}).get("tools", {}).get("workspace", {}).get("windows_screen", ())
+        desktop_call = kind == "dynamicToolCall" and item.get("tool") in screen
+        public_kind = "computerUse" if kind == "mcpToolCall" or desktop_call else kind
         row = self.items.get(item_id, {"id": item_id, "kind": public_kind})
         if row["kind"] != public_kind:
             raise CodexConnectionError("Agent activity type changed unexpectedly.")
@@ -251,12 +254,14 @@ class AgentRun:
             scoped = contract.get("tools", {}).get("workspace", {}).get("media", ())
             tool = item.get("tool")
             if (contract.get("schema") != "proto_mind.native_agent_contract.v3" or not isinstance(tool, str)
-                    or (tool not in CATALOG and tool not in scoped)):
+                    or (tool not in CATALOG and tool not in scoped and not desktop_call)):
                 raise CodexConnectionError("Unknown workspace tool activity.")
             row["tool"] = item["tool"]
             row["note"] = "Workspace operation; arguments and returned private content omitted."
             if completed and item.get("success") is False: row["status"] = "failed"
             self.receipt["execution_may_have_occurred"] = True
+            if desktop_call and completed and item.get("success") is True:
+                self.receipt.update(computer_use_performed=True, screen_access_performed=True)
         elif kind == "plan":
             row["text"] = preview(item.get("text"), 3000)
         self.items[item_id] = row
@@ -346,6 +351,12 @@ There is no automatic undo. Do not print secrets or irrelevant raw output.
 For substantial work, share user-facing commentary before tools and at
 meaningful milestones. Describe actions and results, not private reasoning.
 """
+
+if os.name == "nt":
+    AGENT_INSTRUCTIONS = (AGENT_INSTRUCTIONS.split("When the signed OpenAI", 1)[0].replace("Full Mac", "full PC")
+                          + "Windows UI access requires pm_screen_capture in the current tool list and user approval. "
+                          "Use a named application before actions. Never try to bypass a denied or stopped screen session. "
+                          "Prefer precise file, CLI or API tools" + AGENT_INSTRUCTIONS.split("Prefer precise file, CLI or API tools", 1)[1])
 
 
 def computer_use_turn_prompt(prompt: str) -> str:

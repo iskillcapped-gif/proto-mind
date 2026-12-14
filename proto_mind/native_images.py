@@ -5,7 +5,7 @@ import base64
 from dataclasses import dataclass
 import hashlib
 import json
-import os
+from proto_mind.platform_files import os
 from pathlib import Path
 import re
 import stat
@@ -143,7 +143,7 @@ class ImageReader:
         if expected_sha256 is not None and (not isinstance(expected_sha256, str) or not _SHA.fullmatch(expected_sha256)):
             raise ValueError(f"Invalid expected {label.lower()} SHA-256.")
         if (not isinstance(value, str) or not value or len(value) > 4096
-                or any(ord(char) < 32 for char in value) or "\\" in value):
+                or any(ord(char) < 32 for char in value) or (os.name != "nt" and "\\" in value)):
             raise ValueError(f"Choose an absolute local {label.lower()} path.")
         display_path = Path(value)
         path = display_path
@@ -169,7 +169,7 @@ class ImageReader:
         parent = descriptor = None
         try:
             flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-            parent = os.open("/", flags)
+            parent = os.open(path.anchor, flags)
             for part in path.parts[1:-1]:
                 next_parent = os.open(part, flags, dir_fd=parent)
                 os.close(parent)

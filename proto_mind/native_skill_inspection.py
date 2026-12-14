@@ -1,6 +1,7 @@
 """Fixed read-only Native skill evidence view, not a lifecycle writer or runner."""
 from __future__ import annotations
 
+from proto_mind.platform_files import absolute_local
 from dataclasses import asdict
 import hashlib
 import json
@@ -43,7 +44,7 @@ def parse_skill_inspection_request(params: dict) -> dict:
     if not isinstance(expected, str) or expected and not _HASH.fullmatch(expected):
         raise ValueError("Expected skill-store SHA-256 must be empty or an exact hash.")
     if "workspace_root" in params and (
-        not isinstance(params["workspace_root"], str) or not params["workspace_root"].startswith("/")
+        not isinstance(params["workspace_root"], str) or not absolute_local(params["workspace_root"])
         or len(params["workspace_root"]) > 4096
     ):
         raise ValueError("Workspace must be an absolute directory path.")

@@ -6,10 +6,10 @@ an interrupted turn (Stop, usage limit, crash) can be continued by the next
 user-initiated turn with an explicit notice. Nothing is replayed automatically.
 """
 from contextlib import contextmanager
-import fcntl
+from proto_mind.platform_files import fcntl
 import hashlib
 import json
-import os
+from proto_mind.platform_files import os
 from pathlib import Path
 import stat
 from uuid import UUID, uuid4

@@ -1,10 +1,10 @@
 """Bounded immutable private records. Reads never create; explicit saves never overwrite."""
 from contextlib import contextmanager
 from datetime import UTC, datetime
-import fcntl
+from proto_mind.platform_files import fcntl
 import hashlib
 import json
-import os
+from proto_mind.platform_files import os
 from pathlib import Path
 import re
 import stat
@@ -55,7 +55,7 @@ class PrivateRecordStore:
             if not self.directory.is_absolute():
                 raise ValueError("Private state requires an absolute path.")
             flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-            fd = os.open("/", flags)
+            fd = os.open(self.directory.anchor, flags)
             for part in self.directory.parts[1:]:
                 if create:
                     try:

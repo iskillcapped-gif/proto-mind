@@ -1,7 +1,7 @@
 """Open persistent sidecar locks without racing first-time creation."""
 from __future__ import annotations
 
-import os
+from proto_mind.platform_files import os
 
 
 def open_sidecar(name: str, *, directory: int) -> int:

@@ -152,7 +152,8 @@ class ClaudeMetadataReader:
                     if self.transport.cancelled.is_set(): raise RuntimeError("Claude metadata reader closed.")
                     process = subprocess.Popen([sys.executable, "-S", "-m", "proto_mind.native_claude_metadata"],
                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                        cwd=self.state, env=env, start_new_session=True)
+                        cwd=self.state, env=env, start_new_session=os.name != "nt",
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
                     self.transport.process = process
                 output, _ = process.communicate(json.dumps({"cli": str(executable()), "directory": str(self.state / "claude-profile")}).encode(), timeout=30)
                 if process.returncode != 0 or len(output) > 131_072: raise ValueError("Invalid metadata worker response")

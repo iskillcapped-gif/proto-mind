@@ -209,6 +209,28 @@ class MemoryConcurrencyTests(unittest.TestCase):
         self.assertEqual(_store(root, NativeMemoryStore).load_persistent_memory()[0].id, "first")
         self.assertFalse(store.working_path.exists())
 
+    def test_temporary_writer_is_closed_at_publication(self):
+        store = _store(self.root)
+        open_path, replace_path = Path.open, Path.replace
+        writes = {}
+        published = []
+
+        def tracked_open(path, *args, **kwargs):
+            stream = open_path(path, *args, **kwargs)
+            if path.suffix == ".tmp":
+                writes[path] = stream
+            return stream
+
+        def publish(path, target):
+            self.assertTrue(writes[path].closed, "Windows refuses a rename with this writer open")
+            published.append(target)
+            return replace_path(path, target)
+
+        with patch.object(Path, "open", tracked_open), patch.object(Path, "replace", publish):
+            store.add_working_record(_record("saved"))
+        self.assertEqual(published, [store.working_path])
+        self.assertEqual(store.load_working_memory()[0].id, "saved")
+
     def test_failed_replace_cleans_temporary_file_preserves_bytes_and_releases_locks(self):
         store = _store(self.root)
         store.add_persistent_record(_record("original"))

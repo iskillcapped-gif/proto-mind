@@ -690,6 +690,10 @@ class NativeBackend:
                     account = claude_status(self.state_dir)
                     if not account["connected"]:
                         raise ValueError("Sign in through Claude Code in Settings → Connections first.")
+                    if sys.platform == "win32" and "expected_claude_account" in params:
+                        from proto_mind.native_claude_metadata import account_ref
+                        if not params["expected_claude_account"] or params["expected_claude_account"] != account_ref(account):
+                            raise ValueError("Claude account changed. Scheduled continuation cancelled before dispatch.")
                     claude_plan = ClaudeSessionPlan(self.state_dir, session_id, account=account,
                         workspace=logical_workspace, full_access=mode == "full_access", tools=bool(tools_version), history=history,
                         contract=claude_session_contract(full_access=mode == "full_access",
@@ -723,9 +727,14 @@ class NativeBackend:
                 self.active_steering = LiveSteering(request_id, session_id, emit, attachments=SteeringAttachments(
                     self.workspace(params) if logical_workspace else None, self.image_reader(), self.pdf_reader(), lambda: None))
             if params.get("workspace_tools_version") == 1 and not description["operator"] and (mode == "full_access" or provider == "api" and params.get("api_workspace_tools") is True):
-                # Claude with Full Mac also gets computer use; Codex has its own.
+                # On Windows both desktop providers use the opt-in, turn-bound
+                # screen channel. Chat/API requests can never activate it.
+                allow_screen = provider == "claude" and mode == "full_access"
+                if sys.platform == "win32":
+                    allow_screen = (mode == "full_access" and provider in {"claude","codex"}
+                                    and agent_contract_version == 3 and params.get("windows_screen_tools") is True)
                 self.workspace_tools = WorkspaceTools(request_id, session_id, emit,
-                                                      computer_use=provider == "claude" and mode == "full_access", media=media)
+                                                      computer_use=allow_screen, media=media)
                 self.subscription.workspace_tools = self.workspace_tools
             self.active_request, self.active_provider = request_id, provider if not description["operator"] else "operator"
             if self.closing.is_set():
@@ -1643,7 +1652,10 @@ def serve(backend: NativeBackend, source, destination) -> None:
             safe = str(exc) if isinstance(exc, (ValueError, RuntimeError)) else "Native bridge operation failed. No automatic retry."
             error = {"message": safe[:600]}
             # A usage limit carries its renewal time, so PM can offer to continue then.
-            if isinstance(exc, ClaudeLimitReached): error["resets_at"] = exc.resets_at
+            if isinstance(exc, ClaudeLimitReached):
+                error["resets_at"] = exc.resets_at
+                if sys.platform == "win32" and getattr(exc, "account_ref", ""):
+                    error["claude_account"] = exc.account_ref
             emit({"id": request_id, "error": error})
 
     with (ThreadPoolExecutor(max_workers=1, thread_name_prefix="proto-native") as executor,

@@ -1,4 +1,5 @@
 """Bounded operator-statement suggestions; only an explicit review saves a project note."""
+from proto_mind.platform_files import absolute_local
 from copy import deepcopy
 import hashlib
 from pathlib import Path
@@ -131,7 +132,7 @@ def parse_request(method, params):
     UUID(params["conversation_id"])
     reference = params["run"]
     if (not isinstance(reference, dict) or set(reference) != {"run_id", "fingerprint"}
-            or not isinstance(params["workspace_root"], str) or not params["workspace_root"].startswith("/")
+            or not isinstance(params["workspace_root"], str) or not absolute_local(params["workspace_root"])
             or not HASH.fullmatch(str(reference["fingerprint"])) or not HASH.fullmatch(str(params["candidate_id"]))):
         raise ValueError("Invalid source or project reference.")
     UUID(reference["run_id"])

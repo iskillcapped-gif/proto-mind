@@ -1,9 +1,11 @@
 """Deterministic contract for one explicitly granted Native Full Mac turn."""
 from __future__ import annotations
 
+from proto_mind.platform_files import absolute_local
 from copy import deepcopy
 import hashlib
 import json
+import os
 from pathlib import Path
 
 from proto_mind.native_computer_use import COMPUTER_USE_TOOLS, REQUIRED_COMPUTER_USE_TOOLS
@@ -13,6 +15,7 @@ SCHEMA = "proto_mind.native_agent_contract.v2"
 WORKSPACE_SCHEMA = "proto_mind.native_agent_contract.v3"
 WORKSPACE_CAPABILITIES = ["tasks", "questions", "browser", "project_memory", "documents", "mcp", "worktrees"]
 _MEDIA_SCOPES = ((), ("pm_clip_frame",), ("pm_record_replay",), ("pm_clip_frame", "pm_record_replay"))
+WINDOWS_TOOLS = ("pm_screen_capture", "pm_screen_zoom", "pm_computer_action", "pm_computer_batch")
 LEGACY_SCHEMA = "proto_mind.native_agent_contract.v1"
 PROVIDER = "codex_subscription"
 ACCESS_MODE = "full_access"
@@ -64,7 +67,7 @@ def _criteria_digest(criteria: list[str]) -> str:
 
 def build_agent_contract(workspace: Path, *, model: str, reasoning_effort: str,
                          computer_use: bool, criteria: list[str] | None = None, version: int = 2,
-                         media_tools: tuple[str, ...] = ()) -> dict:
+                         media_tools: tuple[str, ...] = (), windows_tools: tuple[str, ...] = ()) -> dict:
     """Freeze authority, budgets and success semantics before provider startup."""
     requested_contract_version({"agent_contract_version": version})
     root = Path(workspace).resolve(strict=True)
@@ -114,10 +117,14 @@ def build_agent_contract(workspace: Path, *, model: str, reasoning_effort: str,
     }
     if media_tools not in _MEDIA_SCOPES or (media_tools and version != 3):
         raise AgentContractError("Invalid media tool scope.")
+    if windows_tools and (os.name != "nt" or windows_tools != WINDOWS_TOOLS or version != 3 or computer_use):
+        raise AgentContractError("Invalid Windows tool scope.")
     if version == 3:
         contract["tools"]["workspace"] = {"version": 1, "capabilities": list(WORKSPACE_CAPABILITIES)}
         if media_tools:
             contract["tools"]["workspace"]["media"] = list(media_tools)
+        if windows_tools:
+            contract["tools"]["workspace"]["windows_screen"] = list(windows_tools)
     validate_agent_contract(contract)
     return contract
 
@@ -140,7 +147,7 @@ def validate_agent_contract(contract: object) -> dict:
         raise AgentContractError("Native agent model contract is invalid.")
     workspace = contract["workspace"]
     if (not isinstance(workspace, dict) or set(workspace) != {"path", "device", "inode"}
-            or not isinstance(workspace["path"], str) or not workspace["path"].startswith("/")
+            or not isinstance(workspace["path"], str) or not absolute_local(workspace["path"])
             or type(workspace["device"]) is not int or type(workspace["inode"]) is not int):
         raise AgentContractError("Native agent workspace contract is invalid.")
     if contract["input"] != {
@@ -160,9 +167,11 @@ def validate_agent_contract(contract: object) -> dict:
         tool_keys.add("workspace")
         # Preserve previously frozen v3 contracts byte for byte. A media turn
         # must declare its precise, bounded subset in addition to the base list.
+        scopes = ((), WINDOWS_TOOLS) if os.name == "nt" and not tools.get("computer_use") else ((),)
         if not any(tools.get("workspace") == {"version": 1, "capabilities": WORKSPACE_CAPABILITIES,
-                                               **({"media": list(media)} if media else {})}
-                   for media in _MEDIA_SCOPES):
+                                               **({"media": list(media)} if media else {}),
+                                               **({"windows_screen": list(screen)} if screen else {})}
+                   for media in _MEDIA_SCOPES for screen in scopes):
             raise AgentContractError("Native workspace tool authority drifted.")
     if not isinstance(tools, dict) or set(tools) != tool_keys:
         raise AgentContractError("Native agent tool contract is invalid.")

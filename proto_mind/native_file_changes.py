@@ -1,6 +1,7 @@
 """Bounded file-change display metadata, computed before output preview truncation."""
 from __future__ import annotations
 
+import os
 import re
 
 MAX_FILE_CHANGES = 64
@@ -109,15 +110,18 @@ def turn_comparisons(patch: str, receipt: dict, preview) -> list[dict]:
     """
     if not patch or len(patch) > MAX_TURN_PATCH or "\0" in patch:
         return []
-    root = receipt.get("workspace_root", "").rstrip("/") + "/"
+    def normalized(path):
+        return path.replace("\\", "/") if os.name == "nt" else path
+    root = normalized(receipt.get("workspace_root", "")).rstrip("/") + "/"
     paths = {}
     for item in receipt.get("early_file_changes", []) + receipt.get("items", []):
         if item.get("kind") != "fileChange" or item.get("status") != "completed":
             continue
         for change in item.get("file_changes", []):
             path = change["path"]
-            relative = path.removeprefix(root)
-            if not relative or relative.startswith("/") or ".." in relative.split("/"):
+            relative = normalized(path).removeprefix(root)
+            if (not relative or relative.startswith("/") or ".." in relative.split("/")
+                    or (os.name == "nt" and ":" in relative)):
                 continue
             for alias in (relative, root + relative):
                 paths[alias] = path if paths.get(alias, path) == path else None

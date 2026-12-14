@@ -5,7 +5,7 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass, replace
 import hashlib
 import json
-import os
+from proto_mind.platform_files import os
 from pathlib import Path
 from threading import RLock
 from typing import Any, Callable

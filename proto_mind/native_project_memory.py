@@ -1,4 +1,5 @@
 """Explicit operator-authored project notes; pure local recall and immutable private saves."""
+from proto_mind.platform_files import absolute_local
 from copy import deepcopy
 from pathlib import Path
 from uuid import UUID
@@ -41,11 +42,11 @@ def validate_project_memory(body: dict) -> None:
         raise ValueError("Project note schema/source/authority does not verify.")
     UUID(body["conversation_id"])
     _text(body["project_root"], "project root", 4096)
-    if not body["project_root"].startswith("/"):
+    if not absolute_local(body["project_root"]):
         raise ValueError("Project root must be absolute.")
     workspace = body["workspace"]
     if (not isinstance(workspace, dict) or set(workspace) != {"path", "device", "inode"}
-            or not isinstance(workspace["path"], str) or not workspace["path"].startswith("/")
+            or not isinstance(workspace["path"], str) or not absolute_local(workspace["path"])
             or len(workspace["path"]) > 4096 or any(type(workspace[key]) is not int or workspace[key] < 0 for key in ("device", "inode"))):
         raise ValueError("An exact selected-workspace identity is required.")
     _text(body["content"], "note", 4000)
@@ -64,7 +65,7 @@ def parse_project_memory_request(method: str, params: dict) -> dict:
         raise ValueError("Project memory accepts fixed local review/save operations only.")
     conversation = str(UUID(params.get("conversation_id", "")))
     path = _text(params.get("workspace_root"), "selected workspace", 4096)
-    if not path.startswith("/"):
+    if not absolute_local(path):
         raise ValueError("Select the project folder explicitly.")
     if method in {"project_memory_list", "project_memory_recall"} and type(params.get("include_history", False)) is not bool:
         raise ValueError("Invalid history filter.")

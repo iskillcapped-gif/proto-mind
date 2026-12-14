@@ -3,10 +3,10 @@ from __future__ import annotations
 
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
-import fcntl
+from proto_mind.platform_files import fcntl
 import hashlib
 import json
-import os
+from proto_mind.platform_files import os
 from pathlib import Path, PurePosixPath
 import shutil
 import stat

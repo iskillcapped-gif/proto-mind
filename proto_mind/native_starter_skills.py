@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 import json
-import os
+from proto_mind.platform_files import os
 from pathlib import Path
 import stat
 

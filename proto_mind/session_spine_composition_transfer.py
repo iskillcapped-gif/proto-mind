@@ -11,7 +11,7 @@ candidate to a store, restore a preimage, delete data, or compact a session.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-import os
+from proto_mind.platform_files import os
 from pathlib import Path
 import stat
 from typing import Any

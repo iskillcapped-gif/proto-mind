@@ -10,11 +10,11 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass
-import fcntl
+from proto_mind.platform_files import fcntl
 import hashlib
 from itertools import islice
 import json
-import os
+from proto_mind.platform_files import os
 from pathlib import Path
 import re
 import stat
@@ -602,7 +602,7 @@ class SessionSpineStore:
         parent: int | None = None
         try:
             flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-            parent = os.open("/", flags)
+            parent = os.open(self.directory.anchor, flags)
             parts = self.directory.parts[1:]
             for index, part in enumerate(parts):
                 if not part or part in {".", ".."}:

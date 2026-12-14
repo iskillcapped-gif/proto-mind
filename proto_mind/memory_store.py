@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 from contextlib import contextmanager, ExitStack
-import fcntl
+from proto_mind.platform_files import fcntl
 import json
-import os
+from proto_mind.platform_files import os
 from pathlib import Path
 from threading import RLock
 from uuid import uuid4
@@ -62,7 +62,8 @@ def _reset_locks_after_fork() -> None:
     _REGISTRY_LOCK = RLock()
 
 
-os.register_at_fork(after_in_child=_reset_locks_after_fork)
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_locks_after_fork)
 
 
 class MemoryStore:
@@ -175,14 +176,18 @@ class MemoryStore:
         payload = [record.to_dict() for record in records]
         temp_path = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
         # Exclusive creation preserves an existing file even if a name collides.
-        with temp_path.open("x", encoding="utf-8") as stream:
-            try:
+        stream = temp_path.open("x", encoding="utf-8")
+        try:
+            with stream:
                 json.dump(payload, stream, indent=2, allow_nan=False)
                 stream.flush()
                 os.fsync(stream.fileno())
-                temp_path.replace(path)
-            finally:
-                temp_path.unlink(missing_ok=True)
+            # Windows won't rename or remove a file while its ordinary write
+            # handle is open. Keep the transaction lock through publication.
+            temp_path.replace(path)
+        except BaseException:
+            temp_path.unlink(missing_ok=True)
+            raise
 
     @staticmethod
     def _upsert(records: list[MemoryRecord], candidate: MemoryRecord) -> None:

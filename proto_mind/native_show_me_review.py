@@ -33,9 +33,15 @@ def _run(root, *args, patch=None, difference=False):
     env = {name: value for name, value in os.environ.items() if name in {"PATH", "HOME", "TMPDIR", "LANG"}}
     env.update(GIT_TERMINAL_PROMPT="0", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
                GIT_LITERAL_PATHSPECS="1", GIT_OPTIONAL_LOCKS="0")
-    result = subprocess.run(["/usr/bin/git", "-C", str(root), "-c", "core.hooksPath=/dev/null",
+    binary = "/usr/bin/git"
+    if os.name == "nt":
+        from proto_mind.windows_process import base_environment, git_executable
+        binary = git_executable()
+        env.update(base_environment())
+    result = subprocess.run([binary, "-C", str(root), "-c", "core.hooksPath=" + os.devnull,
                              "-c", "core.fsmonitor=false", "-c", "diff.noprefix=false", *args],
-                            env=env, input=patch, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=35)
+                            env=env, input=patch, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=35,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if result.returncode not in ((0, 1) if difference else (0,)):
         raise ValueError("The Git operation failed. Inspect both folders before retrying.")
     if len(result.stdout) > MAX_PATCH:
@@ -50,6 +56,8 @@ def _paths(root, *args):
 def _safe_path(root: Path, name: str) -> None:
     path = root / name
     if (not name or name.startswith("/") or any(ord(char) < 32 for char in name)
+            or (os.name == "nt" and (":" in name or "\\" in name or any(
+                part.endswith((" ", ".")) or os.path.isreserved(part) for part in name.split("/"))))
             or any("\u202a" <= char <= "\u202e" or "\u2066" <= char <= "\u2069" for char in name)
             or any(part.casefold() in SKIP_NAMES | {"..", ".git", ".ssh", ".gnupg"}
                    or part.casefold().startswith(".env") for part in Path(name).parts)

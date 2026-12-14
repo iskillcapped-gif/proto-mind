@@ -74,6 +74,17 @@ def render_pdf(helper: Path | None, data: bytes, page: int) -> dict:
 
 def _pdf_worker(helper: Path | None, data: bytes, mode: str, selection: str) -> dict:
     """Only a startup-configured local worker; the RPC cannot choose an executable."""
+    if os.name == "nt":
+        from proto_mind.windows_process import base_environment
+        try:
+            result = subprocess.run(
+                [sys.executable, "-X", "utf8", "-B", "-s", "-m", "windows.pdf_worker", mode, selection],
+                cwd=Path(__file__).resolve().parents[1], input=data, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, timeout=12, env=base_environment(), creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            raise ValueError("PDF preview was interrupted. No document was sent.") from None
+        return _pdf_response(result, mode)
     if helper is None or not helper.is_absolute() or sys.platform != "darwin":
         raise ValueError("Local PDF reader is unavailable. Rebuild the Native app; no cloud fallback was used.")
     try:
@@ -90,6 +101,10 @@ def _pdf_worker(helper: Path | None, data: bytes, mode: str, selection: str) -> 
         raise ValueError("PDF took too long to read locally. No attachment or request was created.") from None
     except OSError:
         raise ValueError("Local PDF reader could not start. Rebuild the Native app; no fallback was used.") from None
+    return _pdf_response(result, mode)
+
+
+def _pdf_response(result, mode: str) -> dict:
     if len(result.stdout) > (7 * 1024 * 1024 if mode == "--render-page" else 512 * 1024):
         raise ValueError("PDF reader output exceeded its limit.")
     try:
@@ -129,7 +144,7 @@ class PDFReader(ImageReader):
     @staticmethod
     def _selected(path: str, data: bytes, numbers: list[int], value: dict) -> SelectedPDF:
         if (not isinstance(value, dict) or value.get("schema") != "proto_mind.native_pdf_text.v1"
-                or value.get("engine") != "apple_pdfkit_text_v1"
+                or value.get("engine") != ("pdfium_text_v1" if os.name == "nt" else "apple_pdfkit_text_v1")
                 or type(value.get("page_count")) is not int or not 1 <= value["page_count"] <= MAX_PDF_PAGES
                 or not isinstance(value.get("pages"), list) or len(value["pages"]) != len(numbers)):
             raise ValueError("PDF reader contract could not be verified.")

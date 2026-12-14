@@ -5,7 +5,7 @@ import hashlib
 import io
 import json
 import math
-import os
+from proto_mind.platform_files import os
 from pathlib import Path
 import stat
 import sys
@@ -130,6 +130,11 @@ def make_document(suffix, specification):
             from reportlab.pdfbase.ttfonts import TTFont
             from xml.sax.saxutils import escape
             font = Path("/System/Library/Fonts/Supplemental/Arial.ttf")
+            if os.name == "nt":
+                fonts = Path(os.environ["WINDIR"]) / "Fonts"
+                font = fonts / "arial.ttf"
+                if not font.is_file():
+                    font = fonts / "segoeui.ttf"
             styles = getSampleStyleSheet()
             if font.is_file():
                 pdfmetrics.registerFont(TTFont("PMArial", str(font)))

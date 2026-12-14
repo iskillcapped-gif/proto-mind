@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 import hashlib
 import json
 from pathlib import Path, PurePosixPath
+import os
 import re
 
 from proto_mind.native_library import NativeLibrary
@@ -147,6 +148,13 @@ def artifact_candidates(record: dict) -> list[dict]:
 def _relative_artifact(path: str, reader: WorkspaceReader) -> str:
     if not path or any(ord(char) < 32 for char in path) or "[preview truncated]" in path:
         raise ValueError("Artifact path is incomplete.")
+    if os.name == "nt":
+        win = Path(path)
+        if win.is_absolute():
+            win = win.relative_to(reader.root)
+        if win.anchor or ":" in win.as_posix() or ".." in win.parts:
+            raise ValueError("Observed file is outside the selected workspace.")
+        return win.as_posix()
     value = PurePosixPath(path)
     if value.is_absolute():
         try:

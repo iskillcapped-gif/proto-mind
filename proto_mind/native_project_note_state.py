@@ -1,4 +1,5 @@
 """Content-free, append-only archive/restore events for explicit project notes."""
+from proto_mind.platform_files import absolute_local
 from uuid import UUID
 
 from proto_mind.native_private_records import HASH
@@ -21,9 +22,9 @@ def validate_state(body):
         raise ValueError("Project-note state schema or reference does not verify.")
     UUID(body["conversation_id"])
     root, workspace = body["project_root"], body["workspace"]
-    if (not isinstance(root, str) or not root.startswith("/") or len(root) > 4096
+    if (not isinstance(root, str) or not absolute_local(root) or len(root) > 4096
             or not isinstance(workspace, dict) or set(workspace) != {"path", "device", "inode"}
-            or not isinstance(workspace["path"], str) or not workspace["path"].startswith("/") or len(workspace["path"]) > 4096
+            or not isinstance(workspace["path"], str) or not absolute_local(workspace["path"]) or len(workspace["path"]) > 4096
             or any(type(workspace[key]) is not int or workspace[key] < 0 for key in ("device", "inode"))):
         raise ValueError("Project-note state requires an exact project scope.")
 
