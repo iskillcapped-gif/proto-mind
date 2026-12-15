@@ -6,10 +6,11 @@ from __future__ import annotations
 import json
 from uuid import uuid4
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtWebEngineCore import QWebEngineScript
 from shiboken6 import isValid
 
+from windows.action_preview import Observation
 from windows.browser import url_for
 from windows.images import jpeg
 from windows.language import t
@@ -60,7 +61,8 @@ _INTERACT = r"""(req=>{
         e.dispatchEvent(new Event('input',{bubbles:true}));
         e.dispatchEvent(new Event('change',{bubbles:true}));
     }
-    return JSON.stringify({performed:true,notice:"Action dispatched. Observe the page to verify the outcome."});
+    return JSON.stringify({performed:true,notice:"Action dispatched. Observe the page to verify the outcome.",
+        previewTarget:[(rect.x+rect.width/2)/innerWidth,(rect.y+rect.height/2)/innerHeight]});
 })"""
 
 
@@ -70,6 +72,63 @@ def allowed(page, turn):
         and getattr(page, "kind", "") == "browser"
         and (page.owner == turn or page.share == turn)
     )
+
+
+def observe(call, page, action, marker=None, image=None):
+    """Capture a painted viewport after this tool only. Never forward extra pixels to the model."""
+    run, tasks, key = call.run, call.host.tasks, call.key
+    if page.service or not allowed(page, run.turn) or not call.valid():
+        return
+    def viewport():
+        return (page.revision, hash(page.last_url), page.view.width(), page.view.height())
+
+    if not (
+        isinstance(marker, list)
+        and len(marker) == 2
+        and all(type(x) in (float, int) and 0 <= x <= 1 for x in marker)
+    ):
+        marker = None
+    if image and max(image.width(), image.height()) > 1200:
+        image = image.scaled(1200, 1200, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    item = Observation.page(
+        page.uid, QUrl(page.last_url).host() or t("Browser", "Браузер"), action,
+        viewport(), run.preview, marker, image,
+    )
+    tasks.show_preview(run, item)
+    stamp = item.updated
+
+    def grab(attempt=0):
+        current = tasks.running.get(key)
+        if (
+            current is not run
+            or run.stopping
+            or run.done
+            or not run.preview
+            or run.preview.updated != stamp
+            or not allowed(page, run.turn)
+            or page.service
+        ):
+            return
+        if page.loading or not page.last_url:
+            if attempt < 75:
+                QTimer.singleShot(160, page, lambda: grab(attempt + 1))
+            else:
+                tasks.show_preview(run, None)
+            return
+        if not page.view.isVisible() or page.view.size().isEmpty():
+            return
+        location = QUrl(page.last_url)
+        if location.scheme() not in ("https", "http") or not location.host():
+            tasks.show_preview(run, None)
+            return
+        pic = page.view.grab().toImage()
+        if pic.isNull():
+            return
+        if max(pic.width(), pic.height()) > 1200:
+            pic = pic.scaled(1200, 1200, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        tasks.show_preview(run, run.preview.painted(pic, location.host(), viewport()))
+
+    QTimer.singleShot(90, page, grab)
 
 
 def browser_action(call, name, args):
@@ -82,7 +141,10 @@ def browser_action(call, name, args):
         return dict(
             pages=[
                 dict(
-                    browser_id=p.uid, url=public_address(p.last_url), title=p.windowTitle(), loading=p.loading
+                    browser_id=p.uid,
+                    url=public_address(p.last_url),
+                    title=p.windowTitle(),
+                    loading=p.loading,
                 )
                 for p in pages
             ],
@@ -92,10 +154,17 @@ def browser_action(call, name, args):
         if len(pages) >= 12:
             raise ValueError("Close a tab before opening another.")
         url = url_for(args["url"], literal=True)
-        page = host.open_tool("browser", key=call.key, owner=turn, url=url)
+        # Never replace the conversation that issued the command, even if a
+        # different pane has the keyboard focus by the time this tool arrives.
+        side = [p for p in host.panes[1:] if p.index != call.run.pane]
+        pane = next((p for p in side if p.index == host.focus_index), None)
+        if pane is None:
+            pane = next((p for p in side if p.shown), side[0])
+        page = host.target(pane.index).new_page("browser", key=call.key, owner=turn, url=url)
         if not page:
             raise ValueError("Browser could not open.")
         page.shared_state()
+        observe(call, page, "open")
         return dict(browser_id=page.uid, status="loading", url=url)
     page = next((p for p in pages if p.uid == args["browser_id"]), None)
     if page is None:
@@ -105,13 +174,16 @@ def browser_action(call, name, args):
             raise ValueError("Use an ordinary browser page.")
         url = url_for(args["url"], literal=True)
         page.go(url)
+        observe(call, page, "open")
         return dict(status="loading", url=url)
     if page.loading:
         return dict(status="loading", notice="The document is still loading. Observe again.")
     if name == "pm_browser_screenshot":
         if not page.view.isVisible():
             raise ValueError("Select this tab before taking its screenshot.")
-        return dict(image_url=jpeg(page.view.grab().toImage()), url=public_address(page.last_url))
+        image = page.view.grab().toImage()
+        observe(call, page, "inspect", image=image)
+        return dict(image_url=jpeg(image), url=public_address(page.last_url))
     if getattr(page, "command", None):
         raise ValueError("A request for this page is in progress.")
     inspect = name == "pm_browser_inspect"
@@ -145,6 +217,11 @@ def browser_action(call, name, args):
                 data = json.loads(value)
                 if inspect:
                     page.snapshot = token
+                marker = data.pop("previewTarget", None)
+                if inspect or (original == page.last_url and not page.loading):
+                    observe(call, page, "inspect" if inspect else args["action"], marker)
+                else:
+                    observe(call, page, "open")
                 call.finish(data)
             except ValueError:
                 call.finish(error="Page returned an invalid response.")

@@ -54,13 +54,7 @@ struct VoiceSettings: View {
                                          "The voice is set at the start of your next call. Browsing the list does not start a paid session."))
             }
             LiveVoiceKeySettings(voice: voice)
-            Section {
-                LabeledContent(L10n.pick("Голос", "Voice"), value: voice.liveSpeaker.name)
-                LabeledContent(L10n.pick("Команды", "Commands"), value: "GPT-5.6 Luna")
-                LabeledContent(L10n.pick("Работа над задачами", "Work on tasks"), value: L10n.pick("Модель и память задачи", "The task's model and memory"))
-            } header: { Text(L10n.text("Использование API")) } footer: {
-                SettingsFooter(L10n.text("GPT Live 1: $0,05 за минуту подключённого разговора. Обработка команд GPT-5.6 Luna оплачивается дополнительно по тарифу API. Подписка ChatGPT не оплачивает этот голосовой канал."))
-            }
+            LiveCommandSettings(voice: voice)
         }
         Section {
             if voice.mode == .live {
@@ -85,6 +79,34 @@ struct VoiceSettings: View {
         case .automatic:
             return L10n.pick("После паузы любая распознанная речь может запустить задачу, в том числе с полным доступом к Mac или через платный API.",
                              "After a pause, any recognized speech can start a task, including with full Mac access or a paid API.")
+        }
+    }
+}
+
+struct LiveCommandSettings: View {
+    @ObservedObject var voice: LiveVoiceModel
+
+    var body: some View {
+        Section {
+            LabeledContent(L10n.pick("Голос", "Voice"),
+                           value: voice.liveSpeaker.name + L10n.pick(" · $0,05/мин", " · $0.05/min"))
+            Picker(L10n.pick("Модель для команд", "Command model"),
+                   selection: Binding(get: { voice.commandModel }, set: voice.setCommandModel)) {
+                ForEach(LiveCommandModel.allCases, id: \.self) { model in
+                    Text(model.title).tag(model)
+                }
+            }
+            .pickerStyle(.menu)
+            .disabled(voice.inCall)
+            .accessibilityIdentifier("voice.commandModel")
+            LabeledContent(L10n.pick("За 1 млн токенов", "Per 1M tokens"), value: voice.commandModel.rateLabel)
+                .foregroundStyle(.secondary).font(.callout)
+            LabeledContent(L10n.pick("Работа над задачами", "Work on tasks"),
+                           value: L10n.pick("Модель и память чата", "Chat model and memory"))
+        } header: { Text(L10n.text("Использование API")) } footer: {
+            SettingsFooter(L10n.pick(
+                "Выбор действует со следующего звонка. Голос и команды оплачиваются через API отдельно от подписки ChatGPT. Базовые тарифы без кэша на декабрь 2026 года.",
+                "Your choice takes effect on the next call. Voice and commands are billed through the API separately from ChatGPT. Standard rates exclude caching (December 2026)."))
         }
     }
 }

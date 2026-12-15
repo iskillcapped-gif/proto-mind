@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import ctypes
 import json
 import time
@@ -9,8 +10,10 @@ from ctypes import wintypes
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QProcess, Qt, QTimer
+from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QWidget
 
+from windows.action_preview import Observation
 from windows.bridge import ROOT, environment, runtime
 from windows.design import GOLD, RED, box, button, text
 from windows.input_driver import Driver, Frame, prepare
@@ -174,7 +177,8 @@ class ScreenController(QObject):
         self.enabled = True
         self.guard.start()
         self.begin(c)
-        self.bar.share(window.app if window else t("Screen · view only", "Экран · просмотр"))
+        self.surface = window.app if window else t("Screen · view only", "Экран · просмотр")
+        self.bar.share(self.surface)
         self.grab(activate=True)
 
     def begin(self, c):
@@ -218,6 +222,8 @@ class ScreenController(QObject):
     def shutdown(self, message="Screen sharing has ended."):
         self.guard.stop()
         self.next.stop()
+        if self.owner and self.owner.preview and self.owner.preview.source == "screen":
+            self.host.tasks.show_preview(self.owner, None)
         self.driver.reset()
         self.driver.frame = None
         if self.proc:
@@ -250,7 +256,9 @@ class ScreenController(QObject):
         for item in items:
             result = {"action": item[0]}
             self.results.append(result)
-            yield from self.driver.perform(item, result)
+            point = yield from self.driver.perform(item, result)
+            if self.valid() and self.owner.preview and self.owner.preview.source == "screen":
+                self.host.tasks.show_preview(self.owner, self.owner.preview.stepped(item[0], point))
         if capture:
             yield 200
         return capture
@@ -312,6 +320,21 @@ class ScreenController(QObject):
             data["focused"] = bool(self.window and api()[0].GetForegroundWindow() == self.window[0])
             if self.results:
                 data["steps"] = self.results
+            self.preview_frame(data, rect, crop)
             self.finish(data)
         except (ValueError, TypeError, KeyError, OSError):
             self.fail("Unable to capture this window. Inspect it manually.")
+
+    def preview_frame(self, data, rect, crop):
+        # Reuse the already-authorized JPEG. Never read a second window.
+        try:
+            image = QImage.fromData(base64.b64decode(data["image_url"].partition(",")[2], validate=True), "JPEG")
+            if image.isNull() or not self.valid():
+                return
+            left, top, right, bottom = rect
+            x, y, w, h = crop or (0, 0, right - left, bottom - top)
+            item = Observation("screen", self.surface, "zoom" if crop else "inspect", image,
+                               region=(left + x, top + y, w, h))
+            self.host.tasks.show_preview(self.owner, item)
+        except (RuntimeError, KeyError, TypeError, ValueError):
+            return

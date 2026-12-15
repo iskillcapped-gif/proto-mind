@@ -23,7 +23,7 @@ struct NativeInstructionPreview: Equatable {
                 .allSatisfy({ value[$0] == .bool(true) }),
               value["private_reasoning_included"] == .bool(false),
               ["codex", "ollama", "mock", "api", "claude"].contains(value["provider"].text),
-              ["chat", "full_access", "operator"].contains(value["mode"].text),
+              ["chat", "full_access", "project", "operator"].contains(value["mode"].text),
               case .bool = value["operator"], case .bool = value["recomputed_on_send"],
               case .bool = value["read_only_retrieval_performed"],
               ["brother", "legacy", "bypassed"].contains(value["persona_state"].text),
@@ -61,13 +61,14 @@ struct NativeInstructionPreview: Equatable {
                   memoryIDs.isEmpty, value["correction_hint_count"] == .number(0),
                   value["read_only_retrieval_performed"] == .bool(false) else { throw Self.error() }
         } else if value["provider"] == .string("codex") {
-            guard ["chat", "full_access"].contains(value["mode"].text),
+            guard ["chat", "full_access", "project"].contains(value["mode"].text),
+              value["mode"].text != "project" || value["provider"].text == "codex",
                   identifiers == ["base_instructions", "developer_instructions"],
                   layers[0]["placement"] == .string("codex_base_instructions"),
                   ["legacy_cognitive_core_current_projection", "brother_persona_current_projection"].contains(layers[0]["source"].text),
                   layers[0]["dynamic"] == .bool(true),
                   layers[1]["placement"] == .string("codex_developer_instructions"),
-                  layers[1]["source"] == .string(value["mode"].text == "full_access" ? "full_mac_static_contract" : "chat_static_contract"),
+                  layers[1]["source"] == .string(value["mode"].text == "project" ? "project_static_contract" : value["mode"].text == "full_access" ? "full_mac_static_contract" : "chat_static_contract"),
                   layers[1]["dynamic"] == .bool(false), value["recomputed_on_send"] == .bool(true) else { throw Self.error() }
         } else {
             guard ["ollama", "api", "claude"].contains(value["provider"].text), (value["provider"].text == "claude" || value["mode"] == .string("chat")),
@@ -118,7 +119,8 @@ struct NativeInstructionReceipt: Equatable {
               value["assembled_for_provider_call"] == .bool(true), value["provider_delivery_verified"] == .bool(false),
               value["provider_owned_instructions_included"] == .bool(false), value["private_reasoning_included"] == .bool(false),
               value["scope"] == .string("proto_mind_authored_instruction_metadata"),
-              ["codex", "ollama", "api", "claude"].contains(value["provider"].text), ["chat", "full_access"].contains(value["mode"].text),
+              ["codex", "ollama", "api", "claude"].contains(value["provider"].text), ["chat", "full_access", "project"].contains(value["mode"].text),
+              value["mode"].text != "project" || value["provider"].text == "codex",
               ["codex", "claude"].contains(value["provider"].text) || value["mode"].text == "chat",
               ["brother", "legacy"].contains(value["persona_state"].text),
               case .array(let memoryIDs) = value["selected_memory_ids"], memoryIDs.count <= 10,
@@ -142,7 +144,7 @@ struct NativeInstructionReceipt: Equatable {
                   layers[0]["placement"] == .string("codex_base_instructions"),
                   ["legacy_cognitive_core_current_projection", "brother_persona_current_projection"].contains(layers[0]["source"].text),
                   layers[0]["dynamic"] == .bool(true), layers[1]["placement"] == .string("codex_developer_instructions"),
-                  layers[1]["source"] == .string(value["mode"].text == "full_access" ? "full_mac_static_contract" : "chat_static_contract"),
+                  layers[1]["source"] == .string(value["mode"].text == "project" ? "project_static_contract" : value["mode"].text == "full_access" ? "full_mac_static_contract" : "chat_static_contract"),
                   layers[1]["dynamic"] == .bool(false) else { throw Self.error() }
         } else {
             guard identifiers == ["system_instructions"], layers[0]["placement"] == .string(value["provider"].text + "_system_message"),
@@ -232,7 +234,7 @@ struct NativeContextPreview: Equatable {
             let workspace = report.value["workspace"].isNull ? JSONValue.null : report.value["workspace"]["path"]
             guard report.value["goal_sha256"] == value["manifest"]["input"]["sha256"],
                   report.value["access_mode"] == value["manifest"]["access_mode"], workspace == value["manifest"]["workspace"],
-                  ["codex", "claude"].contains(value["manifest"]["provider"].text), !value["manifest"]["operator"].flag else { throw NativeProjectRecallReport.error() }
+                  LearningMode.supports(value["manifest"]["provider"].text), !value["manifest"]["operator"].flag else { throw NativeProjectRecallReport.error() }
         }
         let reference = value["manifest"]["knowledge_context"]["skill_task"]
         if !reference.isNull {
@@ -248,7 +250,7 @@ struct NativeContextPreview: Equatable {
         } else if !value["skill_task_source"].isNull || !value["skill_task_hash_material"].isNull { throw skillTaskError() }
         if !value["auto_skills"].isNull {
             let report = try NativeAutoSkillsReport(value["auto_skills"])
-            guard ["ready", "empty", "unavailable"].contains(report.state), !report.value["selector_attempted"].flag,
+            guard ["ready", "empty", "unavailable", "local_selected", "local_no_match"].contains(report.state), !report.value["selector_attempted"].flag,
                   report.value["goal_sha256"] == value["manifest"]["input"]["sha256"], reference.isNull else { throw NativeAutoSkillsReport.error() }
         }
         self.value = value
@@ -470,7 +472,9 @@ struct ContextDeskView: View {
                         if let report = try? NativeAutoSkillsReport(preview.value["auto_skills"]) {
                             DeskSection(L10n.text("Автоматические навыки"), icon: "square.stack.3d.up") {
                                 AutoSkillsReportView(report: report)
-                                Text(L10n.text("При отправке: один отдельный запрос выбранной Codex-модели на low, если поддерживается, иначе на усилии по умолчанию. Он получает задачу, до четырёх последних сообщений и краткий каталог. Основной ответ сохраняет выбранное вами усилие. Здесь облачного запроса нет.")).font(.caption).foregroundStyle(.secondary)
+                                Text(L10n.pick("ПМ подбирает приёмы на этом устройстве. Подсказки получает выбранная модель вместе с вашим сообщением.",
+                                               "PM selects relevant skills on this device. The selected model receives guidance with your message."))
+                                    .font(.caption).foregroundStyle(.secondary)
                             }
                         }
                         DeskSection(L10n.text("Заметки проекта"), icon: "brain") {
@@ -482,9 +486,12 @@ struct ContextDeskView: View {
                                 ForEach(Array(preview.value["project_memory_sources"].items.enumerated()), id: \.offset) { _, note in
                                     Text("\(ProjectNote.title(note["kind"].text)) · \(note["id"].text.prefix(12))").fontWeight(.medium)
                                     Text(note["content"].text).textSelection(.enabled)
-                                    Text(L10n.format("Основание оператора: \(note["basis"].text)")).font(.caption).foregroundStyle(.secondary)
+                                    Text(learningEvidence(note["verification"].text) + " · " + note["basis"].text)
+                                        .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                                 }
-                                Text(L10n.text("Утверждения оператора, не независимые факты. Этот выбор попадёт в следующий запрос; Send проверит источники заново. Старый контекст может оставаться в истории провайдера.")).font(.caption).foregroundStyle(.secondary)
+                                Text(L10n.pick("Перед отправкой ПМ сверит записи повторно. Старые версии могут оставаться в истории модели.",
+                                               "PM checks these entries again before sending. Older versions may remain in provider history."))
+                                    .font(.caption).foregroundStyle(.secondary)
                                 Divider()
                             }
                             if preview.value["project_memory_sources"].items.isEmpty && manifest["knowledge_context"]["project_recall"].isNull { Text(L10n.text("Заметки не выбраны или пропущены для операторской команды.")).foregroundStyle(.secondary) }
@@ -618,6 +625,7 @@ struct ContextDeskView: View {
         switch value {
         case "brother_persona_current_projection": return "Brother Persona"
         case "legacy_cognitive_core_current_projection": return "legacy cognitive core"
+        case "project_static_contract": return L10n.pick("Работа в проекте", "Project access")
         case "full_mac_static_contract": return "Full Mac contract"
         default: return "Chat-only contract"
         }

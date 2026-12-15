@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import time
+from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QRectF, Qt, QTimer, Signal
@@ -31,6 +32,7 @@ from PySide6.QtWidgets import (
 from shiboken6 import isValid
 
 from proto_mind.native_bridge import describe_input
+from windows.chat_activity import activity_text, live_items, live_log, segments, stream_tail
 from windows.design import (
     GOLD,
     ICON,
@@ -51,6 +53,7 @@ from windows.design import (
     text,
 )
 from windows.language import effort_name, label, provider_name, t
+from windows.flow_view import FlowSheet, access_menu, flow_controls, guarded, mode_title, response_actions
 
 
 class Entry(QPlainTextEdit):
@@ -266,22 +269,6 @@ class Start(QWidget):
         super().resizeEvent(event)
 
 
-def activity_text(log):
-    entries = log.get("entries") or []
-    if entries:
-        item = entries[-1]
-        name = item.get("kind") or item.get("type")
-        return {
-            "commandExecution": t("Running a command", "Выполняю команду"),
-            "webSearch": t("Searching the web", "Ищу в интернете"),
-            "fileChange": t("Editing files", "Редактирую файлы"),
-            "computerUse": t("Using the computer", "Управляю компьютером"),
-        }.get(name, t("Working", "В работе"))
-    return {"answering": t("Writing", "Пишу ответ"), "connecting": t("Connecting", "Подключаюсь")}.get(
-        log.get("stage"), t("Working", "В работе")
-    )
-
-
 class ChatView(QFrame):
     selected = Signal(str)
 
@@ -316,6 +303,10 @@ class ChatView(QFrame):
         self.view.verticalScrollBar().rangeChanged.connect(self.grew)
         self.view.verticalScrollBar().valueChanged.connect(self.scrolled)
         inner.addWidget(self.view, 1)
+        from windows.action_preview import ActionPreview
+
+        self.preview = ActionPreview(self)
+        inner.addWidget(self.preview, 0, Qt.AlignRight)
         self.attention = button(
             "info", "", lambda: self.host.review_attention(self.key, self), label=" ", style="tag", color=MINT
         )
@@ -340,6 +331,15 @@ class ChatView(QFrame):
         composer.addLayout(self.attachments)
         self.plan = box(row=True, gap=5)
         composer.addLayout(self.plan)
+        self.flow_strip, strip = panel(row=True,gap=4)
+        self.flow_hint = button("tasks", t("Tasks and context","Задачи и контекст"), self.open_flow,
+                                label=" ", style="tag", size=26, pixels=14, color=MINT)
+        self.next_button = button("next",t("Queue the next task","Добавить в очередь"),self.enqueue,
+                                  label=t(" Up next"," Следом"),style="tag",size=26,pixels=14,color=MINT)
+        strip.addWidget(self.flow_hint)
+        strip.addStretch()
+        strip.addWidget(self.next_button)
+        composer.addWidget(self.flow_strip)
         self.input = Entry()
         composer.addWidget(self.input)
         self.input.send.connect(self.send)
@@ -358,7 +358,9 @@ class ChatView(QFrame):
         self.submit = button(
             "send", t("Send", "Отправить"), self.send_or_stop, style="send", color=INK, size=34, pixels=20
         )
+        self.flow_button = button("tasks", t("Tasks and context","Задачи и контекст"),self.open_flow,size=28,pixels=16)
         bar.addWidget(self.plus)
+        bar.addWidget(self.flow_button)
         bar.addWidget(self.access)
         bar.addStretch()
         bar.addWidget(self.models)
@@ -376,6 +378,7 @@ class ChatView(QFrame):
         if getattr(self, "key", None) and self.key != key:
             self.host.stop_dictation(self)
         self.key = key
+        self.preview.sync()
         self.shown_count = 40
         self.auto_bottom = True
         self.last_rows = None
@@ -421,6 +424,8 @@ class ChatView(QFrame):
         gutter = 9 if compact else min(38, max(22, (w - 740) // 4))
         self.layout().setContentsMargins(gutter, 0, gutter, 10 if compact else 19)
         self.content.setFixedWidth(max(242, min(796, w - 2 * gutter)))
+        if self.preview.isVisible():
+            self.preview.fit()
         if self.key and (compact, micro) != (self.compact, self.micro):
             self.compact, self.micro = compact, micro
             self.controls(self.store.chat(self.key))
@@ -448,6 +453,7 @@ class ChatView(QFrame):
             self.shown_count,
             renewal,
             bool(run and run.unsaved),
+            stream_tail(run),
             self.findbar.active,
         )
         if self.last_rows != snapshot:
@@ -513,19 +519,30 @@ class ChatView(QFrame):
             self.thread.addWidget(
                 button("up", title, self.more, label=title, style="compact"), 0, Qt.AlignCenter
             )
-        for row in rows[-self.shown_count :]:
-            self.message(chat, row)
+        visible = rows[-self.shown_count :]
+        progress = segments(visible, run)
+        tail = stream_tail(run)
+        placed = False
         if run:
-            holder, l = panel(gap=8)
             self.live_text = Readable()
             self.live_text.anchorClicked.connect(lambda url: self.host.follow_link(chat.id, url, self))
-            l.addWidget(self.live_text)
+        for row in visible:
+            position = row["turn"], row["seq"]
+            for line in progress.get(position, []):
+                self.thread.addWidget(text(line, 13, SOFT, wrap=True))
+            if tail == str(row["seq"]) and row["turn"] == run.turn:
+                self.thread.addWidget(self.live_text)
+                placed = True
+            self.message(chat, row, correction=position in progress and row["role"] == "user")
+        if run:
+            holder, l = panel(gap=8)
+            if not placed:
+                l.addWidget(self.live_text)
             headline = box(row=True, gap=7)
             if not run.done:
                 headline.addWidget(Pulse())
-            self.status = text("", 13, SOFT)
-            headline.addWidget(self.status)
-            headline.addStretch()
+            self.status = text("", 13, SOFT, wrap=True)
+            headline.addWidget(self.status, 1)
             if run.unsaved:
                 title = t("Save again", "Сохранить ещё раз")
                 headline.addWidget(
@@ -566,8 +583,8 @@ class ChatView(QFrame):
                 self.live_text.setVisible(True)
                 self.live_text.present(run.text)
                 return
-            latest = next((e["log"] for e in reversed(run.log) if "log" in e), {})
-            mode = t("Stopping", "Останавливаю") if run.stopping else activity_text(latest)
+            latest = live_log(run)
+            mode = t("Stopping", "Останавливаю") if run.stopping else activity_text(latest, live_items(run))
             elapsed = int(time.monotonic() - run.start)
             self.status.setText(f"{mode}   ·   {elapsed // 60}:{elapsed % 60:02}")
             self.live_text.setVisible(bool(run.text))
@@ -578,7 +595,7 @@ class ChatView(QFrame):
         latest = next((e["log"] for e in reversed(run.log) if "log" in e), {})
         self.host.receipt(run.chat.id, self, {"work_log": latest}, "running")
 
-    def message(self, chat, row):
+    def message(self, chat, row, *, correction=False):
         user = row["role"] == "user"
         notice = row["role"] == "notice"
         holder, l = panel("bubble" if user else "", margin=(14, 10, 14, 8) if user else 0, gap=4)
@@ -627,12 +644,20 @@ class ChatView(QFrame):
                 "**Offline demo**\n\nYour message made a round trip through the local engine. No model was called. Open the task details to inspect the test response.",
                 "**Офлайн-демо**\n\nЗапрос прошёл через локальное ядро. Модель не вызывалась. Тестовый ответ доступен в деталях задачи.",
             )
+        detail = json.loads(row["detail"])
+        if not user and not notice and detail.get("recovered"):
+            l.addWidget(text(t("Recovered text · verify files separately","Текст восстановлен · проверьте файлы отдельно"),13,MINT,wrap=True))
+        if not user and detail.get("sender"):
+            l.addWidget(text(t("Passed by ","Передал ") + detail["sender"],12,SOFT,wrap=True))
         body = Readable(value, user or notice)
         if row["seq"] == self.findbar.active:
             self.findbar.highlight(body)
         body.anchorClicked.connect(lambda url: self.host.follow_link(chat.id, url, self))
         l.addWidget(body)
         if user:
+            if correction:
+                when = datetime.fromisoformat(row["time"]).astimezone().strftime("%H:%M")
+                l.addWidget(text(t("Correction", "Уточнение") + "  ·  " + when, 11, SOFT))
             line = box(row=True)
             line.addStretch(1)
             line.addWidget(holder, 5)
@@ -651,8 +676,17 @@ class ChatView(QFrame):
         extra.clicked.connect(lambda: self.response_menu(chat.id, dict(row, text=value), extra))
         feedback.addWidget(copy)
         feedback.addWidget(extra)
-        detail = json.loads(row["detail"])
-        if detail.get("memory_suggestions"):
+        learning_state = (detail.get("learning") or {}).get("state")
+        turn_id = row["turn"] or ""
+        offer = learning_state == "review" or (learning_state == "waiting_for_patch"
+                                                and self.host.store.get("learning.offer." + turn_id, False))
+        if offer and turn_id and not self.host.store.get("learning.reviewed." + turn_id, False):
+            from windows.learning import LearningOffer
+
+            label = t("Review for memory", "Проверить для памяти")
+            feedback.addWidget(button("memory", label, lambda: LearningOffer(self, self.host, chat.id, row["turn"]).show(),
+                                      label=label, style="neutral", size=27))
+        elif not learning_state and detail.get("memory_suggestions"):
             from windows.suggestions import add_button
 
             add_button(self.host, self, chat, row, detail["memory_suggestions"], feedback)
@@ -711,6 +745,7 @@ class ChatView(QFrame):
 
     def response_menu(self, key, row, b):
         menu = QMenu(self)
+        response_actions(menu,self,key,row)
         if row["role"] == "assistant":
             active = bool(self.host.reader and self.host.reader.busy)
             action(
@@ -830,8 +865,16 @@ class ChatView(QFrame):
     def choose_project(self):
         self.host.choose_project(self)
 
+    def open_flow(self):
+        dialog = FlowSheet(self)
+        dialog.show()
+
+    def enqueue(self):
+        self.host.stop_dictation(self)
+        guarded(self,lambda:self.tasks.flow.enqueue(self.key,self.input.toPlainText()))
+
     def full_menu(self):
-        self.host.access(self.key, self)
+        access_menu(self)
 
     def model_menu(self):
         self.host.model_picker(self.key, self)
@@ -912,7 +955,7 @@ class ChatView(QFrame):
         self.access.setVisible(not self.micro)
         self.access.setObjectName("access" if full else "compact")
         self.access.setIcon(icon("shield", GOLD if full else SOFT))
-        value = t("Full access", "Полный доступ") if full else t("Chat only", "Только чат")
+        value = mode_title(self.tasks.flow.mode(chat))
         self.access.setText("" if self.compact else " " + value + "  ⌃")
         self.access.setToolTip(value)
         if self.compact:
@@ -925,18 +968,20 @@ class ChatView(QFrame):
         if ms.effort:
             value += " · " + effort_name(ms.effort)
         self.models.setToolTip(provider_name(ms.provider) + "  ·  " + value)
-        maximum = 360 if not self.compact else max(68, min(198, self.content.width() - 176))
+        maximum = max(68, min(198 if self.compact else 350, self.content.width() - 175 - (0 if self.micro else self.access.width())))
         self.models.setText(
             (
                 "  " + self.models.fontMetrics().elidedText(value, Qt.ElideMiddle, maximum - 26) + "  ⌃"
             ).replace("&", "&&")
         )
-        self.models.setEnabled(chat.id not in self.tasks.running)
-        self.access.setEnabled(chat.id not in self.tasks.running)
+        idle = chat.id not in self.tasks.running and chat.id not in self.tasks.flow.maintenance
+        self.models.setEnabled(idle)
+        self.access.setEnabled(idle)
         self.send_state(chat)
 
     def send_state(self, chat):
         run = self.tasks.running.get(self.key)
+        flow_controls(self,chat,run)
         filled = bool(chat.draft.strip() or chat.attachments)
         is_stop = bool(run and not filled)
         title = (
@@ -947,7 +992,7 @@ class ChatView(QFrame):
         self.submit.setIcon(icon("stop" if is_stop else "send", INK, 20))
         self.submit.setToolTip(title)
         self.submit.setAccessibleName(title)
-        self.submit.setEnabled(bool((filled or is_stop) and not (run and (run.stopping or run.done))))
+        self.submit.setEnabled(bool(self.key not in self.tasks.flow.maintenance and (filled or is_stop) and not (run and (run.stopping or run.done))))
         self.input.setPlaceholderText(
             t("Add a correction…", "Дополнить задачу…")
             if run

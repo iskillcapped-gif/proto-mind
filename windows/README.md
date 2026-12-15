@@ -1,15 +1,41 @@
 # Proto-Mind for Windows
 
-**0.79.1 · Windows x64 preview** · [Первый запуск на русском](START_RU.md)
+**0.81.3 · Windows x64 preview** · [Первый запуск на русском](START_RU.md)
 
 The Windows desktop runs locally on the PC. It shares the Python engine and
 provider protocols with macOS. The Qt interface, floating cube, audio devices,
 terminal and window controls run on Windows. No Mac or remote desktop is required.
 
+In **Settings → Voice → GPT Live 1 → Command model**, choose GPT-6.2 Sol,
+GPT-6.3 Astra, GPT-6 Luna or GPT-5.6 Luna.
+The selection is stored in the local profile for the next call. Profiles
+without a saved choice keep GPT-5.6 Luna. The command model uses the API. The chat
+keeps its own provider and permissions.
+
+The chat shows the active operation and keeps
+[corrections](../native/TASKS.md) between the relevant public work updates.
+
+Use [project learning](../native/LEARNING.md).
+In Settings → Memory, choose Review first or Automatic. Use the profile switches
+for capture, recall and skill matching. Search and rate entries in the current
+project. The local vector table and its license travel with the Windows engine.
+
+Open [Tasks and context](../native/TASKS.md).
+Queue text in a running chat, branch from a Codex answer, change the model
+for subsequent steps, check context or ask a separate question. With Codex
+and a project selected, the access menu includes project edits. This mode
+and Git review require the Windows sandbox to report ready. A real Windows
+installation still needs [acceptance checks](TESTING.md).
+
+The in-chat preview introduced in 0.79.2 shows the latest authorized screen or Chromium
+observation in its originating chat. Click the image to enlarge, use the chevron
+to collapse, or open the observed tab. A target ring appears when coordinates are
+available. The preview does not grant screen access or save images in chat history.
+
 ## Install the preview
 
-Download the [Windows x64 installer](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.79.1-beta/Proto-Mind-0.79.1-Windows-x64-Setup.exe)
-and [SHA256SUMS](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.79.1-beta/SHA256SUMS).
+Download the [Windows x64 installer](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.81.3-beta/Proto-Mind-0.81.3-Windows-x64-Setup.exe)
+and [SHA256SUMS](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.81.3-beta/SHA256SUMS).
 This preview has no publisher signature. It has been tested on
 a hosted Windows Server x64 desktop. A Windows 11 PC with real audio devices
 is the recommended next testing environment. No ARM64 build has been tested.
@@ -18,7 +44,7 @@ is the recommended next testing environment. No ARM64 build has been tested.
    Compare against a checksum obtained through a trusted channel before running.
 
    ```powershell
-   $setup = 'Proto-Mind-0.79.1-Windows-x64-Setup.exe'
+   $setup = 'Proto-Mind-0.81.3-Windows-x64-Setup.exe'
    $rows = @(Get-Content -LiteralPath .\SHA256SUMS | Where-Object {
        $_ -match ('^[0-9a-f]{64}\s+\*?' + [regex]::Escape($setup) + '$')
    })

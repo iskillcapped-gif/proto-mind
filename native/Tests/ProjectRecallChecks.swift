@@ -177,7 +177,7 @@ extension NativeChecks {
             let before = try fileBytes(state)
             await app.refreshContextPreview()
             try check(app.contextPreview?.manifest["knowledge_context"]["project_recall"]["selected_ids"] == .array([.string(note.id)])
-                      && app.contextPreview?.manifest["knowledge_context"]["project_recall"]["algorithm"] == .string("local_content_terms_v3")
+                      && app.contextPreview?.manifest["knowledge_context"]["project_recall"]["algorithm"] == .string("local_hybrid_vectors_v4")
                       && (try fileBytes(state)) == before && fileBytes(fixture) == core,
                       "Real stdio recalls inflected RU/UK/EN port requests without writing state: \(query)")
         }
@@ -210,9 +210,9 @@ extension NativeChecks {
             await app.refreshContextPreview()
             let recall = app.contextPreview?.manifest["knowledge_context"]["project_recall"]
             try check(recall?["selected_ids"].items.map(\.text) == expected
-                      && recall?["algorithm"] == .string("local_content_terms_v3")
+                      && recall?["algorithm"] == .string("local_hybrid_vectors_v4")
                       && (try fileBytes(state)) == before && fileBytes(fixture) == core,
-                      "Automatic v3 recall agrees with library search without writes: \(query)")
+                      "Automatic v4 recall agrees with library search without writes: \(query)")
         }
         app.setComposer("Redis port?"); app.flushDraft()
         guard var oldClient = app.contextRequestParameters else { throw NativeError.message("No legacy preview request") }

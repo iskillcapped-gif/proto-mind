@@ -41,6 +41,7 @@ struct PanelActionStyle: ButtonStyle {
             .background(prominent ? color.opacity(active ? 0.83 : 1) : color.opacity(active ? 0.115 : 0.055), in: shape)
             .overlay(shape.strokeBorder(color.opacity(differentiate ? 0.4 : active ? 0.18 : 0.075)))
             .contentShape(shape).opacity(enabled ? configuration.isPressed ? 0.65 : 1 : 0.4)
+            .nativeButtonPointer()
             .onHover { hover = $0 }
     }
 }

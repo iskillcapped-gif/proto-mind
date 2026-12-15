@@ -265,6 +265,8 @@ private struct WorkspaceTextView: View {
     let panel: WorkspacePanelModel
     let file: WorkspaceTextPreview
     @State private var showSource = false
+    @StateObject private var refresh = PreviewRefresh()
+    @State private var comparing = false
     private var markdown: Bool { ["md", "markdown"].contains(file.url.pathExtension.lowercased()) }
     private var canAttach: Bool { model.canAttachWorkspaceText(file) }
     private var owner: Conversation? {
@@ -297,6 +299,20 @@ private struct WorkspaceTextView: View {
                 documentMenu(file.url, text: true)
             }.panelToolbar()
             Divider().workspacePanelHeader()
+            if !refresh.warning.isEmpty {
+                Text(refresh.warning).font(.caption).foregroundStyle(.orange).padding(6)
+            } else if refresh.comparison != nil {
+                HStack {
+                    Text(refresh.changedAttachment && !attached
+                        ? L10n.pick("Файл изменён · в черновике прежняя версия", "Changed · previous version still attached")
+                        : L10n.pick("Файл обновлён", "File refreshed")).foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    Button(L10n.pick("Сравнить", "Compare")) { comparing = true }.buttonStyle(.nativeHover)
+                    if refresh.changedAttachment && !attached && canAttach {
+                        Button(L10n.pick("Заменить", "Replace")) { model.attachWorkspaceText(file, in: panel) }.buttonStyle(.nativeHover)
+                    }
+                }.font(.caption).padding(7)
+            }
             if markdown && !showSource {
                 ScrollView {
                     MessageMarkdownView(text: file.value["preview"].text, copy: model.copy, openLink: {
@@ -321,6 +337,10 @@ private struct WorkspaceTextView: View {
                     .lineLimit(1).font(.caption).foregroundStyle(.secondary).padding(10)
             }
         }.id(file.url.path)
+            .onAppear { refresh.watch(file, panel: panel, app: model) }
+            .onChange(of: file.value["sha256"]) { _, _ in refresh.watch(file, panel: panel, app: model) }
+            .onDisappear { refresh.stop() }
+            .workspaceSheet(isPresented: $comparing) { if let update = refresh.comparison { PreviewComparison(update: update) } }
     }
 }
 

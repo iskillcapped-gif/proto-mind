@@ -1,13 +1,13 @@
 # Proto-Mind для Windows
 
-**0.79.1 · тестовая сборка x64** · [English](README.md)
+**0.81.3 · тестовая сборка x64** · [English](README.md)
 
 Приложение работает на самом ПК. Мак для запуска не нужен.
 
 ## Как установить
 
-1. Скачайте [установщик Windows x64](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.79.1-beta/Proto-Mind-0.79.1-Windows-x64-Setup.exe)
-   и [SHA256SUMS](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.79.1-beta/SHA256SUMS).
+1. Скачайте [установщик Windows x64](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.81.3-beta/Proto-Mind-0.81.3-Windows-x64-Setup.exe)
+   и [SHA256SUMS](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.81.3-beta/SHA256SUMS).
    В файле контрольных сумм выберите строку для EXE. Для проверки есть
    [команда PowerShell](README.md#install-the-preview). У этой версии нет цифровой подписи
    издателя. Сверьте SHA-256 с полученным от разработчика значением.
@@ -69,8 +69,11 @@
   кнопка рядом с меню включает разговор. Можно прервать озвучку словом «стоп»
   или продолжить мысль поверх ответа. Отдельный голосовой ключ не нужен.
   Модель чата получает текст, действуют её обычные лимиты и тарифы.
-- **GPT Live 1** использует отдельный API-ключ OpenAI. Выберите голос перед
-  разговором. Расходы за работу через API учитываются отдельно.
+- **GPT Live 1** использует отдельный API-ключ OpenAI. Выберите голос и
+  **Модель для команд** перед разговором. В списке доступны GPT-6.2 Sol,
+  GPT-6.3 Astra, GPT-6 Luna и GPT-5.6 Luna. У каждой модели свой тариф.
+  Голос и команды оплачиваются отдельно от подписки ChatGPT. Задачи выполняет
+  модель выбранного чата.
 
 Нажмите ▶, чтобы услышать системный голос или готовую запись OpenAI.
 Если рядом пометка **API**, для создания платного примера потребуется ваше

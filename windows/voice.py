@@ -26,7 +26,7 @@ from windows.design import (
 )
 from windows.language import t
 from windows.language_packs import PACKS
-from windows.live import Live
+from windows.live import COMMAND_MODELS, Live, selected_command_model
 from windows.local_voice import Dictation, LocalVoice, spoken_markdown
 from windows.orbit import Orb
 from windows.panes import fit_rect
@@ -66,6 +66,7 @@ class VoicePanel(QDialog):
         self.lang = selected_language(self.store)
         self.pack = PACKS[self.lang]
         self.local = self.store.get("voice.mode", "local") != "live"
+        self.command_model = selected_command_model(self.store) if not self.local else None
         self.setWindowTitle(t("Proto-Mind voice", "Голос Proto-Mind"))
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_DeleteOnClose)
@@ -158,7 +159,9 @@ class VoicePanel(QDialog):
         self.footer = text(
             t("Local speech   ·   Chat model limits apply", "Локальный голос   ·   Действуют лимиты модели")
             if self.local
-            else t("Live audio and commands   ·   API billing", "Голос и команды   ·   Оплата через API"),
+            else t("Commands via {}   ·   API billing", "Команды через {}   ·   Оплата по API").format(
+                COMMAND_MODELS[self.command_model].title
+            ),
             12,
             SOFT,
             wrap=True,
@@ -186,7 +189,7 @@ class VoicePanel(QDialog):
             if self.local:
                 self.channel.start()
             else:
-                self.channel.connect(self.store.get("voice.live", "marin"), self.lang)
+                self.channel.connect(self.store.get("voice.live", "marin"), self.lang, self.command_model)
         except (OSError, ValueError, RuntimeError) as exc:
             self.failure(str(exc))
 

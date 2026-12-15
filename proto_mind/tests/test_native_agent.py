@@ -480,6 +480,67 @@ class CodexAgentAdapterTests(unittest.TestCase):
             self.assertEqual(self.answer(), "Verified fixture.")
         self.assertFalse(any(method == "command/exec" for rpc in self.transports for method, _ in rpc.calls))
 
+    def test_transient_preview_is_turn_bound_and_never_becomes_activity(self):
+        from proto_mind.native_workspace_tools import WorkspaceTools
+        frames = []
+        channel = self.client.workspace_tools = WorkspaceTools("preview-id", self.conversation, frames.append, live_preview=True)
+        png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/ab0AAAAASUVORK5CYII="
+
+        def transform(rpc):
+            for evt in rpc.events:
+                item = evt["params"].get("item") or {}
+                if item.get("id") != "screen":
+                    continue
+                item["tool"] = "click"
+                item["result"] = {"content": [{"type": "image", "mimeType": "image/png", "data": png},
+                                              {"type": "text", "text": "PRIVATE_SCREENSHOT"}],
+                                  "structuredContent": {"tree": "PRIVATE_UI_TREE"}}
+            stale = deepcopy(rpc.events[5])
+            stale["params"]["turnId"] = "other-turn"
+            rpc.events.insert(0, stale)
+
+        self.transform = transform
+        self.assertEqual(self.answer(), "Verified fixture.")
+        self.assertEqual(len(frames), 2)
+        self.assertEqual(frames[0], dict(event="computer_preview", request_id="preview-id",
+                                        conversation_id=self.conversation, app="Calculator", action="click",
+                                        phase="start", x=44, y=55))
+        self.assertEqual(frames[1], {**frames[0], "phase": "done", "frame": png})
+        for secret in (png, "computer_preview", "PRIVATE_TYPED_TEXT", "PRIVATE_UI_TREE", "PRIVATE_SCREENSHOT", '"x": 44'):
+            self.assertNotIn(secret, json.dumps(self.events))
+        channel.cancel()
+        self.assertIsNone(channel.active)
+
+    def test_computer_preview_only_passes_bounded_images_and_real_coordinates(self):
+        from proto_mind.native_workspace_tools import WorkspaceTools
+        item = dict(type="mcpToolCall", server="computer-use", tool="type_text", status="completed",
+                    arguments={"app": "/Applications/Calendar.app", "text": "PRIVATE", "x": 3, "y": 4})
+        expected = dict(action="type_text", app="Calendar", phase="done")
+        for data in ("not base64!", "QUJDRA==", "A" * 4194305):
+            item["result"] = {"content": [{"type": "image", "data": data, "mimeType": "image/png"}]}
+            self.assertEqual(computer_use.computer_preview(item, True), expected)
+        for tool in ("list_apps", "unknown"):
+            self.assertIsNone(computer_use.computer_preview(dict(item, tool=tool), True))
+        self.assertIsNone(computer_use.computer_preview(dict(item, server="untrusted"), True))
+        self.assertEqual(computer_use.computer_preview(dict(item, status="failed"), True), dict(expected, phase="failed"))
+        click = dict(item, tool="click", arguments=dict(app="Notes", x=21, y=33, element_index="7"))
+        self.assertNotIn("x", computer_use.computer_preview(click, True))
+        click["arguments"]["element_index"] = 0
+        self.assertNotIn("x", computer_use.computer_preview(click, True))
+        drag = dict(item, tool="drag", arguments=dict(app="Notes", to_x=43.5, to_y=72))
+        self.assertEqual(computer_use.computer_preview(drag, True)["x"], 43.5)
+        events = []
+        owner = ("thread", "turn")
+        for enabled in (False, True):
+            channel = WorkspaceTools("id", self.conversation, events.append, live_preview=enabled)
+            channel.set_active(owner)
+            channel.preview_computer(("other", "turn"), item, True)
+            if not enabled:
+                channel.preview_computer(owner, item, True)
+            channel.cancel()
+            channel.preview_computer(owner, item, True)
+        self.assertFalse(events)
+
     def test_receipt_publish_failure_still_releases_and_closes_parent(self):
         original = agent.AgentRun.finish
         def finish(run, *args, **kwargs):
@@ -496,6 +557,7 @@ class CodexAgentAdapterTests(unittest.TestCase):
         full = [rpc for rpc in self.transports if rpc.full_access][-1]
         prompt = [params for method, params in full.calls if method == "turn/start"][0]["input"][0]["text"]
         self.assertIn("first get_app_state call for each app", prompt)
+        self.assertIn("share findings and the next check", prompt)
         self.assertIn("disableDiff=true", prompt)
         self.assertIn("do not retry the same app", prompt)
         self.assertIn("fixture request", prompt)
@@ -520,10 +582,12 @@ class CodexAgentAdapterTests(unittest.TestCase):
         web = next(item for item in receipt["items"] if item["kind"] == "webSearch")
         self.assertEqual(web, {"id": "web", "kind": "webSearch", "status": "completed",
                                "query": "Codex internet access", "action_type": "openPage",
+                               "activity": {"ru": "Открытие страницы", "en": "Page visit"},
                                "url": "https://example.invalid/docs"})
         screen = next(item for item in receipt["items"] if item["kind"] == "computerUse")
         self.assertEqual(screen, {"id": "screen", "kind": "computerUse", "status": "completed",
                                   "tool": "type_text", "app": "Calculator",
+                                  "activity": {"ru": "Ввод текста", "en": "Text input"},
                                   "note": "Typed input omitted from the local journal.", "duration_ms": 120})
         self.assertNotIn("DO_NOT_FORWARD", json.dumps(self.events))
         self.assertNotIn("PRIVATE_WEB", json.dumps(self.events))
@@ -935,6 +999,8 @@ class ComputerUseLifecycleTests(unittest.TestCase):
             with self.subTest(timeouts=timeouts):
                 rpc = object.__new__(codex.CodexRPC)
                 rpc.lock = threading.Lock()
+                rpc.reader = Mock()
+                rpc.reader.is_alive.return_value = False
                 rpc.process = Mock()
                 rpc.process.poll.return_value = None
                 rpc.process.wait.side_effect = [subprocess.TimeoutExpired("fixture", 1)] * timeouts + [0]
@@ -945,6 +1011,8 @@ class ComputerUseLifecycleTests(unittest.TestCase):
                     expected += ["terminate", "wait"]
                 if timeouts == 2:
                     expected += ["kill", "wait"]
+                expected.append("stdout.close")
+                rpc.reader.join.assert_called_once_with(timeout=.5)
                 self.assertEqual(names, expected)
                 self.assertTrue(rpc.closed)
 

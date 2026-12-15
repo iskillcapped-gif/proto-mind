@@ -1,11 +1,62 @@
 import Foundation
 
+/// GPT Live delegates spoken commands to Responses. This is independent of
+/// both the voice that speaks and the model authorized to run a chat task.
+enum LiveCommandModel: String, CaseIterable {
+    case sol = "gpt-6.2-sol"
+    case astra = "gpt-6.3-astra"
+    case luna6 = "gpt-6-luna"
+    case luna56 = "gpt-5.6-luna"
+
+    // An update must not silently increase the API rate for existing users.
+    static let legacyDefault: Self = .luna56
+
+    var title: String {
+        switch self {
+        case .sol: return "GPT-6.2 Sol"
+        case .astra: return "GPT-6.3 Astra"
+        case .luna6: return "GPT-6 Luna"
+        case .luna56: return "GPT-5.6 Luna"
+        }
+    }
+
+    /// Standard text rates per million tokens, without caching (December 2026).
+    var rateLabel: String {
+        let input: String, output: String
+        switch self {
+        case .sol: (input, output) = ("$2", "$10")
+        case .astra: (input, output) = ("$8", "$40")
+        case .luna6: (input, output) = (L10n.pick("$0,10", "$0.10"), L10n.pick("$0,50", "$0.50"))
+        case .luna56: (input, output) = (L10n.pick("$0,20", "$0.20"), L10n.pick("$1,20", "$1.20"))
+        }
+        return L10n.pick("\(input) за ввод · \(output) за вывод", "\(input) input · \(output) output")
+    }
+
+    /// Only attribute a rejection to this model if it concerns the delegated
+    /// request. Failures of GPT Live itself can also carry model_not_found.
+    func rejected(by envelope: JSONValue) -> Bool {
+        let type = envelope["type"].text
+        let backend = type == "response.event" && envelope["event"]["type"].text == "response.failed"
+        guard backend || type == "error" else { return false }
+        let error = backend ? envelope["event"]["response"]["error"] : envelope["error"]
+        let targetsModel = error["param"].text.hasSuffix("delegation.responses.model") || error["message"].text.contains(rawValue)
+        switch error["code"].text {
+        case "model_not_found", "model_not_supported", "unsupported_model", "model_access_denied":
+            return backend || targetsModel
+        case "invalid_value", "unsupported_value", "permission_denied":
+            return targetsModel
+        default:
+            return false
+        }
+    }
+}
+
 enum LiveVoiceProtocol {
     static let endpoint = URL(string: "wss://api.openai.com/v1/live/sessions")!
     static let sampleRate = 24_000
     static let maxMessageBytes = 2 * 1024 * 1024
 
-    static func start(context: String, voice: LiveSpeaker = .marin) -> JSONValue {
+    static func start(context: String, voice: LiveSpeaker = .marin, commandModel: LiveCommandModel) -> JSONValue {
         .object(["type": .string("session.start"), "event_id": .string(UUID().uuidString), "session": .object([
             "model": .string("gpt-live-1"), "store": .bool(false),
             "instructions": .string(L10n.pick("""
@@ -25,7 +76,7 @@ enum LiveVoiceProtocol {
             "audio": .object(["format": .object(["type": .string("audio/pcm"), "rate": .number(24_000)]),
                 "output": .object(["voice": .string(voice.rawValue)])]),
             "delegation": .object(["type": .string("responses"), "responses": .object([
-                "model": .string("gpt-5.6-luna"), "instructions": .string(backendInstructions + L10n.pick("\nОтвечай по-русски.\n", "\nRespond to the user in English unless they request another language.\n") + context),
+                "model": .string(commandModel.rawValue), "instructions": .string(backendInstructions + L10n.pick("\nОтвечай по-русски.\n", "\nRespond to the user in English unless they request another language.\n") + context),
                 "tools": .array(tools), "tool_choice": .string("auto"), "parallel_tool_calls": .bool(false)
             ])])
         ])])

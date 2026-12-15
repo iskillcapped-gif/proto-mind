@@ -317,7 +317,11 @@ class Store:
         with self.db:
             rows = self.db.execute("""SELECT id FROM chats WHERE draft='' AND attachments='[]'
                       AND id NOT IN (SELECT chat FROM turns) AND id NOT IN (SELECT chat FROM named_chats)""").fetchall()
-            self.db.executemany("DELETE FROM chats WHERE id=?", [(r[0],) for r in rows if r[0] not in keep])
+            removable = [(r[0],) for r in rows if r[0] not in keep and not self.get("queue." + r[0])]
+            self.db.executemany("DELETE FROM chats WHERE id=?", removable)
+            self.db.executemany("DELETE FROM prefs WHERE key=?", [
+                (name + key,) for key, in removable for name in ("queue.", "goal.", "branch.")
+            ])
 
     def update(self, key, **fields):
         if not fields or not set(fields).issubset(
@@ -377,7 +381,8 @@ class Store:
         )
         return [dict(r) for r in rows][::-1]
 
-    def begin(self, chat: Chat, text, *, preserve=False, full=None, consume_plan=None):
+    def begin(self, chat: Chat, text, *, preserve=False, full=None, consume_plan=None,
+              queued=None, mode="", branch=None, sender=None):
         if self.chat(chat.id) != chat or chat.archived:
             raise ValueError("Conversation changed before send.")
         self.verify_project(chat.project)
@@ -391,9 +396,19 @@ class Store:
                 != 1
             ):
                 raise ValueError("Task criteria changed. Review the draft.")
+            if queued:
+                queue = self.get("queue." + chat.id, [])
+                if not queue or queue[0] != queued or text != queued["text"] or not preserve:
+                    raise ValueError("The next task changed.")
+                self.db.execute("UPDATE prefs SET value=? WHERE key=?", (encode(queue[1:]), "queue." + chat.id))
+            if branch and self.get("branch." + chat.id) != branch:
+                raise ValueError("The branch changed.")
+            detail = {"access_mode": mode} if mode else {}
+            if sender:
+                detail["sender"] = sender
             self.db.execute(
-                "INSERT INTO turns(id,chat,status,start,model,full) VALUES(?,?,'running',?,?,?)",
-                (turn, chat.id, now, encode(asdict(chat.model)), chat.full if full is None else full),
+                "INSERT INTO turns(id,chat,status,start,model,full,detail) VALUES(?,?,'running',?,?,?,?)",
+                (turn, chat.id, now, encode(asdict(chat.model)), chat.full if full is None else full, encode(detail)),
             )
             receipt = self.db.execute(
                 "INSERT INTO messages(chat,turn,role,text,time) VALUES(?,?,'user',?,?)",
@@ -438,7 +453,7 @@ class Store:
                 "UPDATE messages SET pending=? WHERE seq=? AND pending=1", (0 if confirmed else -1, seq)
             )
 
-    def finish(self, chat, turn, status, text="", detail=None, unread=False):
+    def finish(self, chat, turn, status, text="", detail=None, unread=False, *, goal=None, branched=False):
         if status not in {"complete", "stopped", "failed", "unknown"}:
             raise ValueError("Invalid task state.")
         now = timestamp()
@@ -455,8 +470,40 @@ class Store:
                 "INSERT INTO messages(chat,turn,role,text,time) VALUES(?,?,?,?,?)",
                 (chat, turn, "assistant" if status == "complete" else "notice", text, now),
             )
+            if goal is not None:
+                self.db.execute("UPDATE prefs SET value=? WHERE key=?", (encode(goal), "goal." + chat))
+            if branched:
+                self.db.execute("DELETE FROM prefs WHERE key=?", ("branch." + chat,))
             self.db.execute("UPDATE chats SET updated=?,unread=? WHERE id=?", (now, unread, chat))
         return True
+
+    def recover_answer(self, chat, ref, result):
+        """Attach the text to its original turn, leaving the execution outcome and notice intact."""
+        import hashlib
+        if (result.get("status") != "recovered" or not isinstance(result.get("text"), str)
+                or not result["text"].strip() or chat != self.chat(chat.id)
+                or any(result.get(k) != ref[k] for k in ("conversation_id", "run_id", "mode"))
+                or chat.id != ref["conversation_id"]):
+            raise ValueError("No matching final answer.")
+        with self.db:
+            row = self.db.execute(
+                """SELECT t.*, m.text FROM turns t JOIN messages m ON m.turn=t.id AND m.role='user'
+                WHERE t.id=? AND t.chat=? AND t.status IN ('unknown','failed','stopped')
+                AND NOT EXISTS(SELECT 1 FROM messages WHERE turn=t.id AND role='assistant')
+                ORDER BY m.seq LIMIT 1""", (ref["run_id"], chat.id)
+            ).fetchone()
+            if (not row or hashlib.sha256(row["text"].encode()).hexdigest() != result.get("input_sha256")
+                    or json.loads(row["detail"]).get("access_mode") != ref["mode"]
+                    or (model := Model(**json.loads(row["model"]))).provider != "codex"
+                    or model.account != chat.model.account or chat.model.provider != "codex"):
+                raise ValueError("Already recovered, or chat changed.")
+            detail = {**json.loads(row["detail"]), "recovered": True}
+            if isinstance(result.get("usage"), dict):
+                detail["codex_context"] = result["usage"]
+            self.db.execute("UPDATE turns SET detail=? WHERE id=?", (encode(detail), ref["run_id"]))
+            self.db.execute("INSERT INTO messages(chat,turn,role,text,time) VALUES(?,?,'assistant',?,?)",
+                            (chat.id, ref["run_id"], result["text"], timestamp()))
+            self.db.execute("UPDATE chats SET updated=? WHERE id=?", (timestamp(), chat.id))
 
     def close(self):
         self.db.close()

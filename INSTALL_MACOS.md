@@ -119,7 +119,9 @@ no account, API key or pre-generated answer.
   conversation and task controls. Audio is sent to OpenAI. This requires your
   own API key and is billed separately from ChatGPT. Existing profiles with a
   saved voice key keep this mode until you choose another one. Opening settings
-  does not start the microphone. Choose the speaker before the next call.
+  does not start the microphone. Choose the speaker and **Command model**
+  before the next call. The command model handles spoken requests at its own
+  API rates. Each chat keeps its own model, memory and permissions.
   Use the play button to hear an available OpenAI recording. Other speakers
   show an API label and require confirmation to generate a paid sample. The
   short greeting uses no microphone or chat data. Replay a generated sample
@@ -143,7 +145,7 @@ no account, API key or pre-generated answer.
   the conversation. API/local routes do not inherit those screen tools.
 - **Claude:** uses the unmodified Claude Code sign-in and the account's available
   models and usage limits. PM supports one Claude login; multiple ChatGPT
-  accounts remain independent. See [Claude setup](https://github.com/iskillcapped-gif/proto-mind/blob/v0.79.1-beta/CLAUDE_CONNECTION.md).
+  accounts remain independent. See [Claude setup](https://github.com/iskillcapped-gif/proto-mind/blob/v0.81.3-beta/CLAUDE_CONNECTION.md).
 - **Connected tools:** add your own MCP connections in Settings → Connections.
   Enabled services can perform actions on your behalf in authorized tasks.
 - **Saved attachments:** Library → Images / Files keeps copies of sent pictures,
@@ -152,7 +154,7 @@ no account, API key or pre-generated answer.
 - **iPhone preview:** the optional PM Remote connection starts off. PM Remote 0.2.0 supports replies to active questions in shared chats. The separate
   iOS project needs Xcode installation and private Tailscale pairing; no iPhone
   app is included in this DMG or published on the App Store. Physical-phone
-  verification is still pending. See [PM Remote setup](https://github.com/iskillcapped-gif/proto-mind/blob/v0.79.1-beta/ios/README.md).
+  verification is still pending. See [PM Remote setup](https://github.com/iskillcapped-gif/proto-mind/blob/v0.81.3-beta/ios/README.md).
 - **GitHub:** connect your own account in Settings → Connections. GitHub CLI
   (`gh`) is currently a separate prerequisite; follow the connection screen.
 - **Local models:** install and run Ollama separately, then select it in

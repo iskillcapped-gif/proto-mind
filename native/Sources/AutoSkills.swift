@@ -28,7 +28,7 @@ struct NativeAutoSkillsReport: Equatable {
         guard case .object(let raw) = value, Set(raw.keys) == fields,
               ["proto_mind.native_auto_skills.v1", "proto_mind.native_auto_skills.v2"].contains(value["schema"].text), UUID(uuidString: value["conversation_id"].text) != nil,
               ["ready", "selecting", "selected", "no_match", "local_selected", "local_no_match", "empty", "unavailable", "failed"].contains(value["state"].text),
-              ["chat", "full_access"].contains(value["access_mode"].text),
+              ["chat", "full_access", "project"].contains(value["access_mode"].text),
               decisionHashValue(value["goal_sha256"].text), decisionHashValue(value["catalog_hash"].text),
               ["catalog_count", "eligible_count", "excluded_count"].allSatisfy({ Self.count(value[$0]) }),
               value["catalog_count"].integer <= 32, value["catalog_count"].integer <= value["eligible_count"].integer,
@@ -89,7 +89,8 @@ struct NativeAutoSkillsReport: Equatable {
         if let run {
             guard value["conversation_id"] == run["conversation_id"], value["workspace"] == run["workspace"],
                   value["goal_sha256"] == run["input_sha256"], value["access_mode"] == run["access_mode"],
-                  run["provider"] == .string("codex") else { throw Self.error() }
+                  (run["provider"] == .string("codex") || (LearningMode.supports(run["provider"].text)
+                   && !value["selector_attempted"].flag && ["empty", "unavailable", "local_selected", "local_no_match"].contains(value["state"].text))) else { throw Self.error() }
         }
         self.value = value
     }

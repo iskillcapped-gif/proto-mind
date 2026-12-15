@@ -120,7 +120,7 @@ struct BrowserSuggestionsView: View {
                     if rows.contains(where: { $0.kind == .recent }) {
                         Divider().padding(.horizontal, 6)
                         Button(L10n.pick("Очистить недавние сайты", "Clear recent sites"), action: clear)
-                            .font(.caption).buttonStyle(.plain).foregroundStyle(.secondary).frame(height: 24)
+                            .font(.caption).buttonStyle(.plain).foregroundStyle(.secondary).frame(height: 24).nativeButtonPointer()
                     }
                 }.padding(5)
             }.scrollBounceBehavior(.basedOnSize)

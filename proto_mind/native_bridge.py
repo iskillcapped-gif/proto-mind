@@ -30,7 +30,7 @@ from proto_mind.memory_hygiene import MemoryHygiene
 from proto_mind.memory_keeper import MemoryKeeper
 from proto_mind.memory_store import MemoryStore
 from proto_mind.native_codex import (
-    CHAT_DEVELOPER_INSTRUCTIONS,
+    CHAT_DEVELOPER_INSTRUCTIONS, PROJECT_INSTRUCTIONS,
     CodexSubscription,
     SubscriptionReasoner,
     validate_reasoning_effort,
@@ -65,7 +65,10 @@ from proto_mind.native_learning_history import NativeLearningHistory, parse_hist
 from proto_mind.native_project_memory import NativeProjectMemory, parse_project_memory_request, METHODS as PROJECT_MEMORY_METHODS
 from proto_mind.native_memory_suggestions import (NativeMemorySuggestion, suggestions as memory_suggestions,
                                                 parse_request as parse_memory_suggestion_request, METHODS as MEMORY_SUGGESTION_METHODS)
-from proto_mind.project_recall_search import requested_algorithm
+from proto_mind.project_recall_search import requested_algorithm, HYBRID
+from proto_mind.learning_candidates import policy_for, PROVIDERS as LEARNING_PROVIDERS
+from proto_mind.native_learning import METHODS as LEARNING_METHODS, dispatch_learning, finish_learning, applied_run
+from proto_mind.native_project_recall import HISTORY_BOUNDARY as NOTE_HISTORY_BOUNDARY
 from proto_mind.native_project_recall import ProjectRecall
 from proto_mind.native_skill_tasks import NativeSkillTask, parse_task_request, SELECT_FIELDS as SKILL_TASK_SELECT_FIELDS
 from proto_mind.native_auto_skills import AutoSkills, HISTORY_BOUNDARY as AUTO_SKILL_HISTORY_BOUNDARY
@@ -103,7 +106,7 @@ BRIDGE_VERSION = 1
 MAX_INPUT_CHARS = 32_000
 MAX_REQUEST_BYTES = 4 * 1024 * 1024
 MAX_LIVE_SESSIONS = 32
-ATTACHMENT_READ_METHODS = {"image_preview", "pdf_preview", "pdf_render_page", "workspace_status", "workspace_list", "workspace_read"}
+ATTACHMENT_READ_METHODS = {"image_preview", "pdf_preview", "pdf_render_page", "workspace_status", "workspace_list", "workspace_read", "workspace_search", "workspace_file_update"}
 RESET_CODEX_THREAD_CONFIRMATION = "START NEW CODEX SESSION"
 
 
@@ -182,6 +185,8 @@ class NativeOllamaReasoner(OllamaReasoner):
         self.last_instruction_receipt: dict | None = None
         self.project_notes = project_notes or []
         self.skill_task, self.before_provider_call = skill_task, before_provider_call
+        self.auto_skill_guidance = ""
+        self.project_notes_automatic = False
 
     def _post(self, path: str, payload: dict) -> dict:
         messages = payload["messages"]
@@ -213,7 +218,8 @@ class NativeOllamaReasoner(OllamaReasoner):
             "messages": [
                 {"role": "system", "content": instructions},
                 {"role": "user", "content": criteria_context_message(self.criteria) + file_context_message(self.files)
-                 + pdf_context_message(self.pdfs) + knowledge_context_message(self.project_notes, self.skill_task) + user_input.strip()},
+                 + pdf_context_message(self.pdfs) + knowledge_context_message(self.project_notes, self.skill_task, automatic=self.project_notes_automatic)
+                 + self.auto_skill_guidance + user_input.strip()},
             ],
             "stream": False,
         }
@@ -311,6 +317,8 @@ class NativeBackend:
         self.active_claude: ClaudeTransport | None = None
         self.claude_metadata = ClaudeMetadataReader(self.state_dir)
         self.active_steering: LiveSteering | None = None
+        self.active_codex = None
+        self.active_maintenance = None
         self.workspace_tools: WorkspaceTools | None = None
         from proto_mind.native_mcp import MCPSession
         self.mcp_session = MCPSession()
@@ -361,7 +369,7 @@ class NativeBackend:
             "ollama_model": config.ollama_model, "notes": notes,
             "subscription": {"automatic_connection": False, "cloud": True,
                              "profile_path": str(self.subscription.home)},
-            "agent": {"default_mode": "chat", "available_modes": ["chat", "full_access"],
+            "agent": {"default_mode": "chat", "available_modes": ["chat", "full_access", "project"],
                       "confirmation": FULL_ACCESS_CONFIRMATION, "persistent_grants": False,
                       "web_search": "live_full_access_only",
                       "computer_use": computer_use},
@@ -578,6 +586,19 @@ class NativeBackend:
         provider = params.get("provider", "ollama")
         if provider not in {"ollama", "mock", "codex", "api", "claude"}:
             raise ValueError("Unknown model provider.")
+        from proto_mind.native_codex_controls import string
+        policy = policy_for(params, text, provider, operator=description["operator"])
+        external = params.get("external_source")
+        goal = params.get("session_goal")
+        branch = params.get("branch_from")
+        if (external is not None or goal is not None or branch is not None) and (provider != "codex" or description["operator"]):
+            raise ValueError("This operation requires an ordinary Codex message.")
+        if external is not None:
+            external = string(external, 256)
+            if any(params.get(field) for field in ("images", "show_me", "files", "pdfs")) or branch is not None:
+                raise ValueError("Delegated messages support text only.")
+        if goal is not None:
+            goal = string(goal, 2000)
         model = params.get("model", "")
         if not isinstance(model, str) or len(model) > 160 or "\x00" in model:
             raise ValueError("Invalid model name.")
@@ -602,12 +623,15 @@ class NativeBackend:
         mode = "chat"
         if not description["operator"]:
             mode = params.get("access_mode", "chat")
-            if mode not in {"chat", "full_access"}:
+            if mode not in {"chat", "full_access", "project"}:
                 raise ValueError("Unknown model access mode.")
-            if mode == "full_access":
+            if mode == "project" and (provider != "codex" or tools_version or persona_enabled
+                    or not params.get("workspace_root") or params.get("show_me") is not None):
+                raise ValueError("Project edits require Codex, a selected folder and no desktop tools, Persona or Show Me.")
+            if mode in {"full_access", "project"}:
                 if provider not in {"codex", "claude"}:
                     raise ValueError("Full Mac tools currently require the explicitly selected Codex provider.")
-                grant = self.agent_grants.validate(session_id, self.agent_workspace(params), params.get("access_token"))
+                grant = self.agent_grants.validate(session_id, self.agent_workspace(params), params.get("access_token"), mode=mode)
                 agent_workspace = Path(grant["execution_root"])
         persona_activation = None
         if persona_enabled:
@@ -643,9 +667,10 @@ class NativeBackend:
                              if not description["operator"] and params.get("workspace_root") else None)
         project_notes = [] if description["operator"] else self._selected_project_notes(params, session_id)
         project_recall = None
-        if not description["operator"] and provider in {"codex", "claude"} and params.get("auto_project_recall") is True and not project_notes:
+        if not description["operator"] and provider in (LEARNING_PROVIDERS if recall_algorithm == HYBRID else {"codex", "claude"}) and params.get("auto_project_recall") is True and not project_notes:
             project_recall = ProjectRecall(self.root, self.state_dir, conversation=session_id,
-                                           workspace=logical_workspace, text=text, mode=mode, algorithm=recall_algorithm)
+                                           workspace=logical_workspace, text=text, mode=mode, algorithm=recall_algorithm,
+                                           skills=params.get("auto_skills", True) and not params.get("skill_task"))
             project_notes = project_recall.notes
         if expected_snapshot is not None and (project_recall is None or expected_snapshot != project_recall.report["source_snapshot_hash"]):
             raise ValueError("Project notes changed since context preview. Preview again; no main task, fallback or automatic retry.")
@@ -662,7 +687,7 @@ class NativeBackend:
             if auto_skills and auto_skills.report["state"] in {"selected", "no_match", "local_selected", "local_no_match"}:
                 auto_skills.revalidate()
             if agent_workspace is not None:
-                self.agent_grants.validate(session_id, self.agent_workspace(params), params.get("access_token"))
+                self.agent_grants.validate(session_id, self.agent_workspace(params), params.get("access_token"), mode=mode)
         if mode == "full_access" and bool(tools_version) != (agent_contract_version == 3):
             raise ValueError("Workspace tools require an explicit v3 agent contract.")
         provider_thread = (self.subscription.thread_status(session_id, logical_workspace, mode=mode, **({"workspace_tools": True} if tools_version else {}))
@@ -690,10 +715,13 @@ class NativeBackend:
                     account = claude_status(self.state_dir)
                     if not account["connected"]:
                         raise ValueError("Sign in through Claude Code in Settings → Connections first.")
-                    if sys.platform == "win32" and "expected_claude_account" in params:
-                        from proto_mind.native_claude_metadata import account_ref
-                        if not params["expected_claude_account"] or params["expected_claude_account"] != account_ref(account):
-                            raise ValueError("Claude account changed. Scheduled continuation cancelled before dispatch.")
+                    from proto_mind.native_claude_metadata import account_ref
+                    owner = account_ref(account)
+                    if "expected_claude_account" in params and (not owner or params["expected_claude_account"] != owner):
+                        raise ValueError("Claude account changed. Scheduled continuation cancelled before dispatch.")
+                    if params.get("queue_owner") is True:
+                        emit({"event": "queue_owner", "request_id": request_id, "conversation_id": session_id,
+                              "account_ref": owner})
                     claude_plan = ClaudeSessionPlan(self.state_dir, session_id, account=account,
                         workspace=logical_workspace, full_access=mode == "full_access", tools=bool(tools_version), history=history,
                         contract=claude_session_contract(full_access=mode == "full_access",
@@ -707,7 +735,7 @@ class NativeBackend:
                 work_session = lifecycle.enter_context(self.work_sessions.begin(
                     run_id=params.get("run_id", str(uuid4())), conversation_id=session_id, text=text,
                     provider=provider, model=model, effort=reasoning_effort, mode=mode,
-                    workspace=workspace, sources=files, continuation=continuation, criteria=criteria,
+                    workspace=workspace, sources=files, continuation=continuation, criteria=criteria, learning_policy=policy,
                     context_manifest=context_manifest(root=self.root, text=text, history=provider_history, files=files,
                         provider=provider, model=model, effort=reasoning_effort, mode=mode,
                         workspace=workspace["path"] if workspace else None, criteria=criteria,
@@ -715,13 +743,33 @@ class NativeBackend:
                         provider_thread=provider_thread, knowledge_context=knowledge_metadata(project_notes, skill_task, recall=recall_report))))
             if provider == "codex" and not description["operator"]:
                 self.subscription.prepare_turn()
+                if "expected_codex_account" in params and (not self.subscription.account()["connected"]
+                        or not self.subscription.account_key or self.subscription.account_key != params["expected_codex_account"]):
+                    raise ValueError("Codex account changed. Queued dispatch cancelled.")
                 def require_steering_vision():
                     options = self.subscription.models()
                     resolved, _ = resolve_model_selection(options, model, reasoning_effort)
                     require_image_model(options, resolved)
                 self.active_steering = LiveSteering(request_id, session_id, emit, attachments=SteeringAttachments(
                     self.workspace(params) if logical_workspace else None, self.image_reader(), self.pdf_reader(), require_steering_vision))
-                self.subscription.on_main_turn = self.active_steering.set_active
+                if isinstance(self.subscription, CodexSubscription):
+                    from proto_mind.native_codex_actions import goal_owner, resolve_branch
+                    from proto_mind.native_codex_controls import CodexControls
+                    fork = resolve_branch(self, branch, session_id, mode) if branch is not None else None
+                    owner = params.get("expected_codex_account")
+                    if goal is not None:
+                        original = goal_owner(self, params, session_id, mode)
+                        if owner is not None and owner != original:
+                            raise ValueError("Session goal and queue belong to different accounts.")
+                        owner = original
+                    self.active_codex = CodexControls(self.active_steering, self.subscription, work_session, mode,
+                                                       external=external, fork=fork, goal=goal, expected_owner=owner)
+                    self.subscription.controls = self.active_codex
+                    self.subscription.on_main_turn = self.active_codex.bind
+                elif mode == "project" or branch is not None or external is not None or goal is not None:
+                    raise ValueError("This provider does not support the requested Codex controls.")
+                else:
+                    self.subscription.on_main_turn = self.active_steering.set_active
             elif provider == "claude" and not description["operator"]:
                 # Every current Claude model accepts images, so no vision preflight.
                 self.active_steering = LiveSteering(request_id, session_id, emit, attachments=SteeringAttachments(
@@ -733,8 +781,10 @@ class NativeBackend:
                 if sys.platform == "win32":
                     allow_screen = (mode == "full_access" and provider in {"claude","codex"}
                                     and agent_contract_version == 3 and params.get("windows_screen_tools") is True)
-                self.workspace_tools = WorkspaceTools(request_id, session_id, emit,
-                                                      computer_use=allow_screen, media=media)
+                self.workspace_tools = WorkspaceTools(
+                    request_id, session_id, emit, computer_use=allow_screen, media=media,
+                    live_preview=(sys.platform == "darwin" and provider == "codex" and mode == "full_access"
+                                  and params.get("live_preview") is True))
                 self.subscription.workspace_tools = self.workspace_tools
             self.active_request, self.active_provider = request_id, provider if not description["operator"] else "operator"
             if self.closing.is_set():
@@ -744,6 +794,7 @@ class NativeBackend:
             if coordinator.memory_keeper.context_scope != scope:
                 coordinator.pending_correction_hints = []
             coordinator.memory_keeper.context_scope = scope
+            coordinator.native_learning_managed = policy is not None
             agent_receipt = None
             work_log = None
 
@@ -767,13 +818,20 @@ class NativeBackend:
 
             if not description["operator"]:
                 config = ProtoMindConfig.from_env(self.root / "proto_mind")
+                if (provider == "codex" or policy) and params.get("auto_skills") is True and skill_task is None:
+                    auto_skills = AutoSkills(self.root, conversation=session_id, workspace=logical_workspace, text=text, mode=mode)
+                    if policy or params.get("local_skill_selection") is True:
+                        auto_skills.select_local(text=text, emit=activity)
+                    else:
+                        auto_skills.select(self.subscription, text=text, history=history, model=model, emit=activity)
+                guidance = ((AUTO_SKILL_HISTORY_BOUNDARY if "auto_skills" in params else "")
+                            + (auto_skills.guidance() if auto_skills else ""))
+                if policy and policy["capture"] and logical_workspace and mode in {"full_access", "project"}:
+                    guidance += ("For an actual repair, when useful and compatible with the requested format, briefly "
+                                 "describe the symptom, concrete cause, failed approaches, solution, test result and "
+                                 "limits of applicability in the user's language. Omit unknowns and sensitive data. "
+                                 "Do not generate a memory record or claim the issue is verified without evidence.\n")
                 if provider == "codex":
-                    if params.get("auto_skills") is True and skill_task is None:
-                        auto_skills = AutoSkills(self.root, conversation=session_id, workspace=logical_workspace, text=text, mode=mode)
-                        if params.get("local_skill_selection") is True:
-                            auto_skills.select_local(text=text, emit=activity)
-                        else:
-                            auto_skills.select(self.subscription, text=text, history=history, model=model, emit=activity)
                     coordinator.reasoner = SubscriptionReasoner(
                         self.subscription, model, history,
                         lambda delta: emit({"event": "answer_delta", "request_id": request_id, "delta": delta}),
@@ -790,7 +848,7 @@ class NativeBackend:
                         project_notes_automatic=project_recall is not None,
                         project_note_history_boundary="auto_project_recall" in params,
                         skill_task=skill_task, before_provider_call=revalidate_knowledge,
-                        auto_skill_guidance=(AUTO_SKILL_HISTORY_BOUNDARY if "auto_skills" in params else "") + (auto_skills.guidance() if auto_skills else ""),
+                        auto_skill_guidance=guidance,
                     )
                 elif provider == "api":
                     self.active_api = APITransport(params["api_connection"])
@@ -829,6 +887,10 @@ class NativeBackend:
                     )
                 else:
                     coordinator.reasoner = MockReasoner()
+                if provider in {"api", "claude", "ollama"}:
+                    coordinator.reasoner.project_notes_automatic = project_recall is not None
+                    if policy or project_recall:
+                        coordinator.reasoner.auto_skill_guidance = NOTE_HISTORY_BOUNDARY + guidance
             if work_session is not None:
                 saved_workspace = work_session.record["workspace"]
                 if saved_workspace and not same_workspace(workspace_identity(Path(saved_workspace["path"])), saved_workspace):
@@ -876,7 +938,7 @@ class NativeBackend:
                 serialized["notices"].append("Mock is a deterministic UI test backend, not a PDF-understanding model. No PDF analysis was performed.")
             if project_recall is not None:
                 serialized["notices"].append("Automatic project recall: " + project_recall.report["reason"]
-                                             + " No note writes, learning, extra model call or permission change. Previously sent notes may remain in provider history.")
+                                             + " Lookup itself performs no writes, extra provider calls or permission changes. Previously sent notes may remain in provider history.")
             elif project_notes:
                 serialized["notices"].append("Explicit project notes: operator assertions, not independently verified facts. No automatic recall or permission change. "
                                              + ("Mock does not analyze these notes." if provider == "mock" else "Previously sent notes can remain in provider-side conversation history."))
@@ -894,7 +956,14 @@ class NativeBackend:
                     instruction_receipt=instruction_receipt,
                 )
             suggestions_report = None
-            if params.get("memory_suggestions") is True and provider == "codex" and saved_session and logical_workspace:
+            learning = finish_learning(self, saved_session) if policy else None
+            if learning and learning["state"] == "unavailable":
+                serialized["notices"].append("Memory capture unavailable. The completed task is preserved. Check the library before making changes.")
+            # Keep source-bound previews readable for clients which explicitly
+            # request the prior operator-quote card. Never offer duplicate saves.
+            legacy_offer = (not policy or (policy["mode"] == "review" and policy["capture"]
+                            and policy["source"] == "direct" and learning and learning["state"] == "review"))
+            if legacy_offer and params.get("memory_suggestions") is True and provider == "codex" and saved_session and logical_workspace:
                 try:
                     suggestions_report = memory_suggestions(self.root, self.state_dir, saved_session, text)
                 except (ValueError, OSError, WorkSessionError):
@@ -908,6 +977,7 @@ class NativeBackend:
                     "work_session": saved_session,
                     "auto_skills": auto_skills.report if auto_skills else None,
                     "memory_suggestions": suggestions_report,
+                    **({"learning": learning} if learning else {}),
                     **({"show_me": params["show_me"]} if media else {}),
                     "image_context": [image.metadata for image in images],
                     "pdf_context": [pdf.metadata for pdf in pdfs],
@@ -922,6 +992,9 @@ class NativeBackend:
             try:
                 lifecycle.close()
             finally:
+                if self.active_codex is not None:
+                    self.active_codex.close()
+                    self.active_codex = self.subscription.controls = None
                 if self.active_steering is not None:
                     self.active_steering.stop()
                     self.active_steering.set_active(None)
@@ -1017,7 +1090,7 @@ class NativeBackend:
         )
         developer = None
         if provider == "codex":
-            developer = AGENT_INSTRUCTIONS if mode == "full_access" else CHAT_DEVELOPER_INSTRUCTIONS
+            developer = {"full_access": AGENT_INSTRUCTIONS, "project": PROJECT_INSTRUCTIONS}.get(mode, CHAT_DEVELOPER_INSTRUCTIONS)
         return build_instruction_preview(
             provider=provider,
             mode=mode,
@@ -1035,7 +1108,7 @@ class NativeBackend:
             raise ValueError("Invalid draft for local context inspection.")
         text = text.strip()
         provider, mode = params.get("provider", "ollama"), params.get("access_mode", "chat")
-        if provider not in {"codex", "ollama", "mock", "api", "claude"} or mode not in {"chat", "full_access"}:
+        if provider not in {"codex", "ollama", "mock", "api", "claude"} or mode not in {"chat", "full_access", "project"} or (mode == "project" and provider != "codex"):
             raise ValueError("Unknown provider or access mode.")
         model = params.get("model", "")
         if not isinstance(model, str) or len(model) > 160 or "\x00" in model:
@@ -1085,11 +1158,15 @@ class NativeBackend:
                 "Exact Proto-Mind-authored instruction layers are shown separately. Provider-owned system instructions and private reasoning are unavailable and are not reconstructed."
             )
         result["draft_empty"] = not text
-        if not operator and provider == "codex" and params.get("auto_skills") is True and not params.get("skill_task"):
+        policy = policy_for(params, text, provider, operator=operator)
+        if not operator and (provider == "codex" or policy) and params.get("auto_skills") is True and not params.get("skill_task"):
             auto = AutoSkills(self.root, conversation=str(UUID(params.get("conversation_id", ""))),
                               workspace=logical_workspace, text=text, mode=mode)
+            local = policy is not None or params.get("local_skill_selection") is True
+            if local:
+                auto.select_local(text=text, emit=lambda _: None)
             result["auto_skills"] = auto.report
-            result["notes"].append("Automatic skills: on Send a separate tool-free Codex turn receives your task, up to four recent messages and a bounded shared-skill catalog. Only selected procedures reach the main turn. No selection or cloud call is performed by this preview.")
+            result["notes"].append("Local skill selection uses no additional provider call." if local else "Automatic skills: on Send a separate tool-free Codex turn receives your task, up to four recent messages and a bounded shared-skill catalog. Only selected procedures reach the main turn. No selection or cloud call is performed by this preview.")
         image_specs = params.get("images", [])
         rows, images = self.image_reader().context_rows(image_specs, operator=operator)
         result["image_sources"] = rows
@@ -1110,14 +1187,15 @@ class NativeBackend:
         project_notes = [] if operator else self._selected_project_notes(params, str(UUID(params.get("conversation_id", "")))) if params.get("project_memory") else []
         project_recall = None
         skill_task = None
-        if not operator and provider in {"codex", "claude"} and params.get("auto_project_recall") is True and not project_notes:
+        if not operator and provider in (LEARNING_PROVIDERS if recall_algorithm == HYBRID else {"codex", "claude"}) and params.get("auto_project_recall") is True and not project_notes:
             project_recall = ProjectRecall(self.root, self.state_dir, conversation=str(UUID(params.get("conversation_id", ""))),
-                                           workspace=logical_workspace, text=text, mode=mode, algorithm=recall_algorithm)
+                                           workspace=logical_workspace, text=text, mode=mode, algorithm=recall_algorithm,
+                                           skills=params.get("auto_skills", True) and not params.get("skill_task"))
             project_notes = project_recall.notes
-            result["notes"].append("Automatic project recall: exact current project, up to three notes / 6000 characters; informative content-word matching only, no model call or write. Manually selected notes override automatic selection. Only Send transmits the selected content.")
+            result["notes"].append("Local recall: up to three items / 6000 characters in this scope. No provider call or write during preview. Manually selected notes override automatic selection. Only Send transmits the selected content.")
         if project_notes:
             result["project_memory_sources"] = project_notes
-            result["notes"].append("Current project notes are operator assertions, not independently verified facts. Legacy core recall remains shared; provider history may retain previously sent context.")
+            result["notes"].append("Current notes include user statements or historical observations. Check applicability and evidence. Legacy core recall remains shared; provider history may retain previously sent context.")
         if params.get("skill_task") is not None and not operator:
             skill_task = self._selected_skill_task(params, str(UUID(params.get("conversation_id", ""))), text=text, criteria=validate_criteria(params.get("criteria", [])))
             result["skill_task_source"] = skill_task
@@ -1367,6 +1445,22 @@ class NativeBackend:
         require_available(self.root / "proto_mind/data")
         if self._private_restart_required or self._private_generation != (generation(self.root / "proto_mind/data"), generation(self.state_dir)):
             raise ValueError("Данные восстановлены. Перезапустите Proto-Mind перед продолжением.")
+        if method in LEARNING_METHODS:
+            if self.closing.is_set() and method in {"learning_save", "learning_feedback"}:
+                raise ValueError("Memory updates are unavailable during shutdown.")
+            return dispatch_learning(self, method, params)
+        if method == "codex_live":
+            current = self.active_codex
+            if current is None:
+                raise ValueError("This Codex turn is no longer active.")
+            return current.action(params)
+        if method == "codex_manage":
+            from proto_mind.native_codex_actions import manage
+            return manage(self, params, request_id)
+        if method == "codex_capabilities":
+            from proto_mind.native_codex_features import discover
+            from proto_mind.native_codex import find_codex_executable
+            return {"capabilities": sorted(discover(find_codex_executable()))}
         if method in GITHUB_METHODS:
             if self.closing.is_set() or not self.busy.acquire(blocking=False):
                 raise ValueError("Дождитесь завершения текущей задачи перед работой с подключениями.")
@@ -1470,7 +1564,20 @@ class NativeBackend:
             return CAPABILITIES
         if method in {"show_me_preview", "show_me_apply"}:
             from proto_mind.native_show_me_review import review
-            return review(self.state_dir, self.workspace(params).root, params, apply=method == "show_me_apply")
+            checkout = self.workspace(params).root
+            apply = method == "show_me_apply"
+            # The explicit patch review is authoritative. Missing or obsolete
+            # memory lineage cannot repeat, block, or authorize any file change.
+            result = review(self.state_dir, checkout, params, apply=apply)
+            if apply and params.get("learning_run"):
+                try:
+                    run = applied_run(self, params, checkout, result)
+                    summary = finish_learning(self, run, application=result)
+                    if summary:
+                        result["learning"] = summary
+                except (KeyError, TypeError, OSError, RuntimeError, ValueError):
+                    result["learning"] = {"state": "unavailable", "count": 0}
+            return result
         if method == "show_me_sources":
             from proto_mind.native_show_me_sources import catalog
             return catalog(self.workspace(params).root)
@@ -1537,6 +1644,8 @@ class NativeBackend:
             if params.get("mode") == "chat":
                 self.agent_grants.revoke(conversation)
                 return {"mode": "chat", "token": ""}
+            if params.get("mode") == "project" and params.get("cloud_consent") is True:
+                return self.agent_grants.enable(conversation, self.agent_workspace(params), params.get("confirmation"), mode="project")
             if params.get("mode") != "full_access" or params.get("cloud_consent") is not True:
                 raise ValueError("Full Mac is a separate explicit grant and requires cloud consent.")
             workspace = self.agent_workspace(params)
@@ -1563,6 +1672,12 @@ class NativeBackend:
                 return {"connected": False, "models": [], "notice": "Ollama is unavailable. Start it locally; no fallback or model download was attempted."}
         if method == "workspace_status":
             return self.workspace(params).status()
+        if method == "workspace_search":
+            from proto_mind.native_file_tools import search
+            return search(self.workspace(params), params.get("path", ""), params.get("query"))
+        if method == "workspace_file_update":
+            from proto_mind.native_file_tools import update
+            return update(self.workspace(params), params)
         if method == "workspace_list":
             return self.workspace(params).list_directory(params.get("path", ""))
         if method == "workspace_read":
@@ -1606,7 +1721,7 @@ class NativeBackend:
         if self.active_provider != "codex":
             return {"cancel_requested": False, "notice": "This operation must finish safely; no process was killed."}
         if self.active_steering is not None: self.active_steering.stop()
-        self.subscription.interrupt()
+        (self.active_maintenance or self.subscription).interrupt()
         return {"cancel_requested": True, "notice": "Codex stop requested."}
 
     def close(self) -> None:
@@ -1628,7 +1743,7 @@ class NativeBackend:
         if self.active_steering is not None: self.active_steering.stop()
         self.agent_grants.revoke()
         if self.active_provider == "codex":
-            self.subscription.interrupt()
+            (self.active_maintenance or self.subscription).interrupt()
 
 
 def serve(backend: NativeBackend, source, destination) -> None:
@@ -1644,7 +1759,7 @@ def serve(backend: NativeBackend, source, destination) -> None:
         try:
             # stdout redirection is process-wide. The account-only reader has
             # no console output and must not nest a redirect from another thread.
-            with (nullcontext() if message["method"] in {"account_limits", "account_usage", "claude_metadata", "steer"} | ATTACHMENT_READ_METHODS else redirect_stdout(sys.stderr)):
+            with (nullcontext() if message["method"] in {"account_limits", "account_usage", "claude_metadata", "steer", "codex_live"} | ATTACHMENT_READ_METHODS else redirect_stdout(sys.stderr)):
                 result = backend.dispatch(message["method"], message.get("params", {}), emit, request_id)
             emit({"id": request_id, "result": result})
         except Exception as exc:
@@ -1661,6 +1776,7 @@ def serve(backend: NativeBackend, source, destination) -> None:
     with (ThreadPoolExecutor(max_workers=1, thread_name_prefix="proto-native") as executor,
           ThreadPoolExecutor(max_workers=1, thread_name_prefix="proto-limits") as limits_executor,
           ThreadPoolExecutor(max_workers=1, thread_name_prefix="proto-claude-metadata") as claude_executor,
+          ThreadPoolExecutor(max_workers=4, thread_name_prefix="codex-live") as live_executor,
           ThreadPoolExecutor(max_workers=1, thread_name_prefix="proto-steer") as steering_executor,
           ThreadPoolExecutor(max_workers=1, thread_name_prefix="proto-attachments") as attachment_executor):
         while True:
@@ -1687,7 +1803,7 @@ def serve(backend: NativeBackend, source, destination) -> None:
                     emit({"id": request_id, "result": backend.cancel(str(message.get("params", {}).get("request_id", "")))})
                 else:
                     target = (attachment_executor if message["method"] in ATTACHMENT_READ_METHODS else
-                              {"account_limits": limits_executor, "account_usage": limits_executor, "claude_metadata": claude_executor, "steer": steering_executor}.get(message["method"], executor))
+                              {"account_limits": limits_executor, "account_usage": limits_executor, "claude_metadata": claude_executor, "steer": steering_executor, "codex_live": live_executor}.get(message["method"], executor))
                     target.submit(run, message)
             except (ValueError, TypeError) as exc:
                 emit({"id": request_id, "error": {"message": str(exc)[:200]}})

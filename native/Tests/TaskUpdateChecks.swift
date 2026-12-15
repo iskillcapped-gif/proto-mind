@@ -20,6 +20,7 @@ extension NativeChecks {
         await app.start()
         app.setProvider("codex"); app.cloudConsent = true
         app.setAutoSkillsEnabled(false)
+        try await activityTimelineChecks(app)
         let workspace = root.appendingPathComponent("steering-workspace")
         try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
         let file = workspace.appendingPathComponent("design.txt")
@@ -126,11 +127,28 @@ extension NativeChecks {
         try check(restored.messages.first?.taskUpdates?.map(\.state) == [.accepted, .accepted, .accepted, .accepted, .unknown, .rejected]
                   && restored.messages.last?.turnReference != nil,
                   "Restart preserves update delivery states and validates the original turn lineage")
+        let placement = TaskUpdatePlacement(messages: restored.messages, visible: restored.messages.indices, activeSource: nil)
+        let updates = restored.messages[0].taskUpdates ?? []
+        let sections = WorkTimelinePresentation.sections(restored.messages[1].workLog?["entries"].items ?? [], updates: updates)
+        try check(updates.allSatisfy { $0.anchor != nil } && placement.original.isEmpty && placement.inline[restored.messages[1].id] == updates
+                  && sections.compactMap(\.update) == updates && sections.first?.update == updates.first
+                  && sections.dropFirst().first?.entries.first?["kind"].text == "commentary",
+                  "A real steering fixture retains the early message, then the provider draft and the later corrections after restart")
         try check(restored.selected?.history.filter { $0["role"].text == "user" }.count == 5
                   && restored.selected?.history.contains { $0["content"].text.contains("Earlier attachment content is NOT included") } == true,
                   "Only confirmed updates join a newly bootstrapped provider history")
         let found = await ConversationHistorySearch.find(in: restored.conversations, query: "синюю", scope: .all)
         try check(found.count == 1, "Saved updates remain searchable with their parent task")
+        restored.openChatFind()
+        restored.chatFind.query = "синюю"
+        restored.chatFind.search(jump: true)
+        // This test provider echoes all delivered corrections into its answer.
+        try check(restored.chatFind.matches == [restored.messages[1].id, updates[0].id],
+                  "The final echo and original correction are separate matches, newest first")
+        restored.chatFind.next()
+        try check(restored.transcriptDestination?.messageID == updates[0].id,
+                  "Find in chat navigates directly to the correction, even after a reload")
+        restored.chatFind.close()
 
         // A prepared but unsent update is never replayed after completion/restart.
         var original = ChatMessage(role: "user", text: "Original task")

@@ -20,19 +20,48 @@ final class WorkspaceFileBrowser: ObservableObject {
     @Published private(set) var listing: JSONValue = .null
     @Published private(set) var error: String?
     @Published private(set) var loading = false
-    @Published var filter = ""
+    @Published var filter = "" { didSet { if filter != oldValue { searchResult = nil; searchTicket = nil } } }
+    @Published private(set) var searchResult: JSONValue?
+    private var searchTicket: UUID?
     private var requestID: UUID?
     var directory: String {
         let raw = listing["directory"].text
         return raw == "." ? "" : raw
     }
     var entries: [JSONValue] {
-        listing["entries"].items.filter {
-            filter.isEmpty || $0["name"].text.localizedCaseInsensitiveContains(filter)
+        if let searchResult { return searchResult["entries"].items }
+        return listing["entries"].items.filter {
+            var chars = $0["name"].text.lowercased().makeIterator()
+            for c in filter.lowercased() {
+                while true {
+                    guard let next = chars.next() else { return false }
+                    if next == c { break }
+                }
+            }
+            return true
+        }
+    }
+
+    func search(_ client: BridgeClient, location source: Location) async {
+        let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty, source == location, query.unicodeScalars.count <= 160 else { return }
+        let ticket = UUID(), path = directory
+        searchTicket = ticket
+        do {
+            try await Task.sleep(for: .milliseconds(230))
+            let result = try await client.request("workspace_search", ["workspace_root": .string(source.root),
+                "path": .string(path), "query": .string(query)])
+            guard !Task.isCancelled, ticket == searchTicket, source == location,
+                  path == directory, result["root"].text == source.root, result["query"].text == query,
+                  result["directory"].text == (path.isEmpty ? "." : path) else { return }
+            searchResult = result
+        } catch {
+            if !Task.isCancelled && searchTicket == ticket { self.error = error.localizedDescription }
         }
     }
 
     func reset(_ next: Location? = nil) {
+        searchTicket = nil; searchResult = nil
         requestID = nil
         location = next
         loading = false

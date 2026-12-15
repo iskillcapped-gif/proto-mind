@@ -60,7 +60,11 @@ final class ChatFindModel: ObservableObject {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let kept = currentMatch
         applied = query
-        matches = query.isEmpty ? [] : chat.messages.reversed().filter { Self.contains($0.searchableText, query) }.map(\.id)
+        matches = query.isEmpty ? [] : chat.messages.reversed().flatMap { message -> [UUID] in
+            var hits = (message.taskUpdates ?? []).reversed().filter { Self.contains($0.text, query) }.map(\.id)
+            if Self.contains(message.text, query) { hits.append(message.id) }
+            return hits
+        }
         current = jump ? 0 : kept.flatMap { matches.firstIndex(of: $0) } ?? 0
         if jump { self.jump() }
     }

@@ -754,7 +754,13 @@ class Review(Sheet):
                 + (error["message"] if error else "")
             )
             return
-        self.host.toast(t("Applied and verified", "Правки перенесены и проверены"))
+        learning = data.get("learning") or {}
+        if learning.get("state") == "review" and self.payload.get("learning_run"):
+            self.host.store.set("learning.offer." + self.payload["learning_run"]["run_id"], True)
+        if learning.get("state") == "unavailable":
+            self.host.toast(t("Changes applied. Check project memory.", "Правки перенесены. Проверьте память проекта."))
+        else:
+            self.host.toast(t("Changes applied", "Правки перенесены"))
         self.complete()
 
     def reject(self):
@@ -812,6 +818,9 @@ class Media:
         self.stop_recording(turn)
         packet = self.packets.pop(turn, None)
         if packet:
+            repair = self.store.get("repair." + key)
+            if status == "complete" and repair and "learning_run" not in repair:
+                self.store.set("repair." + key, dict(repair, learning_run=dict(run_id=turn, conversation_id=key)))
             try:
                 (self.store.profile.state / "ShowMePackets" / (packet + ".json")).unlink(missing_ok=True)
             except OSError:

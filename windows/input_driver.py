@@ -277,11 +277,13 @@ class Driver:
 
     def perform(self, item, result):
         action, args = item
+        marker = None
         self.verify()
         if action == "wait":
             yield int(args * 1000)
         elif action == "cursor_position":
-            result["x"], result["y"] = self.frame.position(*self.pointer())
+            marker = self.pointer()
+            result["x"], result["y"] = self.frame.position(*marker)
         elif action == "type":
             for i in range(0, len(args), 20):
                 self.verify()
@@ -333,4 +335,6 @@ class Driver:
                 self.up()
             if mods:
                 self.unpress()
+            marker = end or start
         result["ok"] = True
+        return marker  # Local pixels only, separate from the tool response.

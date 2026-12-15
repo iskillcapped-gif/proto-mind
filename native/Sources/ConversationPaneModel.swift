@@ -23,7 +23,7 @@ extension AppModel {
         if let empty = panel.tabs.first(where: { tab in
             guard case .conversation(let id) = tab.content else { return false }
             return provisionalPanelConversations.contains(id)
-                && conversations.first(where: { $0.id == id })?.hasDraftOrMessages == false
+                && conversations.contains { $0.id == id && !$0.hasDraftOrMessages && $0.pendingBranch == nil }
         }) {
             panel.selectedID = empty.id; panel.visible = true
             return

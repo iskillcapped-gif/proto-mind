@@ -194,6 +194,9 @@ class ClaudeTests(unittest.TestCase):
         self.assertEqual((rows['bash-1']['command'], rows['bash-1']['text'], rows['bash-1']['output_preview'], rows['bash-1']['status']),
                          ('pytest -q', 'Run the tests', '3 passed in 0.1s', 'completed'))
         self.assertIsInstance(rows['bash-1']['duration_ms'], int)
+        self.assertEqual(rows['bash-1']['activity']['ru'], 'Запуск тестов · Python')
+        self.assertEqual(rows['edit-1']['activity']['en'], 'File edit demo.py')
+        self.assertNotIn("TODO", str(rows['grep-1']['activity']))
         self.assertEqual(rows['edit-1']['file_changes'], [{'path': '/tmp/demo.py', 'additions': 2, 'deletions': 1}])
         self.assertEqual(rows['edit-1']['diff_preview'], '- a = 1\n+ a = 2\n+ b = 3')
         self.assertEqual((rows['grep-1']['query'], rows['grep-1']['path']), ('TODO', '/tmp'))

@@ -95,7 +95,7 @@ def validate_auto_skills(value: dict, record: dict | None = None) -> None:
         raise ValueError("Invalid automatic skill report fields.")
     if (value["schema"] not in {SCHEMA, LEGACY_SCHEMA} or value["state"] not in STATES
             or not isinstance(value["conversation_id"], str) or str(UUID(value["conversation_id"])) != value["conversation_id"]
-            or value["access_mode"] not in {"chat", "full_access"}
+            or value["access_mode"] not in {"chat", "full_access", "project"}
             or any(type(value[key]) is not int or not 0 <= value[key] <= (5004 if v2 else 5000)
                    for key in ("catalog_count", "eligible_count", "excluded_count"))
             or value["catalog_count"] > MAX_CATALOG or value["catalog_count"] > value["eligible_count"]
@@ -160,7 +160,9 @@ def validate_auto_skills(value: dict, record: dict | None = None) -> None:
         raise ValueError("Inconsistent automatic skill report state.")
     if record is not None and (value["conversation_id"] != record.get("conversation_id")
             or value["workspace"] != record.get("workspace") or value["access_mode"] != record.get("access_mode")
-            or value["goal_sha256"] != record.get("input_sha256") or record.get("provider") != "codex"):
+            or value["goal_sha256"] != record.get("input_sha256") or (record.get("provider") != "codex" and not (
+                record.get("provider") in {"claude", "ollama", "api"} and not value["selector_attempted"]
+                and value["state"] in {"empty", "unavailable", "local_selected", "local_no_match"}))):
         raise ValueError("Automatic skill evidence belongs to another task or scope.")
 
 
@@ -246,12 +248,12 @@ class AutoSkills:
         """Optional lexical suggestions: no provider turn, generated checks or permission changes."""
         if self.report["state"] == "ready":
             self.revalidate()
-            terms = set(re.findall(r"[a-zа-яё]{4,}", text.casefold()))
+            terms = set(re.findall(r"[a-zа-яёіїєґ]{3,}", text.casefold()))
             triggers = {
-                "builtin.project_orientation": {"overview", "orient", "structure", "architecture", "обзор", "архитект", "структур", "ознаком"},
-                "builtin.verified_change": {"implement", "refactor", "feature", "patch", "реализ", "добав", "измен", "рефактор", "сделай"},
-                "builtin.failure_diagnosis": {"error", "failure", "debug", "crash", "broken", "ошиб", "сбой", "падает", "неисправ", "почин", "баг"},
-                "builtin.work_handoff": {"handoff", "delegate", "передай", "передач", "делегир"},
+                "builtin.project_orientation": {"overview", "orient", "structure", "architecture", "обзор", "архитект", "структур", "ознаком", "огляд", "архітект", "ознайом"},
+                "builtin.verified_change": {"implement", "refactor", "feature", "patch", "реализ", "добав", "измен", "рефактор", "сделай", "додай", "реаліз", "зміни"},
+                "builtin.failure_diagnosis": {"error", "failure", "debug", "crash", "broken", "ошиб", "сбой", "падает", "неисправ", "почин", "баг", "bug", "fix", "помил", "виправ", "збій", "падає"},
+                "builtin.work_handoff": {"handoff", "delegate", "передай", "передач", "делегир", "делегу"},
             }
             ranked = []
             for item in self.catalog:
@@ -259,7 +261,7 @@ class AutoSkills:
                 if key in triggers:
                     score = sum(any(term.startswith(trigger) for term in terms) for trigger in triggers[key])
                 else:
-                    specific = set(re.findall(r"[a-zа-яё]{5,}", (item["name"] + " " + item["trigger"]).casefold()))
+                    specific = set(re.findall(r"[a-zа-яёіїєґ]{5,}", (item["name"] + " " + item["trigger"]).casefold()))
                     score = max(0, len(terms & specific) - 1)
                 if score: ranked.append((-score, key))
             selected = [key for _, key in sorted(ranked)[:MAX_SELECTED]]

@@ -11,6 +11,7 @@ struct TaskUpdate: Codable, Identifiable, Equatable {
     var imageContext: [JSONValue]? = nil
     var pdfContext: [JSONValue]? = nil
     var reason: String? = nil
+    var anchor: TaskUpdateAnchor? = nil
 
     var hasAttachments: Bool { !(fileContext ?? []).isEmpty || !(imageContext ?? []).isEmpty || !(pdfContext ?? []).isEmpty }
     var attachments: JSONValue {
@@ -39,7 +40,7 @@ struct TaskUpdate: Codable, Identifiable, Equatable {
             guard message.role == "user", message.operatorInput != true, updates.count <= 32,
                   Set(updates.map(\.id)).count == updates.count,
                   updates.allSatisfy({ !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                      && $0.text.unicodeScalars.count <= 20_000 && !$0.text.contains("\0") }) else {
+                      && $0.text.unicodeScalars.count <= 20_000 && !$0.text.contains("\0") && $0.anchor?.isValid != false }) else {
                 throw NativeError.message(L10n.text("Не удалось проверить сохранённые уточнения задачи."))
             }
             for update in updates {
@@ -103,7 +104,8 @@ extension AppModel {
             return
         }
         let previous = conversations[index]
-        let update = TaskUpdate(text: text, fileContext: previous.pendingFiles, imageContext: previous.pendingImages, pdfContext: previous.pendingPDFs)
+        let update = TaskUpdate(text: text, fileContext: previous.pendingFiles, imageContext: previous.pendingImages,
+                                pdfContext: previous.pendingPDFs, anchor: state.updateAnchor)
         conversations[index].messages[message].taskUpdates = (previous.messages[message].taskUpdates ?? []) + [update]
         conversations[index].pendingFiles = []; conversations[index].pendingImages = []; conversations[index].pendingPDFs = []
         setConversationDraft("", id: conversationID)
@@ -126,7 +128,7 @@ extension AppModel {
             throw NativeError.message(L10n.text("Задача пока не готова принять уточнение или очередь заполнена. Сообщение не отправлено."))
         }
         let previous = conversations[index]
-        let update = TaskUpdate(text: text)
+        let update = TaskUpdate(text: text, anchor: state.updateAnchor)
         conversations[index].messages[message].taskUpdates = (previous.messages[message].taskUpdates ?? []) + [update]
         guard persist() else {
             conversations[index] = previous
@@ -220,7 +222,19 @@ extension AppModel {
     }
 }
 
+private enum UpdateSearchKey: EnvironmentKey {
+    static let defaultValue = ""
+}
+
+extension EnvironmentValues {
+    var updateSearchQuery: String {
+        get { self[UpdateSearchKey.self] }
+        set { self[UpdateSearchKey.self] = newValue }
+    }
+}
+
 struct TaskUpdatesView: View {
+    @Environment(\.updateSearchQuery) private var query
     let updates: [TaskUpdate]
     let active: Bool
     let copy: (String) -> Void
@@ -238,18 +252,19 @@ struct TaskUpdatesView: View {
                         Label(URL(fileURLWithPath: item["path"].text).lastPathComponent, systemImage: "paperclip")
                             .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2)
                     }
-                    Text(update.text).font(NativeTheme.messageFont).lineSpacing(6).textSelection(.enabled)
+                    Text(ChatFindModel.highlighted(AttributedString(update.text), query))
+                        .font(NativeTheme.messageFont).lineSpacing(6).textSelection(.enabled)
                     HStack(spacing: 6) {
                         Image(systemName: update.state == .accepted ? "checkmark" : "arrow.turn.down.right")
                         Text(update.label(active: active)).lineLimit(2)
-                        Spacer(minLength: 0)
+                        Text(update.createdAt, style: .time).monospacedDigit().fixedSize().foregroundStyle(.tertiary)
                         Button { copy(update.text) } label: { Image(systemName: "doc.on.doc") }
                             .buttonStyle(.nativeHover).accessibilityLabel(L10n.text("Копировать уточнение"))
                     }.font(.system(size: 10.5)).foregroundStyle(.secondary)
                 }.padding(.horizontal, 18).padding(.vertical, 13)
                     .background(NativeTheme.bubble, in: RoundedRectangle(cornerRadius: 20))
                     .frame(maxWidth: 650, alignment: .trailing)
-            }
+            }.id(update.id)
         }
     }
 }

@@ -177,8 +177,9 @@ def validate_arguments(name, arguments, catalog=CATALOG):
 
 
 class WorkspaceTools:
-    def __init__(self, request_id, conversation, emit, *, timeout=90, computer_use=False, media=None):
+    def __init__(self, request_id, conversation, emit, *, timeout=90, computer_use=False, media=None, live_preview=False):
         self.request_id, self.conversation, self.emit = request_id, conversation, emit
+        self.live_preview = live_preview
         self.timeout = timeout
         self.catalog = {**CATALOG, **COMPUTER_CATALOG} if computer_use else CATALOG
         self.windows_tools = COMPUTER_TOOLS if computer_use and os.name == "nt" else []
@@ -203,6 +204,19 @@ class WorkspaceTools:
         with self.condition:
             self.closed = True
             self.condition.notify_all()
+
+    def preview_computer(self, owner, item, completed):
+        if not self.live_preview:
+            return
+        from proto_mind.native_computer_use import computer_preview
+        with self.condition:
+            if self.closed or self.active is None or self.active != owner:
+                return
+        payload = computer_preview(item, completed)
+        if payload:
+            # Deliberately bypass activity(), WorkLog and the durable session observer.
+            self.emit({"event": "computer_preview", "request_id": self.request_id,
+                       "conversation_id": self.conversation, **payload})
 
     def call(self, name, arguments):
         arguments = validate_arguments(name, arguments, self.catalog)

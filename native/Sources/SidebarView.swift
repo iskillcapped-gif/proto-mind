@@ -63,7 +63,7 @@ struct SidebarView: View {
                     TextField(L10n.text("Поиск диалогов"), text: $model.conversationSearch).textFieldStyle(.plain).focused($searchFocused)
                     if !model.conversationSearch.isEmpty {
                         Button { model.conversationSearch = "" } label: { Image(systemName: "xmark.circle.fill") }
-                            .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel(L10n.text("Очистить поиск"))
+                            .buttonStyle(.plain).nativeButtonPointer().foregroundStyle(.secondary).accessibilityLabel(L10n.text("Очистить поиск"))
                     }
                 }.font(.system(size: 12)).padding(10).background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 9))
                     .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 8)

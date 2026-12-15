@@ -20,11 +20,11 @@ struct NativeProjectRecallReport: Equatable {
             "reason", "read_only", "model_call_performed", "permission_granted", "automatic_learning"]
         guard case .object(let raw) = value, Set(raw.keys) == fields,
               value["schema"] == .string("proto_mind.native_project_recall.v1"),
-              ["local_content_token_overlap_v1", "local_content_terms_v2", "local_content_terms_v3"].contains(value["algorithm"].text),
+              ["local_content_token_overlap_v1", "local_content_terms_v2", "local_content_terms_v3", LearningMode.algorithm].contains(value["algorithm"].text),
               UUID(uuidString: value["conversation_id"].text) != nil, decisionHashValue(value["goal_sha256"].text),
-              ["chat", "full_access"].contains(value["access_mode"].text),
+              ["chat", "full_access", "project"].contains(value["access_mode"].text),
               ["selected", "no_match", "empty", "unavailable"].contains(value["state"].text),
-              ["total_count", "active_count", "matching_count", "omitted_count"].allSatisfy({ Self.count(value[$0], limit: 200) }),
+              ["total_count", "active_count", "matching_count", "omitted_count"].allSatisfy({ Self.count(value[$0], limit: value["algorithm"].text == LearningMode.algorithm ? 1200 : 200) }),
               Self.count(value["characters"], limit: 6000), case .array(let ids) = value["selected_ids"], ids.count <= 3,
               ids.allSatisfy({ decisionHashValue($0.text) }), Set(ids.map(\.text)).count == ids.count,
               (1...400).contains(value["reason"].text.unicodeScalars.count),
@@ -44,7 +44,7 @@ struct NativeProjectRecallReport: Equatable {
         if value["state"] == .string("unavailable") {
             guard value["source_snapshot_hash"].isNull, value["total_count"].integer == 0 else { throw Self.error() }
         } else {
-            guard !value["workspace"].isNull, decisionHashValue(value["source_snapshot_hash"].text) else { throw Self.error() }
+            guard !value["workspace"].isNull || value["algorithm"].text == LearningMode.algorithm, decisionHashValue(value["source_snapshot_hash"].text) else { throw Self.error() }
         }
         if let notes {
             guard notes.map({ $0["id"] }) == ids, notes.allSatisfy({ $0["workspace"] == value["workspace"] }),
@@ -53,7 +53,7 @@ struct NativeProjectRecallReport: Equatable {
         if let run {
             guard value["conversation_id"] == run["conversation_id"], value["workspace"] == run["workspace"],
                   value["goal_sha256"] == run["input_sha256"], value["access_mode"] == run["access_mode"],
-                  ["codex", "claude"].contains(run["provider"].text) else { throw Self.error() }
+                  (value["algorithm"].text == LearningMode.algorithm ? LearningMode.supports(run["provider"].text) : ["codex", "claude"].contains(run["provider"].text)) else { throw Self.error() }
         }
         self.value = value
     }
@@ -81,7 +81,10 @@ struct ProjectRecallReportView: View {
             VStack(alignment: .leading, spacing: 7) {
                 switch report.state {
                 case "selected":
-                    Text(report.value["algorithm"] == .string("local_content_terms_v3")
+                    Text(report.value["algorithm"].text == LearningMode.algorithm
+                         ? L10n.pick("Локальный подбор учитывает смысл, точные названия и ваши оценки. Историческое решение нужно проверить заново.",
+                                     "Local recall weighs meaning, exact names and your ratings. Check that a past solution still applies.")
+                         : report.value["algorithm"] == .string("local_content_terms_v3")
                          ? L10n.text("Подобраны заметки по содержанию с учётом указанных файлов, известных сервисов и окружения. Слабые повторные совпадения отсеяны. Смысл и достоверность заметок отдельно не проверялись.")
                          : report.value["algorithm"] == .string("local_content_terms_v2")
                          ? L10n.text("Выбраны текущие заметки по словам задачи с учётом известных форм слов и переводов терминов. Смысл и достоверность заметок отдельно не проверялись.")

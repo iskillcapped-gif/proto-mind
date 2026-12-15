@@ -558,6 +558,8 @@ class Workspace(QObject):
             if self.tasks.running.get(key) is not expected or self.store.chat(key) != dest:
                 raise ValueError("The target changed. Review its state before continuing.")
             if expected:
+                if dest.model.provider == "codex":
+                    raise ValueError("Wait for this Codex turn to finish. Agent delegation needs a separate tool message.")
                 uid = self.tasks.steer(key, message, preserve=True)
                 return dict(conversation_id=key, message_id=uid, status="steering_pending", completed=False)
             turn = self.tasks.start(
@@ -566,6 +568,7 @@ class Workspace(QObject):
                 preserve=True,
                 one_turn_access=bool(delegated),
                 ancestors=(*c.run.ancestors, c.key),
+                delegated_by=(provider_name(c.chat.model.provider) + " · " + (c.chat.model.model or "Default"))[:256],
             )
             return dict(conversation_id=key, turn_id=turn, status="accepted", completed=False)
 

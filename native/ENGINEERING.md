@@ -40,10 +40,19 @@ decision in the same scope.
 Project notes live in `ProjectMemoryModel`, `ProjectMemoryView` and `native_project_memory.py`.
 `native_project_note_state.py` projects their linked state. Removing a note excludes it from future
 selection and preserves its history, including anything already sent to a provider. Automatic recall
-and library search share `project_recall_search.py` and the fixed corpus in
-[evals/project_recall](../evals/project_recall/). New Native clients explicitly request v3 recall.
-The bridge retains v1/v2 readers and the legacy request default so Native and Python can update
-independently.
+and library search share `project_recall_search.py` and the regression examples in
+[evals/project_recall](../evals/project_recall/). Desktop clients request v4. The bridge retains
+v1–v3 and the legacy default. `semantic_recall.py` uses literal identifiers, topic exclusions and
+a local embedding table (`recall_vectors.py`). Rebuild the pinned, licensed table with
+`scripts/build_recall_vectors.py`. Missing or modified data falls back to word matching.
+
+[Learning](LEARNING.md) spans `ProjectLearning.swift`, `windows/learning.py`,
+`learning_candidates.py`, `native_learning.py` and `project_learning.py`. Capture policy at
+dispatch. Classify completed turns locally. A Show Me repair also needs its application receipt.
+Keep preview, search and ranking free of writes. Review commits recheck the candidate set and
+source fingerprint. Automatic capture uses the same scoped journal, with a separate event for
+explicit votes. The private backup includes `project_learning`. Never infer tool authorization
+from a saved note or procedure. A learning failure is independent of model delivery.
 
 A folder identity is `{path, device, inode}`. An APFS device number can change on reboot. Use
 `native_workspace_key.same_workspace` to compare saved identities and `workspace_key` for hashing.
@@ -80,6 +89,13 @@ shimmer. `WorkingIndicator` draws the composer and sidebar rings. `NativeTheme.l
 link color. `LinkAwareProse` records link-run rectangles and overlays clear pointer and click
 targets. Selectable text owns its pointer, and adding `.help` to the targets restores the arrow.
 Check the cursor in a real window with `native-checks --link-pointer-window` and `screencapture -C`.
+
+The composer uses `nativeEditorPointer()` and `nativeButtonPointer()`. A slow crossing can send
+the last AppKit cursor update while the pointer is still inside the editor. Keep the hover
+target aligned with the button and include the gaps in the toolbar. Normal tests check hit
+areas offscreen. On an idle Mac, `bash scripts/test_native.sh --composer-pointer-window` moves
+the pointer over seven controls in each layout without clicking. It requires existing permission
+to post pointer events and stops if the user moves the pointer or switches windows.
 
 `WorkspaceView` composes the transcript and workspace. `ConversationWelcomeView` and `ComposerView`
 own the everyday chat UI. Main and side chats share `ChatView` and `ComposerView` through
@@ -226,6 +242,34 @@ PM's state as an attachment. The library is excluded from private backups.
 
 ## Model providers and live updates
 
+### Task controls and history
+
+See [Tasks and context](TASKS.md) for the operating model. Entry points are
+`ChatFlow.swift`, `TaskFlowView.swift`, `CodexTaskActions.swift`, `TurnExecutionModel.swift`
+and `windows/{task_flow,flow_view}.py`.
+
+- `native_codex_features.py` reads a disposable CLI schema once per binary revision.
+  `native_codex_controls.py` binds controls to one active steering token. Separate sampling
+  checks the returned source turn. Only a matching one-time challenge can resolve an approval.
+  Keep the reply path independent of the blocked command loop.
+- `native_work_sessions.py` captures the provider turn ID and digests of the provider thread
+  and account. `native_codex_actions.py` resolves PM run IDs against that record and the
+  current binding. Cold actions serialize on the originating bridge. Close idle writers before
+  compaction or a goal change. Keep the processing profile stable. Never guess a missing turn.
+- `Conversation.nextTasks` and Windows queue preferences store text and order. Admission removes
+  the head in the same save as the new user message. An in-memory lease protects continuation.
+  Revalidate scope and account before dispatch. An uncertain launch keeps its work record.
+  Keep the Codex goal paused server-side so that only PM can schedule another message.
+- `PreviewRefresh.swift`, `windows/file_updates.py` and `native_file_tools.py` re-read through
+  the workspace reader. Watch the parent too for rename-over saves. Do not mutate an attachment
+  already selected for a prompt or overwrite a draft in response to an external write.
+
+Run `PM_CODEX_LOOPBACK=1 bash scripts/run_tests.sh` with the pinned CLI on a Mac to include
+the local-provider checks. The Swift path uses
+`bash scripts/test_native.sh --codex-loopback "$PWD/proto_mind/tests/codex_transport.py"`.
+The harness uses empty temporary profiles, synthetic tool actions and a local response server.
+A normal acceptance run should also cover queue and preview behavior without a provider login.
+
 ### Codex accounts and usage
 
 `CodexAccounts` binds each chat to an optional account UUID. A nil UUID selects the original login.
@@ -307,7 +351,11 @@ request requires an explicit retry. API mode does not imply Brother Persona.
 Save each update inside the original user message before sending it. Revalidate the selected
 attachment hashes under the original workspace and protected-root rules. Previews stay local.
 Delivery uncertainty is recorded without automatic resend. Selector turns do not accept steering.
-`PublicMessages` separates answers at user-input boundaries.
+`PublicMessages` separates answers at user-input boundaries. `TaskUpdatePlacement.swift`
+projects the source message's corrections into the matching public timeline at the
+captured work-log and entry IDs. Missing anchors in old archives keep the source layout.
+`native_activity.py` adds localized action captions to existing tool receipts. Work-log
+entries keep only tool references. The caption parser is display-only and never runs commands.
 
 The Claude worker advertises readiness after writing the prompt, writes updates into the running
 session and tracks the echoed message ID. If an update arrives after a final answer, wait for the
@@ -333,8 +381,9 @@ Claude Full Mac gets `pm_screen_capture`, `pm_screen_zoom`, `pm_computer_action`
 `pm_computer_batch` through `ComputerUseController`, shaped after Anthropic's
 `computer_toolset_20260801`. It uses PM's Screen Recording and Accessibility grants. Coordinates
 refer to pixels of the turn's latest capture. Per-app captures activate the target. Actions verify
-it owns the topmost window at the point, or is frontmost for keys. PM hides its windows while Claude
-operates another app and restores them after the last action or when the turn ends. These tools stay
+it owns the topmost window at the point, or is frontmost for keys. PM stays visible beside a named
+target when possible. Desktop captures and potentially obstructed input temporarily hide PM.
+Restore without activation after the call unless the mouse remains held. These tools stay
 outside the workspace catalog hash. Each PM instance queues these calls through ComputerInputQueue.
 The lease covers the entire batch and optional capture. Stops cancel waiters and active calls, with
 key and button cleanup before handover. Another owner's capture invalidates the previous mapping.
@@ -347,6 +396,17 @@ Codex uses OpenAI Computer Use. Only the verified signed helper receives its ins
 parent before closing it, including on Stop or failure. A zero exit with the wrong installation home
 can be a no-op. Report an unconfirmed release, preserve the saved Full Mac selection and leave the
 shared desktop service running.
+
+`ConversationExecution.preview` holds one in-memory observation. `ActionPreviewView` sits outside
+the transcript in each chat. For Codex, the client requests `live_preview` only with a grant.
+`native_computer_use.computer_preview` projects signed helper events onto an ephemeral bridge
+channel. Keep it separate from activity and persistence. Claude uses the existing capture JPEG
+and the capture's pixel mapping. Browser actions strip the local target from the provider reply
+and schedule a bounded WebKit snapshot through `BrowserActionPreview`. A fresh inspection may
+coalesce with a click on the same page. Recheck the source, turn, document and viewport after
+asynchronous work. Stop and grant revocation clear frames and pending decoders. The last frame
+expires after 45 seconds of inactivity. Run `bash scripts/test_native.sh --workspace-tools-only`
+for the isolated WebKit, coordinate, ownership and cleanup checks.
 
 `WorkspaceServices` owns explicit stdio and Streamable HTTP MCP connections with Keychain
 credentials and observed catalogs. Keep one session per task and service across calls. Close all
@@ -405,7 +465,14 @@ Capture, playback and call tokens have separate lifetimes. Mute, hangup and a de
 must invalidate the relevant callbacks. Test speaker leakage on hardware as well as with fixtures.
 
 `VoiceChoices` lists installed macOS voices per dictation language and the built-in GPT Live voices.
-Only Mac previews go through `ResponseReader`. The Live selection is frozen at session start.
+Only Mac previews go through `ResponseReader`. The Live speaker and `LiveCommandModel` are
+locked during a call. Store the selected command ID under the profile-scoped voice key in
+`UserDefaults` (Windows uses the profile preference `voice.commandModel`). Only the
+[Responses delegation](https://developers.openai.com/api/docs/guides/live-delegation)
+field `session.delegation.responses.model` changes. Omit it from context updates. Keep the
+allowlist and standard text rates aligned with `windows/live.py` and the
+[OpenAI rate card](https://developers.openai.com/api/docs/pricing). Do not retry rejected
+commands or switch paid models without a new choice.
 The two modes share `FloatingVoiceView`, `VoiceControls` and `VoiceOrb`. Meter updates go to
 `VoiceLevels` so the entire call window does not redraw on every audio buffer.
 

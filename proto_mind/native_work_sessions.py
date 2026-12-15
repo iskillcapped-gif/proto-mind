@@ -135,6 +135,29 @@ def public_tool(value: dict) -> dict | None:
     return row
 
 
+def _validate_codex_metadata(record: dict) -> None:
+    """Older runs have neither field. These fields never grant tool authority."""
+    if "codex_turn" in record:
+        receipt = record["codex_turn"]
+        if (record.get("provider") != "codex" or not isinstance(receipt, dict)
+                or set(receipt) != {"binding", "account", "turn"}
+                or not isinstance(receipt["turn"], str) or not 1 <= len(receipt["turn"]) <= 160
+                or any(not 33 <= ord(char) <= 126 for char in receipt["turn"])):
+            raise ValueError("Invalid Codex turn receipt.")
+        for name in ("account", "binding"):
+            ref = receipt[name]
+            if not isinstance(ref, str) or len(ref) != 64 or set(ref) - set("0123456789abcdef"):
+                raise ValueError("Invalid Codex binding.")
+    if "codex_context" in record:
+        usage = record["codex_context"]
+        if (record.get("provider") != "codex" or not isinstance(usage, dict)
+                or set(usage) - {"used", "window", "remaining", "turn_tokens"} or "used" not in usage
+                or any(type(value) is not int or not 0 <= value <= 10**15 for value in usage.values())
+                or ("remaining" in usage) != ("window" in usage)
+                or usage.get("remaining", 0) > 100 or usage.get("window", 1) <= 0):
+            raise ValueError("Invalid Codex context usage.")
+
+
 class WorkSessionStore:
     def __init__(self, state_dir: Path, project_root: Path) -> None:
         self.directory = state_dir / "work_sessions"
@@ -192,6 +215,10 @@ class WorkSessionStore:
                     or not isinstance(record.get("tools"), list) or len(record["tools"]) > 64
                     or not isinstance(record.get("sources"), list) or len(record["sources"]) > 3):
                 raise ValueError()
+            _validate_codex_metadata(record)
+            if "learning_policy" in record:
+                from proto_mind.learning_candidates import validate_policy
+                validate_policy(record["learning_policy"])
             datetime.fromisoformat(record["created_at"].replace("Z", "+00:00"))
             for item in record["tools"]:
                 if (not isinstance(item, dict) or not isinstance(item.get("id"), str)
@@ -474,10 +501,10 @@ class WorkSessionStore:
                 "sources": parent["sources"], "automatic_resume": False}
 
     def begin(self, *, run_id: str, conversation_id: str, text: str, provider: str, model: str,
-              effort: str, mode: str, workspace: dict | None, sources: list[dict], continuation=None, context_manifest=None, criteria=None):
+              effort: str, mode: str, workspace: dict | None, sources: list[dict], continuation=None, context_manifest=None, criteria=None, learning_policy=None):
         return WorkSession(self, run_id=_id(run_id), conversation_id=_id(conversation_id), text=text,
                            provider=provider, model=model, effort=effort, mode=mode, workspace=workspace,
-                           sources=sources, continuation=continuation, context_manifest=context_manifest,
+                           sources=sources, continuation=continuation, context_manifest=context_manifest, learning_policy=learning_policy,
                            success_criteria=criteria_contract([] if criteria is None else criteria))
 
     def record_review(self, reference: object, conversation_id: str, prepare) -> dict:
@@ -569,6 +596,10 @@ class WorkSession:
                            "network_access_performed": False, "computer_use_performed": False,
                            "screen_access_performed": False,
                            "verification": "not_assessed", "acceptance": "not_recorded"}
+            if values.get("learning_policy") is not None:
+                from proto_mind.learning_candidates import validate_policy
+                validate_policy(values["learning_policy"])
+                self.record["learning_policy"] = deepcopy(values["learning_policy"])
             if values["context_manifest"] is not None:
                 self.record["context_manifest"] = deepcopy(values["context_manifest"])
             if values["success_criteria"] is not None:
@@ -656,7 +687,14 @@ class WorkSession:
 
     def observe(self, event: dict) -> None:
         force = False
-        if event.get("event") == "auto_skills":
+        if event.get("event") == "codex_bound":
+            if self.record["provider"] != "codex" or self.record.get("codex_turn"):
+                raise WorkSessionError("Duplicate or invalid Codex turn identity.")
+            self.record["codex_turn"] = deepcopy(event["receipt"])
+            force = True
+        elif event.get("event") == "codex_context":
+            self.record["codex_context"] = deepcopy(event["usage"])
+        elif event.get("event") == "auto_skills":
             validate_auto_skills(event.get("report"), self.record)
             self.record["auto_skills"] = deepcopy(event["report"])
             force = True

@@ -15,7 +15,7 @@ extension NativeBrowserTab {
         return result
     }
 
-    func agentAction(_ args: JSONValue) async throws -> JSONValue {
+    func agentAction(_ args: JSONValue, onTarget: ((CGPoint?) -> Void)? = nil) async throws -> JSONValue {
         guard !closed, !webView.isLoading, messenger == nil, let element = Int(args["element_id"].text), (1...200).contains(element),
               UUID(uuidString: args["snapshot_id"].text) != nil,
               ["click", "fill", "select"].contains(args["action"].text), args["text"].text.count <= 10_000 else {
@@ -24,7 +24,12 @@ extension NativeBrowserTab {
         let result = try await agentScript(Self.agentActionScript, arguments: ["snapshotID": args["snapshot_id"].text,
             "elementID": element, "action": args["action"].text, "text": args["text"].text])
         guard result["ok"].flag else { throw NativeError.message(result["error"].text) }
-        return result
+        guard case .object(var fields) = result else { return result }
+        let position = fields.removeValue(forKey: "previewTarget")?.items ?? []
+        if position.count == 2, case .number(let x) = position[0], case .number(let y) = position[1],
+           (0...1).contains(x), (0...1).contains(y) { onTarget?(CGPoint(x: x, y: y)) }
+        else { onTarget?(nil) }
+        return .object(fields)
     }
 
     func agentScreenshot() async throws -> JSONValue {
@@ -99,7 +104,11 @@ extension NativeBrowserTab {
     if(!e || !e.isConnected || !e.getClientRects().length || e.disabled || e.getAttribute('aria-disabled')==='true' || ['hidden','collapse'].includes(getComputedStyle(e).visibility) || state.fingerprint(e)!==state.fingerprints[elementID-1]) return {ok:false,error:'Control changed. Inspect again.'};
     if(e.matches('input[type=password],input[type=file],[autocomplete^="cc-"],[autocomplete=one-time-code]')) return {ok:false,error:'The user must enter sensitive data manually.'};
     delete globalThis.__protoMindAgent;
-    if(action==='click') { e.scrollIntoView({block:'nearest'}); e.click(); }
+    if(action==='click') e.scrollIntoView({block:'nearest',behavior:'instant'});
+    const r=e.getBoundingClientRect(), l=Math.max(0,r.left), t=Math.max(0,r.top),
+      right=Math.min(innerWidth,r.right), bottom=Math.min(innerHeight,r.bottom);
+    const previewTarget=(right>l && bottom>t) ? [(l+right)/(2*innerWidth),(t+bottom)/(2*innerHeight)] : null;
+    if(action==='click') { e.click(); }
     else if(action==='fill' && (e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement)) {
       if(e.readOnly || (e instanceof HTMLInputElement && !['text','search','email','url','tel','number','date','time','datetime-local','month','week'].includes(e.type))) return {ok:false,error:'This control cannot be filled.'};
       const prototype=e instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;
@@ -108,6 +117,6 @@ extension NativeBrowserTab {
     } else if(action==='select' && e instanceof HTMLSelectElement && Array.from(e.options).some(o=>o.value===text)) {
       e.value=text; e.dispatchEvent(new Event('change',{bubbles:true}));
     } else return {ok:false,error:'Action is incompatible with the observed control.'};
-    return {ok:true,status:'action_dispatched',notice:'Inspect the resulting page to verify the outcome.'};
+    return {ok:true,status:'action_dispatched',notice:'Inspect the resulting page to verify the outcome.',previewTarget};
     """#
 }

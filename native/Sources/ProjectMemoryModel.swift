@@ -47,7 +47,7 @@ final class ProjectMemoryModel: ObservableObject, Identifiable {
             guard current, case .array(let rows) = value["items"], rows.count <= (recall ? 5 : 40),
                   case .array(let warnings) = value["issues"], warnings.count <= 2001,
                   value["limit"] == .number(200), (0...200).contains(value["total_count"].integer) else { throw projectMemoryError() }
-            notes = try rows.map(ProjectNote.init); issues = warnings.map(\.text); total = value["total_count"].integer
+            notes = try rows.map { try ProjectNote($0) }; issues = warnings.map(\.text); total = value["total_count"].integer
             self.offset = value["offset"].integer; matching = value["matching_count"].integer; recalling = recall
         } catch { if current { self.error = error.localizedDescription; notes = [] } }
     }

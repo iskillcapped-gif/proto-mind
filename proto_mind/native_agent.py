@@ -26,11 +26,13 @@ from proto_mind.native_agent_contract import (
     public_agent_contract,
     validate_runtime_inventory,
 )
+from proto_mind.native_activity import describe_activity
 from proto_mind.native_progress import PublicMessages, WorkLog
 from proto_mind.native_images import SelectedImage, image_input_items
 
 
 FULL_ACCESS_CONFIRMATION = "ALLOW FULL WINDOWS ACCESS" if os.name == "nt" else "ALLOW FULL MAC ACCESS"
+PROJECT_CONFIRMATION = "ALLOW PROJECT EDITS"
 _ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
 
 AUTOMATION_PERMISSION_CODE = "macos_automation_permission_denied"
@@ -41,7 +43,7 @@ AUTOMATION_PERMISSION_RECOVERY = (
 )
 
 COMPUTER_USE_TURN_GUIDANCE = """Proto-Mind Computer Use runtime guidance for this turn:
-- Proto-Mind does not replay raw UI trees between turns. The first get_app_state call for each app in this turn must use disableDiff=true so the observation is complete and fresh.
+- Proto-Mind does not replay raw UI trees between turns. For the first get_app_state call for each app, use disableDiff=true only if that option is present in the tool schema. Otherwise pass just app. Use the fresh observation before acting.
 - After a UI action, refresh that app state normally before deciding what to do next.
 - If get_app_state times out, do not retry the same app under another display name or bundle identifier in this turn. Report the single timeout without guessing or changing the UI.
 """
@@ -55,14 +57,17 @@ class AgentGrants:
     def __init__(self) -> None:
         self._grants: dict[str, dict] = {}
 
-    def enable(self, conversation: str, workspace: Path | None, confirmation: object) -> dict:
-        if confirmation != FULL_ACCESS_CONFIRMATION:
+    def enable(self, conversation: str, workspace: Path | None, confirmation: object, *, mode="full_access") -> dict:
+        if mode == "project":
+            if confirmation != PROJECT_CONFIRMATION or workspace is None or workspace in {Path.home().resolve(), Path(workspace.anchor)}:
+                raise ValueError("Select a project folder and confirm project edits.")
+        elif mode != "full_access" or confirmation != FULL_ACCESS_CONFIRMATION:
             raise ValueError("Explicit Full Mac confirmation is required; cloud consent alone grants no tools.")
         execution_root = workspace if workspace is not None else Path.home().resolve(strict=True)
         stat = execution_root.stat()
         grant = {"token": secrets.token_urlsafe(32), "workspace_root": str(workspace) if workspace is not None else None,
                  "execution_root": str(execution_root),
-                 "mode": "full_access", "granted_at": timestamp(),
+                 "mode": mode, "granted_at": timestamp(),
                  "identity": (stat.st_dev, stat.st_ino)}
         self._grants[conversation] = grant
         return {key: value for key, value in grant.items() if key != "identity"}
@@ -73,9 +78,9 @@ class AgentGrants:
         else:
             self._grants.pop(conversation, None)
 
-    def validate(self, conversation: str, workspace: Path | None, token: object) -> dict:
+    def validate(self, conversation: str, workspace: Path | None, token: object, *, mode="full_access") -> dict:
         grant = self._grants.get(conversation)
-        if (not grant or not isinstance(token, str) or len(token) > 100
+        if (not grant or grant["mode"] != mode or not isinstance(token, str) or len(token) > 100
                 or not hmac.compare_digest(grant["token"], token)
                 or grant["workspace_root"] != (str(workspace) if workspace is not None else None)):
             raise ValueError("Full Mac permission is missing or expired. Enable it explicitly for this conversation.")
@@ -264,6 +269,7 @@ class AgentRun:
                 self.receipt.update(computer_use_performed=True, screen_access_performed=True)
         elif kind == "plan":
             row["text"] = preview(item.get("text"), 3000)
+        describe_activity(row, item.get("commandActions"))
         self.items[item_id] = row
         if len(self.items) > MAX_RETAINED_ITEMS:
             old = self.items.pop(next(iter(self.items)))
@@ -298,6 +304,7 @@ class AgentRun:
         unfinished = [item for item in self.items.values() if item["status"] == "inProgress"]
         for item in unfinished:
             item["status"] = "unknown"
+            describe_activity(item)
         if unfinished:
             self.receipt["warnings"].append("Some actions have no final event; inspect their real outcome before retrying.")
         if self.receipt.get("items_truncated"):
@@ -367,7 +374,7 @@ def computer_use_turn_prompt(prompt: str) -> str:
 def run_agent_turn(rpc, workspace: Path, thread_id: str, prompt: str,
                    cancelled, on_delta, run: AgentRun, set_active, interrupt, progress: WorkLog | None = None,
                    *, reasoning_effort: str = "", images: list[SelectedImage] | None = None,
-                   end_computer_use=None, media_items: list[dict] | None = None) -> str:
+                   end_computer_use=None, media_items: list[dict] | None = None, controls=None) -> str:
     """Use official built-in Codex tools; never dispatch model text via Proto-Mind."""
     run.publish()
     final_status, failure = "failed", ""
@@ -381,6 +388,9 @@ def run_agent_turn(rpc, workspace: Path, thread_id: str, prompt: str,
         # A lost start response/event stream cannot prove that no tool ran.
         run.receipt.update(generation_requested=True, execution_may_have_occurred=True)
         turn_params = {"threadId": thread_id, "input": [{"type": "text", "text": prompt}, *image_input]}
+        if controls and controls.external:
+            from proto_mind.native_codex_controls import delegation
+            turn_params.update(delegation(controls.external, prompt, image_input))
         if reasoning_effort:
             turn_params["effort"] = reasoning_effort
         generation_requested = True
@@ -396,6 +406,7 @@ def run_agent_turn(rpc, workspace: Path, thread_id: str, prompt: str,
         # New tasks have no wall-clock deadline or total activity quota.
         seconds = run.receipt.get("contract", {}).get("limits", {}).get("max_seconds")
         deadline = time.monotonic() + seconds if seconds is not None else None
+        changes = {}
         while True:
             if cancelled.is_set():
                 raise TurnCancelled("Agent stopped. Actions may already have changed files; inspect the activity before retrying.")
@@ -403,6 +414,10 @@ def run_agent_turn(rpc, workspace: Path, thread_id: str, prompt: str,
                 raise CodexConnectionError("Legacy Native task limit reached. Restart the updated app for long-running tasks.")
             event = rpc.next_event(timeout=0.2)
             method, params = event.get("method", ""), event.get("params") or {}
+            if method == "proto_mind/project_approval":
+                decision = controls.approve(params, cancelled, changes) if controls else "decline"
+                rpc._send({"id": params["id"], "result": {"decision": decision}})
+                continue
             if method == "proto_mind/workspace_call":
                 channel = getattr(rpc, "workspace_tools", None)
                 if channel is None:
@@ -414,14 +429,33 @@ def run_agent_turn(rpc, workspace: Path, thread_id: str, prompt: str,
                 raise CodexConnectionError("An unsupported approval/tool request was declined. Inspect any earlier actions.")
             if params.get("threadId") != thread_id or params.get("turnId") not in {None, turn_id}:
                 continue
+            if controls:
+                controls.observe(method, params)
             if method == "turn/diff/updated" and params.get("turnId") == turn_id:
                 run.update_diff(params.get("diff"))
                 continue
             if method in {"item/started", "item/completed"}:
                 item = params.get("item") or {}
                 kind = item.get("type")
+                if controls and controls.mode == "project" and kind == "fileChange":
+                    if method == "item/started" and params.get("turnId") == turn_id:
+                        changes[item.get("id")] = item.get("changes", [])
+                    else:
+                        changes.pop(item.get("id"), None)
+                if controls and controls.mode == "project" and kind in {"webSearch", "mcpToolCall", "dynamicToolCall"}:
+                    raise CodexConnectionError("Unexpected project tool. Inspect previous actions.")
+                if controls and controls.external and kind == "functionCallOutput":
+                    continue
                 if kind in {"commandExecution", "fileChange", "imageView", "webSearch", "mcpToolCall", "dynamicToolCall", "plan"}:
                     run.record(item, method == "item/completed")
+                    if kind == "mcpToolCall" and params.get("turnId") == turn_id and run.receipt["computer_use_available"]:
+                        channel = getattr(rpc, "workspace_tools", None)
+                        if channel is not None and getattr(channel, "live_preview", False):
+                            try:
+                                channel.preview_computer((thread_id, turn_id), item, method == "item/completed")
+                            except Exception:
+                                # A display-only event must never fail or retry an actual action.
+                                pass
                 elif kind not in {"userMessage", "agentMessage", "reasoning", "contextCompaction"}:
                     raise CodexConnectionError("Unexpected agent tool type; stopping. Earlier side effects are not undone.")
             messages.observe(method, params)

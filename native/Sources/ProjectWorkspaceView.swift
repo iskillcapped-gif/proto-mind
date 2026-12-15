@@ -94,7 +94,8 @@ struct ProjectWorkspaceView: View {
                 .help(L10n.text("Родительская папка")).accessibilityLabel(L10n.text("Родительская папка"))
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-                TextField(L10n.text("Найти в этой папке"), text: $files.filter).textFieldStyle(.plain)
+                TextField(L10n.pick("Поиск в папке и подпапках", "Search folder and subfolders"), text: $files.filter).textFieldStyle(.plain)
+                    .task(id: files.filter) { await files.search(model.serviceClient, location: source) }
                     .focused($searchFocused).workspaceChromeField($searchFocused)
                     .onSubmit { searchFocused = false }.onExitCommand { searchFocused = false }
                 if !files.filter.isEmpty {
@@ -129,7 +130,7 @@ struct ProjectWorkspaceView: View {
                     Button { Task { await model.openWorkspaceEntry(entry, in: panel, origin: source) } } label: {
                         HStack(spacing: 10) {
                             Image(systemName: symbol(entry)).foregroundStyle(entry["directory"].flag ? PanelDesign.tint : .secondary).frame(width: 18)
-                            Text(entry["name"].text).lineLimit(1).truncationMode(.middle)
+                            Text(files.searchResult != nil ? path : entry["name"].text).lineLimit(1).truncationMode(.middle)
                             Spacer(minLength: 4)
                             if entry["directory"].flag {
                                 Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
@@ -151,7 +152,13 @@ struct ProjectWorkspaceView: View {
                 }
             }.padding(6)
         }.id(files.directory)
-        if files.listing["partial"].flag {
+        if let search = files.searchResult {
+            if search["partial"].flag {
+                Text(L10n.pick("Показана часть совпадений. Откройте вложенную папку, чтобы сузить поиск.",
+                               "Some results are hidden. Open a subfolder to narrow the search."))
+                    .font(.caption).foregroundStyle(.secondary).padding(10)
+            }
+        } else if files.listing["partial"].flag {
             Text(L10n.text("Показаны первые 400 файлов. Откройте вложенную папку, чтобы сузить список."))
                 .font(.caption).foregroundStyle(.secondary).padding(12)
         }

@@ -29,6 +29,7 @@ final class NativeBrowserTab: NSObject, ObservableObject, WKNavigationDelegate, 
     let id = UUID()
     private(set) var navigationRevision = 0
     private(set) var closed = false
+    weak var agentPreview: ActionPreview?
     let webView: WKWebView
     let messenger: MessengerService?
     @Published var address = ""
@@ -112,6 +113,7 @@ final class NativeBrowserTab: NSObject, ObservableObject, WKNavigationDelegate, 
     func navigate(_ value: String, start: Bool = true) {
         do {
             let url = try NativeBrowserURL.parse(value)
+            endAgentPreview()
             error = nil; address = url.absoluteString
             if start { startURL = url }
             webView.load(URLRequest(url: url))
@@ -119,6 +121,7 @@ final class NativeBrowserTab: NSObject, ObservableObject, WKNavigationDelegate, 
     }
 
     func close() {
+        endAgentPreview()
         closed = true; navigationRevision += 1
         webView.stopLoading()
         observations = []; openTab = nil; passkeyRequest = nil

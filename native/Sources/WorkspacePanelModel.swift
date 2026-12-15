@@ -104,20 +104,22 @@ final class WorkspacePanelModel: ObservableObject {
     }
 
     @discardableResult
-    func open(_ content: WorkspacePanelTab.Content) -> UUID? {
-        visible = true; error = nil
+    func open(_ content: WorkspacePanelTab.Content, activate: Bool = true) -> UUID? {
+        if activate { visible = true }
+        error = nil
         let proposed = WorkspacePanelTab(id: UUID(), content: content)
         if let key = proposed.sourceKey, let index = tabs.firstIndex(where: { $0.sourceKey == key }) {
             tabs[index].content = content
-            selectedID = tabs[index].id
-            return selectedID
+            if activate { selectedID = tabs[index].id }
+            return tabs[index].id
         }
         guard tabs.count < Self.maximumTabs else {
             error = L10n.text("Открыто 12 вкладок. Закройте одну перед открытием следующей.")
             return nil
         }
         if case .browser(let browser) = content, browser.messenger == nil { browser.sites = browserSites }
-        tabs.append(proposed); selectedID = proposed.id
+        tabs.append(proposed)
+        if activate { selectedID = proposed.id }
         return proposed.id
     }
 
@@ -132,6 +134,17 @@ final class WorkspacePanelModel: ObservableObject {
         self.filesChatID = files ? filesChatID : nil
         filesSelected = files
         selectedID = files ? nil : selected ?? ordered.first?.id
+    }
+
+    /// A background refresh never selects a tab, steals focus or reopens a closed file.
+    func replaceCurrentPreview(_ previous: WorkspaceTextPreview, with value: JSONValue) -> Bool {
+        guard visible, let index = tabs.firstIndex(where: { $0.id == selectedID }),
+              case .text(let current) = tabs[index].content,
+              current.root == previous.root, current.path == previous.path, current.conversationID == previous.conversationID,
+              current.value["sha256"] == previous.value["sha256"] else { return false }
+        tabs[index].content = .text(WorkspaceTextPreview(conversationID: current.conversationID,
+            root: current.root, value: value, requiresSelectedConversation: current.requiresSelectedConversation))
+        return true
     }
 
     func openBrowser(_ url: URL? = nil) {

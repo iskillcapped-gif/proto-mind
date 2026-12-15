@@ -309,16 +309,17 @@ extension NativeChecks {
         voice.setSpeaker("voice-ru", for: ru)
         voice.setSpeaker(nil, for: en)
         voice.setLiveSpeaker(.cedar)
+        voice.setCommandModel(.astra)
         voice.setAllowsInterruption(false)
         let restart = LiveVoiceModel(stateDirectory: state, defaults: defaults)
         defer { restart.shutdown() }
-        try check(restart.liveSpeaker == .cedar && !restart.allowsInterruption
+        try check(restart.liveSpeaker == .cedar && restart.commandModel == .astra && !restart.allowsInterruption
                   && restart.speakerID(for: ru) == "voice-ru" && restart.speakerID(for: en) == nil
                   && restart.speakerID(for: Locale(identifier: "uk-UA")) == "old-selection",
                   "Live, per-language Mac voices, explicit default and interrupt preferences persist separately")
         try check(LiveSpeaker.allCases.count == 38 && Set(VoiceChoice.live.map(\.id)).count == 38
                   && LiveSpeaker.allCases.allSatisfy {
-                    LiveVoiceProtocol.start(context: "test", voice: $0)["session"]["audio"]["output"]["voice"].text == $0.rawValue
+                    LiveVoiceProtocol.start(context: "test", voice: $0, commandModel: .sol)["session"]["audio"]["output"]["voice"].text == $0.rawValue
                   }, "Each built-in Live speaker maps to its session.start ID without opening a paid session")
         let previewOutput = FixtureSpeaker()
         let reader = ResponseReader(output: previewOutput)
@@ -344,10 +345,11 @@ extension NativeChecks {
         voice.setAllowsInterruption(true)
         await voice.start(app: app)
         voice.setLiveSpeaker(.ash)
+        voice.setCommandModel(.sol)
         voice.setAllowsInterruption(false)
         voice.setSpeaker("new", for: ru)
-        try check(voice.liveSpeaker == .cedar && voice.allowsInterruption && voice.speakerID(for: ru) == "voice-ru",
-                  "Speaker and interruption changes cannot retarget a running call")
+        try check(voice.liveSpeaker == .cedar && voice.commandModel == .astra && voice.allowsInterruption && voice.speakerID(for: ru) == "voice-ru",
+                  "Speaker, command model and interruption changes cannot retarget a running call")
         input.onText?("First question", true)
         try await awaitVoiceCondition { engine.monitoringReply }
         let firstReply = output.completion, monitor = input.onText, starts = input.starts

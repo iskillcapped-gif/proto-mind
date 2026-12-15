@@ -368,16 +368,16 @@ struct ChatView: View {
                                     .help(L10n.text("История хранится полностью; загружается только следующая часть интерфейса"))
                                 }
                                 let highlights = findHighlights
-                                ForEach(renderedMessages) { message in
+                                let rows = renderedMessages
+                                let placements = TaskUpdatePlacement(messages: messages, visible: rows.indices,
+                                                                     activeSource: state?.running == true ? state?.sourceMessageID : nil)
+                                ForEach(rows) { message in
                                     VStack(alignment: .leading, spacing: 16) {
                                         MessageView(message: message, model: model, conversationID: id, targetPanel: panel,
-                                                    highlight: highlights?.matches.contains(message.id) == true ? highlights?.query ?? "" : "")
-                                        if let updates = message.taskUpdates, !updates.isEmpty {
-                                            TaskUpdatesView(updates: updates, active: state?.sourceMessageID == message.id,
-                                                            copy: model.copy) { image in
-                                                Task { await model.previewImage(image["path"].text, expectedSHA: image["sha256"].text, canAttach: false, inWorkspacePanel: true,
-                                                                                targetPanel: panel, conversationID: id, in: presentations, sent: true) }
-                                            }
+                                                    highlight: highlights?.matches.contains(message.id) == true ? highlights?.query ?? "" : "",
+                                                    inlineUpdates: placements.inline[message.id] ?? [], openUpdateImage: openUpdateImage)
+                                        if let updates = placements.original[message.id] {
+                                            TaskUpdatesView(updates: updates, active: false, copy: model.copy, openImage: openUpdateImage)
                                         }
                                     }.id(message.id)
                                         // The mark reaches past the message so its text does not touch the edge.
@@ -393,11 +393,13 @@ struct ChatView: View {
                                         .accessibilityLabel(L10n.text("Показать следующие сообщения"))
                                 }
                                 if let state, state.running {
-                                    LiveTurnSection(live: state.live, startedAt: state.startedAt, copy: model.copy, openLink: openLink) {
+                                    LiveTurnSection(live: state.live, startedAt: state.startedAt, updates: placements.live,
+                                                    copy: model.copy, openLink: openLink, openImage: openUpdateImage) {
                                         if followOutput { scrollToLatest(proxy) }
                                     }
                                 }
-                            }.frame(maxWidth: NativeTheme.columnWidth)
+                            }.environment(\.updateSearchQuery, findHighlights?.query ?? "")
+                                .frame(maxWidth: NativeTheme.columnWidth)
                                 .padding(.horizontal, inset).padding(.vertical, 30)
                                 .frame(maxWidth: .infinity)
                             Color.clear.frame(height: 1).id("bottom")
@@ -434,7 +436,10 @@ struct ChatView: View {
                             )
                             if followOutput { scrollToLatest(proxy) }
                         }
-                        .onChange(of: messages.last?.taskUpdates) { _, _ in if followOutput { scrollToLatest(proxy) } }
+                        .onChange(of: messages.last?.taskUpdates) { _, _ in
+                            if find.conversationID == id { find.search(jump: false) }
+                            if followOutput { scrollToLatest(proxy) }
+                        }
                         .onChange(of: state?.running) { _, _ in if followOutput { scrollToLatest(proxy) } }
                         .overlay(alignment: .top) {
                             if let id, find.conversationID == id {
@@ -456,6 +461,12 @@ struct ChatView: View {
                         }
                 }
             }
+            if let state, state.running {
+                ActionPreviewView(preview: state.preview,
+                                  available: CGSize(width: container.size.width - inset * 2, height: container.size.height),
+                                  reveal: model.revealAgentBrowser)
+                    .id(state.conversationID).padding(.horizontal, inset)
+            }
             if let state, state.running ? !state.currentQuestions.isEmpty : state.workspaceQuestions.contains(where: { $0.answer == nil }) {
                 WorkspaceAgentQuestionsView(model: model, state: state, isMain: panel == nil).padding(.horizontal, inset)
             }
@@ -473,6 +484,12 @@ struct ChatView: View {
             enabled: (panel?.visible ?? true) && (presentations?.pages.isEmpty ?? true)))
     }
 
+    private func openUpdateImage(_ image: JSONValue) {
+        let source = id
+        Task { await model.previewImage(image["path"].text, expectedSHA: image["sha256"].text, canAttach: false,
+                                        inWorkspacePanel: true, targetPanel: panel, conversationID: source, in: presentations, sent: true) }
+    }
+
     private func scrollToLatest(_ proxy: ScrollViewProxy) {
         // Wait for the new message/live timeline to participate in layout.
         Task { @MainActor in
@@ -483,7 +500,10 @@ struct ChatView: View {
 
     private func navigate(using proxy: ScrollViewProxy) {
         guard let destination = destination, destination.conversationID == id,
-              let target = destination.messageID, let index = messages.firstIndex(where: { $0.id == target }) else {
+              let target = destination.messageID,
+              let index = messages.firstIndex(where: { message in
+                  message.id == target || message.taskUpdates?.contains(where: { $0.id == target }) == true
+              }) else {
             historyWindow = nil; followOutput = true; scrollToLatest(proxy); return
         }
         historyWindow = TranscriptRenderingPolicy.focusedRange(totalCount: messages.count, targetIndex: index)
@@ -529,14 +549,21 @@ struct ChatView: View {
 private struct LiveTurnSection: View {
     @ObservedObject var live: LiveTurnOutput
     let startedAt: Date?
+    let updates: [TaskUpdate]
     let copy: (String) -> Void
     let openLink: (URL) -> Void
+    let openImage: (JSONValue) -> Void
     let grew: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            WorkTimelineView(log: live.workLog, agentReceipt: live.agentReceipt, toolItems: live.agentItems, live: true, startedAt: startedAt).equatable()
+            let tail = TaskUpdatePlacement.streamBoundary(updates, log: live.workLog, streaming: !live.stream.isEmpty)
+            WorkTimelineView(log: live.workLog, agentReceipt: live.agentReceipt, toolItems: live.agentItems, live: true,
+                             startedAt: startedAt, updates: Array(updates[..<tail]), copyUpdate: copy, openImage: openImage).equatable()
             if !live.stream.isEmpty { MessageMarkdownView(text: live.stream, copy: copy, openLink: openLink).equatable() }
+            if tail < updates.count {
+                TaskUpdatesView(updates: Array(updates[tail...]), active: true, copy: copy, openImage: openImage)
+            }
         }.frame(maxWidth: .infinity, alignment: .leading)
             .onChange(of: live.stream.count) { _, _ in grew() }
             .onChange(of: live.workLog) { _, _ in grew() }
@@ -579,6 +606,8 @@ struct MessageView: View {
     var targetPanel: WorkspacePanelModel? = nil
     /// The words being found in the chat, highlighted in this message.
     var highlight = ""
+    var inlineUpdates: [TaskUpdate] = []
+    var openUpdateImage: (JSONValue) -> Void = { _ in }
     @Environment(\.workspacePresentations) private var presentations
     @State private var showRaw = false
     @State private var showLegacyActions = false
@@ -623,11 +652,16 @@ struct MessageView: View {
         } else {
             VStack(alignment: .leading, spacing: 18) {
                 if let work = message.workLog, work["schema"].text == "proto_mind.native_work_log.v1" {
-                    WorkTimelineView(log: work, agentReceipt: message.agentRun ?? .null).equatable()
+                    WorkTimelineView(log: work, agentReceipt: message.agentRun ?? .null, updates: inlineUpdates,
+                                     copyUpdate: model.copy, openImage: openUpdateImage).equatable()
                 } else if let receipt = message.agentRun, !receipt.isNull {
                     DisclosureGroup(L10n.text("Действия инструментов"), isExpanded: $showLegacyActions) {
                         AgentActivityView(items: receipt["items"].items, receipt: receipt).padding(.top, 8)
                     }.font(.system(size: 13)).foregroundStyle(.secondary)
+                }
+                if message.recovered == true {
+                    Label(L10n.pick("Ответ восстановлен · изменения файлов не проверены", "Recovered reply · file changes unverified"),
+                          systemImage: "arrow.counterclockwise.circle").font(.caption).foregroundStyle(.secondary)
                 }
                 if message.role == "report" {
                     Label(message.isError ? L10n.text("Нужна проверка") : L10n.text("Локальное ядро"), systemImage: message.isError ? "exclamationmark.circle" : "command")
@@ -652,6 +686,12 @@ struct MessageView: View {
                 }
                 attachments
                 if conversationID == nil || conversationID == model.selectedID, let (report, text) = model.memorySuggestions(for: message) { MemorySuggestionCard(app: model, report: report, text: text) }
+                if message.learningOffer == true, let id = conversationID ?? model.selectedID,
+                   let reference = message.turnReference, UUID(uuidString: reference["conversation_id"].text) == id,
+                   let chat = model.conversations.first(where: { $0.id == id }) {
+                    LearningOfferView(app: model, scope: LearningScope(id: id, path: chat.workspacePath),
+                                      messageID: message.id, runID: reference["run_id"].text).id(message.id)
+                }
                 if let receipt = message.agentRun { CompletedFileChangesView(receipt: receipt, openLink: { openLink($0) }).equatable() }
                 HStack(spacing: 2) {
                     ResponseCopyButton { model.copy(message.text) }
@@ -667,6 +707,21 @@ struct MessageView: View {
                     if message.role == "assistant" || message.hasResponseDetails || message.turnReference != nil {
                         Menu {
                             if message.role == "assistant" {
+                                if let applied = message.codexApplied {
+                                    Text(L10n.pick("CLI принял смену · ", "CLI accepted the switch · ") + applied)
+                                    Divider()
+                                }
+                                if let link = message.codexLink, let id = conversationID ?? model.selectedID {
+                                    Button(L10n.pick("Продолжить в боковом окне · общие файлы", "Branch in a side window · shared files"), systemImage: "arrow.triangle.branch") {
+                                        Task { await model.codexAction(id, action: "branch", link: link) }
+                                    }.disabled(model.isRunning(id))
+                                    if link.workspace != nil {
+                                        Button(L10n.pick("Ветка в копии Git · от последнего коммита", "Branch in a Git worktree · last commit"), systemImage: "folder.badge.plus") {
+                                            Task { await model.codexAction(id, action: "branch", link: link, isolated: true) }
+                                        }.disabled(model.isRunning(id))
+                                    }
+                                    Divider()
+                                }
                                 Button(L10n.pick("Сохранить ответ…", "Save response…"), systemImage: "square.and.arrow.down") {
                                     let sourceID = conversationID ?? model.selectedID
                                     let title = model.conversations.first { $0.id == sourceID }?.displayTitle ?? ""

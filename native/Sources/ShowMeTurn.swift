@@ -14,6 +14,7 @@ struct ShowMeReview: Codable, Identifiable, Equatable {
     var localSources: [String: String]?
     var originalHash: String?
     var responseID: UUID?
+    var learningRunID: String?
     var replayHash: String?
     var completed = false
     var applied = false
@@ -180,6 +181,9 @@ extension AppModel {
         if targetID != source.id {
             var chat = Conversation()
             chat.id = targetID; chat.provider = "codex"; chat.model = model
+            chat.autoSkillsEnabled = source.autoSkillsEnabled
+            chat.autoProjectRecallEnabled = source.autoProjectRecallEnabled
+            chat.memorySuggestionsEnabled = source.memorySuggestionsEnabled
             chat.codexAccountID = source.codexAccountID; chat.workspacePath = path
             if source.provider == "codex" && model == source.model { chat.reasoningEffort = source.reasoningEffort }
             chat.title = "Show Me · " + String((question.isEmpty ? (turn.repair ? L10n.pick("Исправление", "Repair") : L10n.pick("Разбор записи", "Clip review")) : question).prefix(70))

@@ -68,6 +68,7 @@ class PortableRuntimeTests(unittest.TestCase):
         subprocess.run(["git", "init", "-q", str(repo)], check=True)
         names = ["proto_mind/native_bridge.py", "proto_mind/data/identity.json", "proto_mind/tests/test_private.py",
                  "proto_mind/starter_skills.json", "proto_mind/voice_samples.json",
+                 "proto_mind/recall_vectors.bin", "proto_mind/recall_vectors.LICENSE",
                  "proto_mind/persona/brother-0.1.0.json", "scripts/native_github_cli.py"]
         for name in names:
             path = repo / name; path.parent.mkdir(parents=True, exist_ok=True); path.write_text("fixture")

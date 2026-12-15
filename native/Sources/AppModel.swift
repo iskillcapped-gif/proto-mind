@@ -147,6 +147,14 @@ final class AppModel: ObservableObject {
     @Published var error: String?
     @Published var historyPersistence = HistoryPersistenceState()
     @Published var showHistoryBackups = false
+    private let learningDefaults: UserDefaults
+    private let learningKey: String
+    @Published var learningMode: LearningMode {
+        didSet {
+            learningDefaults.set(learningMode.rawValue, forKey: learningKey)
+            contextPreview = nil
+        }
+    }
     @Published var settingsSection: NativeSettingsSection = .models {
         didSet { if settingsSection != .services { settingsConnection = nil } }
     }
@@ -282,6 +290,10 @@ final class AppModel: ObservableObject {
          telegram: TelegramRemoteModel? = nil, claudeAccount: ClaudeAccountModel? = nil,
          macVoice: MacVoiceConversation? = nil, desktop: DesktopPresentation? = nil) {
         self.claudeAccount = claudeAccount ?? ClaudeAccountModel()
+        let modeKey = NativeUIPreference.key("projectLearning", stateDirectory: configuration.stateDirectory)
+        learningKey = modeKey
+        learningDefaults = uiDefaults
+        learningMode = LearningMode(rawValue: uiDefaults.string(forKey: modeKey) ?? "") ?? .review
         appUpdate = AppUpdateMonitor(stateDirectory: configuration.stateDirectory, defaults: uiDefaults, automaticDefault: configuration.isPortable)
         bookmarks = ProjectBookmarks(directory: configuration.stateDirectory, defaults: uiDefaults)
         projectLayouts = ProjectLayouts(directory: configuration.stateDirectory, defaults: uiDefaults)
@@ -401,11 +413,14 @@ final class AppModel: ObservableObject {
             "pdfs": .array(conversation.pendingPDFs),
             "project_memory": .array((projectNoteSelections[id] ?? []).map(\.selection)),
             "criteria": .array(conversation.pendingCriteria.map(JSONValue.string)),
-            "auto_skills": .bool(conversation.provider == "codex" && conversation.autoSkillsEnabled),
-            "auto_project_recall": .bool(["codex", "claude"].contains(conversation.provider) && conversation.autoProjectRecallEnabled),
-            "project_recall_algorithm": .string("local_content_terms_v3"),
-            "persona_enabled": .bool(personaEnabled && ["codex", "ollama"].contains(conversation.provider)),
-            "cloud_consent": .bool(cloudConsent), "access_mode": .string(context.fullAccess ? "full_access" : "chat")
+            "auto_skills": .bool(LearningMode.supports(conversation.provider) && conversation.autoSkillsEnabled),
+            "auto_project_recall": .bool(LearningMode.supports(conversation.provider) && conversation.autoProjectRecallEnabled),
+            "project_recall_algorithm": .string(LearningMode.algorithm),
+            "learning_mode": .string(learningMode.rawValue),
+            "learning_enabled": .bool(conversation.memorySuggestionsEnabled),
+            "local_skill_selection": .bool(true),
+            "persona_enabled": .bool(personaEnabled && validProjectGrant(conversation) == nil && ["codex", "ollama"].contains(conversation.provider)),
+            "cloud_consent": .bool(cloudConsent), "access_mode": .string(accessMode(conversation))
         ]
         if let path = conversation.workspacePath { params["workspace_root"] = .string(path) }
         if let pendingSkillTask = preparedSkillTasks[id] { params["skill_task"] = pendingSkillTask.selection }
@@ -696,6 +711,8 @@ final class AppModel: ObservableObject {
                   let current = conversations.first(where: { $0.id == request.conversationID }), request.workspace == current.workspacePath,
                   cloudConsent, current.provider == request.provider, !current.archived else { throw NativeError.message(L10n.text("Не удалось проверить разрешение агента.")) }
             invalidateSessionSpinePilot()
+            executions[request.conversationID]?.projectGrant = nil
+            pauseNextTasks(request.conversationID)
             agentGrants[request.conversationID] = AgentAccessGrant(token: result["token"].text, workspace: request.workspace,
                 bridgeGeneration: execution(for: request.conversationID).client.connectionGeneration)
             let previous = rememberedAgentAccess
@@ -725,6 +742,8 @@ final class AppModel: ObservableObject {
         invalidateSessionSpinePilot()
         restoringAgentAccess.removeValue(forKey: id)?.cancel()
         agentGrants.removeValue(forKey: id)
+        executions[id]?.projectGrant = nil
+        pauseNextTasks(id)
         invalidateContextPreview()
         busy = true
         defer { busy = false }
@@ -748,7 +767,16 @@ final class AppModel: ObservableObject {
     }
 
     func discardAgentGrants(for id: UUID? = nil, forgetSelection: Bool = true) {
-        let ids = id.map { [$0] } ?? Array(Set(agentGrants.keys).union(rememberedAgentAccess.map(\.conversationID)))
+        if let id { executions[id]?.preview.clear() }
+        else { for state in executions.values { state.preview.clear() } }
+        let ids = id.map { [$0] } ?? Array(Set(agentGrants.keys).union(rememberedAgentAccess.map(\.conversationID)).union(executions.keys))
+        for id in ids {
+            pauseNextTasks(id)
+            if let state = executions[id], state.projectGrant != nil {
+                state.projectGrant = nil
+                Task { _ = try? await state.client.request("agent_access", ["conversation_id": .string(id.uuidString), "mode": .string("chat")]) }
+            }
+        }
         if forgetSelection {
             rememberedAgentAccess.removeAll { id == nil || $0.conversationID == id }
             if !initializing { do { try savePreferences() } catch { report(error) } }

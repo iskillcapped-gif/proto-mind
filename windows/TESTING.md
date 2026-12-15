@@ -28,6 +28,25 @@ To explore the development UI in a new local profile use
 not supply the external provider, PDF, Office or speech runtimes. The packaged
 build installs those components.
 
+## Tasks and context on Windows
+
+Run the Qt checks above. The optional provider loopback exercises both desktop interfaces
+on the Mac development host with the installed CLI and synthetic responses. On Windows,
+`packaging/verify_runtime.py` checks signed-out thread creation for chat, project,
+review and full access. Check the following on an actual PC before shipping.
+
+1. Select a disposable Git project. In project mode verify a write inside, a blocked write
+   outside, a declined expansion, a single approved operation and Stop during approval.
+   A missing sandbox must block project edits and review. Confirm desktop tools stay off.
+2. Queue two messages, edit their order and type an unsent draft. Verify the head runs
+   once after success. Restart, change account and revoke access in separate runs.
+   Waiting text must stay available without silently continuing.
+3. Try a separate question and a temporary model change on a multistep turn.
+   Check the next turn restores the saved model. Compare a branch against its parent,
+   check an interrupted turn with no retry, and confirm a manual review leaves files alone.
+4. Replace a nested text file atomically with an editor and compare against a panel draft.
+   Check process statistics use only the relevant Codex subtree.
+
 ## Standalone installer
 
 Use the standard .NET Framework x64 C# compiler and Inno Setup 6 with Russian

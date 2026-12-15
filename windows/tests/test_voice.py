@@ -17,12 +17,13 @@ from PySide6.QtWidgets import QApplication
 
 from windows.audio import Convert, pcm_format
 from windows.language_packs import PACKS, install
-from windows.live import VOICES, Delegations, Live, parse_call, start
+from windows.live import COMMAND_MODELS, VOICES, Delegations, Live, parse_call, selected_command_model, start
 from windows.local_voice import Dictation, Echo, LocalVoice, spoken_markdown
 from windows.shell import Desktop
 from windows.storage import Model, Profile, Store
 from windows.tests.test_tasks import until
 from windows.voice import VoicePanel
+from windows.voice_preferences import VoicePreferences
 from windows.voice_preview import (
     SILENCE,
     LivePreview,
@@ -81,18 +82,33 @@ class AudioTests(unittest.TestCase):
 
     def test_bounds(self):
         for voice in VOICES:
-            session = start(str(uuid4()), voice, "en")["session"]
+            session = start(str(uuid4()), voice, "en", "gpt-6.2-sol")["session"]
             self.assertEqual(session["audio"]["output"]["voice"], voice)
             self.assertFalse(session["store"])
             self.assertEqual(session["audio"]["format"]["rate"], 24000)
         with self.assertRaises(ValueError):
-            start("unknown", "unknown", "ru")
+            start("unknown", "unknown", "ru", "gpt-6.2-sol")
         with self.assertRaises(ValueError):
             parse_call(command("send_task_message", dict(conversation_id="other", text="x")))
         with self.assertRaises(ValueError):
             parse_call(command("list_projects", dict(folder="C")))
         with self.assertRaises(ValueError):
             parse_call(command("approve", {}))
+
+    def test_command_routes(self):
+        choices = {"gpt-6.2-sol", "gpt-6.3-astra", "gpt-6-luna", "gpt-5.6-luna"}
+        self.assertEqual(set(COMMAND_MODELS), choices)
+        for model in choices:
+            live = start(str(uuid4()), "quartz", "ru", model)["session"]
+            self.assertEqual(live["model"], "gpt-live-1")
+            self.assertEqual(live["audio"]["output"]["voice"], "quartz")
+            backend = live["delegation"]["responses"]
+            self.assertEqual(backend["model"], model)
+            self.assertFalse(backend["parallel_tool_calls"])
+            self.assertEqual(backend["tool_choice"], "auto")
+            self.assertIn("list_tasks", [tool["name"] for tool in backend["tools"]])
+        with self.assertRaises(ValueError):
+            start(str(uuid4()), "quartz", "ru", "unknown")
 
     def test_completed_calls_only(self):
         batch = Delegations()
@@ -195,6 +211,69 @@ class VoiceTests(unittest.TestCase):
         self.assertFalse(v.quiet.isActive())
         self.assertEqual(v.transcript, "")
         self.assertFalse(self.host.tasks.busy)
+
+    def test_command_picker_and_call_are_independent_of_chat(self):
+        self.store.set("voice.mode", "live")
+        self.store.set("voice.live", "quartz")
+        initial = self.store.chat(self.key).model
+        with (
+            patch.object(self.host.tasks.vault, "has", return_value=False),
+            patch.object(self.host.tasks.vault, "read") as read,
+            patch("windows.live.QWebSocket") as socket,
+        ):
+            view = VoicePreferences(self.host)
+            self.addCleanup(view.deleteLater)
+            self.assertIsNone(self.store.get("voice.commandModel"))
+            self.assertEqual(view.commands.currentData(), "gpt-5.6-luna")
+            for model, price in (("gpt-6-luna", "50"), ("gpt-6.3-astra", "$40"), ("gpt-6.2-sol", "$10")):
+                view.commands.setCurrentIndex(view.commands.findData(model))
+                self.assertEqual(selected_command_model(self.store), model)
+                self.assertIn(price, view.rate.text())
+            restored = VoicePreferences(self.host)
+            self.addCleanup(restored.deleteLater)
+            self.assertEqual(restored.commands.currentData(), "gpt-6.2-sol")
+            self.assertEqual(restored.speakers.currentData(), "quartz")
+            self.assertEqual(self.store.chat(self.key).model, initial)
+            self.assertTrue(self.store.get("consent"))
+            read.assert_not_called()
+            socket.assert_not_called()
+        panel = self.host.voice = VoicePanel(self.host, self.key, demo=True)
+        try:
+            self.assertIn("GPT-6.2 Sol", panel.footer.text())
+            view.commands.setCurrentIndex(view.commands.findData("gpt-6.3-astra"))
+            self.assertEqual(view.commands.currentData(), "gpt-6.2-sol")
+            self.assertEqual(selected_command_model(self.store), "gpt-6.2-sol")
+            with patch("windows.voice.Live") as live:
+                panel.demo = False
+                panel.begin()
+                live.return_value.connect.assert_called_once_with("quartz", panel.lang, "gpt-6.2-sol")
+        finally:
+            panel.close()
+        self.store.set("voice.commandModel", ["unexpected"])
+        self.assertEqual(selected_command_model(self.store), "gpt-5.6-luna")
+
+    def test_unavailable_command_model_ends_call_without_retry(self):
+        live = Live(self.host, self.key, self.host)
+        self.addCleanup(live.close)
+        with (
+            patch.object(self.host.tasks.vault, "read", return_value="fixture"),
+            patch.object(live.audio, "start"),
+            patch.object(live.mic, "start"),
+            patch.object(live.ws, "open") as open_socket,
+        ):
+            errors = []
+            live.failed.connect(errors.append)
+            live.connect("quartz", "en", "gpt-6.3-astra")
+            self.assertEqual(live.initial["session"]["delegation"]["responses"]["model"], "gpt-6.3-astra")
+            live.running = True
+            failure = event("failed")
+            failure["event"]["response"]["error"] = {"code": "model_not_found", "message": "private"}
+            live.receive(json.dumps(failure))
+            self.assertEqual(len(errors), 1)
+            self.assertIn("GPT-6.3 Astra", errors[0])
+            self.assertNotIn("private", errors[0])
+            self.assertTrue(live.closed)
+            open_socket.assert_not_called()
 
     def test_audition_requires_explicit_consent_and_replay_is_local(self):
         preview = LivePreview(self.host, self.host)

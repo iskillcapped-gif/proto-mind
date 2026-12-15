@@ -41,6 +41,7 @@ enum WorkLogPresentation {
 struct WorkTimelineSection: Identifiable {
     let id: String
     var entries: [JSONValue]
+    var update: TaskUpdate? = nil
     var isTools: Bool { entries.first?["kind"].text == "tool" }
 }
 
@@ -60,9 +61,22 @@ enum WorkTimelinePresentation {
         count >= 1_000_000 ? String(format: "%.1fM", Double(count) / 1_000_000) : count >= 1000 ? "\((count + 500) / 1000)K" : "\(count)"
     }
 
-    static func sections(_ entries: [JSONValue]) -> [WorkTimelineSection] {
+    static func sections(_ entries: [JSONValue], updates: [TaskUpdate] = []) -> [WorkTimelineSection] {
+        let rows = Array(entries.prefix(96))
         var result: [WorkTimelineSection] = []
-        for (index, entry) in entries.prefix(96).enumerated() {
+        var pending = updates.makeIterator()
+        var next = pending.next()
+        var boundary = next?.anchor?.boundary(in: rows) ?? 0
+        // Cut a group of consecutive tools at the original send point. A
+        // receipt or a later status change never moves the same bubble.
+        for index in 0...rows.count {
+            while let update = next, boundary <= index {
+                result.append(WorkTimelineSection(id: "update-" + update.id.uuidString, entries: [], update: update))
+                next = pending.next()
+                boundary = max(index, next?.anchor?.boundary(in: rows) ?? 0)
+            }
+            guard index < rows.count else { break }
+            let entry = rows[index]
             if entry["kind"].text == "tool", result.last?.isTools == true {
                 result[result.count - 1].entries.append(entry)
             } else {
@@ -70,6 +84,44 @@ enum WorkTimelinePresentation {
             }
         }
         return result
+    }
+
+    static func activeStep(_ entry: JSONValue) -> String? {
+        guard let step = entry["steps"].items.first(where: { $0["status"].text == "inProgress" }),
+              !step["step"].text.isEmpty else { return nil }
+        return step["step"].text
+    }
+
+    static func isRunning(_ item: JSONValue) -> Bool {
+        ["inProgress", "starting", "running"].contains(item["status"].text)
+    }
+
+    // Only display the short public caption, never a raw command or tool arguments.
+    static func caption(_ item: JSONValue, live: Bool) -> String? {
+        if !live && isRunning(item) { return nil }
+        let action = item["activity"]
+        let label = L10n.pick(action["ru"].text, action["en"].text)
+        if !label.isEmpty, label.count <= 128, !label.contains(where: \.isNewline) { return label }
+        if item["kind"].text == "dynamicToolCall", !item["tool"].text.isEmpty {
+            return AgentToolRow.workspaceTitle(item["tool"].text)
+        }
+        return nil
+    }
+
+    static func latestStatus(_ log: JSONValue, items: [JSONValue]) -> String? {
+        guard log["stage"].text != "answering" else { return nil }
+        let entries = log["entries"].items
+        if let item = entries.last {
+            switch item["kind"].text {
+            case "commentary": return item["text"].text
+            case "tool":
+                if let tool = items.last(where: { $0["id"].text == item["tool_id"].text }),
+                   let text = caption(tool, live: true) { return text }
+            case "context_compaction": return compaction(item)
+            default: break
+            }
+        }
+        return entries.last(where: { $0["kind"].text == "plan" }).flatMap(activeStep)
     }
 
     static func toolSummary(_ kinds: Set<String>, live: Bool) -> String {
@@ -98,13 +150,17 @@ struct WorkTimelineView: View, Equatable {
     var toolItems: [JSONValue]? = nil
     var live = false
     var startedAt: Date? = nil
+    var updates: [TaskUpdate] = []
+    var copyUpdate: (String) -> Void = { _ in }
+    var openImage: (JSONValue) -> Void = { _ in }
     @State private var expanded: Bool? = nil
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.live == rhs.live && lhs.startedAt == rhs.startedAt && lhs.log == rhs.log && lhs.agentReceipt == rhs.agentReceipt && lhs.toolItems == rhs.toolItems
+        lhs.live == rhs.live && lhs.startedAt == rhs.startedAt && lhs.log == rhs.log && lhs.agentReceipt == rhs.agentReceipt && lhs.toolItems == rhs.toolItems && lhs.updates == rhs.updates
     }
 
-    private var isExpanded: Bool { expanded ?? live }
+    private var tools: [JSONValue] { toolItems ?? agentReceipt["items"].items }
+    private var isExpanded: Bool { expanded ?? (live || !updates.isEmpty) }
     private var entries: [JSONValue] { Array(log["entries"].items.prefix(96)) }
 
     var body: some View {
@@ -130,19 +186,27 @@ struct WorkTimelineView: View, Equatable {
             }
             if isExpanded {
                 VStack(alignment: .leading, spacing: 22) {
-                    ForEach(WorkTimelinePresentation.sections(entries)) { section in
-                        if section.isTools {
+                    ForEach(WorkTimelinePresentation.sections(entries, updates: updates)) { section in
+                        if let update = section.update {
+                            TaskUpdatesView(updates: [update], active: live, copy: copyUpdate, openImage: openImage)
+                        } else if section.isTools {
                             let ids = Set(section.entries.map { $0["tool_id"].text })
-                            let items = (toolItems ?? agentReceipt["items"].items).filter { ids.contains($0["id"].text) }
-                            WorkToolGroup(items: items, kinds: Set(section.entries.map { $0["tool_kind"].text }).union(items.map { $0["kind"].text }), live: live)
+                            let items = tools.filter { ids.contains($0["id"].text) }
+                            WorkToolGroup(entries: section.entries, items: items, live: live)
                         } else if let entry = section.entries.first { row(entry) }
                     }
                     if log["truncated"].flag {
                         Text(L10n.text("Показана часть хода работы")).font(.caption).foregroundStyle(.tertiary)
                     }
                 }
-            } else if live, let latest = entries.last(where: { $0["kind"].text == "commentary" }), !latest["text"].text.isEmpty {
-                Text(latest["text"].text).font(NativeTheme.messageFont).foregroundStyle(.secondary).lineLimit(2)
+            } else {
+                // Collapsing the activity should never hide what the user sent.
+                if !updates.isEmpty {
+                    TaskUpdatesView(updates: updates, active: live, copy: copyUpdate, openImage: openImage)
+                }
+                if live, let latest = WorkTimelinePresentation.latestStatus(log, items: tools) {
+                    Text(latest).font(NativeTheme.messageFont).foregroundStyle(.secondary).lineLimit(2)
+                }
             }
         }
     }
@@ -153,13 +217,16 @@ struct WorkTimelineView: View, Equatable {
             MessageMarkdownView(text: entry["text"].text, copy: { NSPasteboard.general.clearContents(); NSPasteboard.general.setString($0, forType: .string) })
                 .equatable()
         case "plan":
-            DisclosureGroup(L10n.text("План работы")) {
+            DisclosureGroup {
                 VStack(alignment: .leading, spacing: 8) {
                     if !entry["text"].text.isEmpty { Text(entry["text"].text) }
                     ForEach(Array(entry["steps"].items.prefix(12).enumerated()), id: \.offset) { _, step in
                         Label(step["step"].text, systemImage: step["status"].text == "completed" ? "checkmark.circle" : step["status"].text == "inProgress" ? "circle.dotted" : "circle")
                     }
                 }.padding(.top, 8).textSelection(.enabled)
+            } label: {
+                Text(live ? WorkTimelinePresentation.activeStep(entry) ?? L10n.text("План работы") : L10n.text("План работы"))
+                    .lineLimit(2)
             }.font(.system(size: 13)).foregroundStyle(.secondary)
         case "context_compaction":
             Label(WorkTimelinePresentation.compaction(entry), systemImage: "rectangle.compress.vertical").font(.system(size: 12)).foregroundStyle(.tertiary)
@@ -169,13 +236,25 @@ struct WorkTimelineView: View, Equatable {
 }
 
 private struct WorkToolGroup: View {
+    let entries: [JSONValue]
     let items: [JSONValue]
-    let kinds: Set<String>
     let live: Bool
     @State private var expanded = false
 
-    private var running: Bool { live && items.contains { ["inProgress", "starting"].contains($0["status"].text) } }
-    private var hasErrors: Bool { items.contains { ["failed", "declined", "unknown"].contains($0["status"].text) } }
+    private var kinds: Set<String> { Set(entries.map { $0["tool_kind"].text }) }
+    private var current: JSONValue? { live ? entries.last(where: WorkTimelinePresentation.isRunning) : nil }
+    private var running: Bool { current != nil }
+    private var focus: JSONValue? {
+        guard let id = (current ?? entries.last)?["tool_id"].text else { return nil }
+        return items.last { $0["id"].text == id }
+    }
+    private var summary: String {
+        if let focus, let caption = WorkTimelinePresentation.caption(focus, live: live) {
+            return caption
+        }
+        return WorkTimelinePresentation.toolSummary(kinds, live: running)
+    }
+    private var hasErrors: Bool { entries.contains { ["failed", "declined", "unknown"].contains($0["status"].text) } }
     private var visible: [JSONValue] { WorkTimelinePresentation.visibleTools(items, live: live) }
 
     var body: some View {
@@ -183,9 +262,11 @@ private struct WorkToolGroup: View {
             HStack(spacing: 0) {
                 Button { expanded.toggle() } label: {
                     HStack(spacing: 8) {
-                        Image(systemName: hasErrors ? "exclamationmark.circle" : kinds.contains("fileChange") ? "pencil"
-                              : kinds.contains("commandExecution") ? "terminal" : kinds.isSubset(of: ["fileRead", "search"]) ? "doc.text.magnifyingglass" : "wrench.and.screwdriver")
-                        WorkingStatusText(text: WorkTimelinePresentation.toolSummary(kinds, live: running), active: running).lineLimit(2)
+                        Image(systemName: hasErrors ? "exclamationmark.circle" : focus.map(AgentToolRow.icon) ?? "wrench.and.screwdriver")
+                        WorkingStatusText(text: summary, active: running).lineLimit(2)
+                        if visible.count > 1 {
+                            Text("+\(visible.count - 1)").font(.caption.monospacedDigit()).foregroundStyle(.tertiary)
+                        }
                         if !visible.isEmpty { Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.system(size: 9)) }
                         if running { WorkingMark() }
                     }.font(.system(size: 13))

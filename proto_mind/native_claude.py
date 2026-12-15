@@ -20,6 +20,7 @@ from uuid import uuid4
 
 from proto_mind.native_api import NativeAPIReasoner
 from proto_mind.native_codex import TurnCancelled
+from proto_mind.native_activity import PROGRESS_GUIDANCE, describe_activity
 from proto_mind.native_progress import WorkLog, timestamp
 from proto_mind.native_workspace_tools import COMPUTER_TOOLS, TOOLS
 from proto_mind.native_claude_contract import turn_context_message, validate_effort
@@ -242,6 +243,8 @@ class ClaudeTransport:
         binary = executable()
         env = environment(self.state)
         env["PYTHONPATH"] = os.pathsep.join([str(runtime_path()), str(Path(__file__).resolve().parent.parent)])
+        if self.full_access:
+            prompt = PROGRESS_GUIDANCE + prompt
         if self.session_plan and self.session_plan.interrupted:
             prompt = INTERRUPTED_NOTICE + prompt
         screen_tools = getattr(self.workspace_tools, "windows_tools", []) if os.name == "nt" else COMPUTER_TOOLS
@@ -285,6 +288,7 @@ class ClaudeTransport:
                 elif kind == "compaction": progress.compaction(event["id"], event["status"], event)
                 elif kind == "activity":
                     row = event["item"]
+                    describe_activity(row)
                     self.tool_rows.pop(row["id"], None); self.tool_rows[row["id"]] = row
                     self.on_activity({"event": "agent_activity", "item": row}); progress.tool(row)
                 elif kind == "tool":

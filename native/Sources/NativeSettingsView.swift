@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 enum NativeSettingsSection: String, CaseIterable, Identifiable {
-    case models, voice, persona, appearance, keyboard, services, data, advanced
+    case models, voice, learning, persona, appearance, keyboard, services, data, advanced
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -10,6 +10,7 @@ enum NativeSettingsSection: String, CaseIterable, Identifiable {
         case .voice: return L10n.text("Голос")
         case .appearance: return L10n.text("Оформление")
         case .keyboard: return L10n.pick("Клавиши", "Keyboard")
+        case .learning: return L10n.pick("Память", "Memory")
         case .persona: return L10n.text("Общение")
         case .services: return L10n.text("Подключения")
         case .data: return L10n.text("Данные и копии")
@@ -22,6 +23,7 @@ enum NativeSettingsSection: String, CaseIterable, Identifiable {
         case .voice: return "waveform"
         case .appearance: return "paintpalette"
         case .keyboard: return "keyboard"
+        case .learning: return "brain"
         case .persona: return "bubble.left.and.bubble.right"
         case .services: return "point.3.connected.trianglepath.dotted"
         case .data: return "externaldrive"
@@ -34,6 +36,7 @@ enum NativeSettingsSection: String, CaseIterable, Identifiable {
         case .voice: return L10n.text("Диктовка сообщений и голосовой разговор.")
         case .appearance: return L10n.text("Язык, панели и прозрачность рабочего пространства.")
         case .keyboard: return L10n.pick("Сочетания клавиш для чата, поиска и окон.", "Keyboard shortcuts for chat, find and windows.")
+        case .learning: return L10n.pick("Что ПМ запоминает и как использует прошлый опыт.", "Choose how PM learns and uses experience.")
         case .persona: return L10n.text("Характер общения и использование памяти.")
         case .services: return L10n.text("Сервисы, которыми вы пользуетесь в работе.")
         case .data: return L10n.text("Ваши диалоги и способы их восстановить.")
@@ -120,6 +123,11 @@ struct NativeSettingsView: View {
                         ReplyNotificationSettings(notifications: model.replyNotifications)
                     case .keyboard:
                         KeyboardShortcutsSettings()
+                    case .learning:
+                        if let chat = context.conversation {
+                            let scope = LearningScope(id: chat.id, path: chat.workspacePath)
+                            LearningSettings(app: model, scope: scope).id(chat.id.uuidString + (chat.workspacePath ?? ""))
+                        }
                     case .persona:
                         personaSettings
                     case .services:

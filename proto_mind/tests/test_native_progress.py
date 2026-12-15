@@ -11,6 +11,8 @@ from proto_mind import native_codex as codex
 from proto_mind import native_bridge as bridge
 from proto_mind import native_computer_use as computer_use_module
 from proto_mind.config import ProtoMindConfig
+from proto_mind.native_activity import activity_label
+from proto_mind.native_agent import AgentRun
 from proto_mind.native_progress import MAX_WORK_ITEMS, PublicMessages, WorkLog, display_text
 from proto_mind.native_work_sessions import workspace_identity
 from proto_mind.tests.test_native import FakeRPC
@@ -38,6 +40,81 @@ def public_events():
         message("item/completed", "answer", "Fixture complete.", "final_answer"),
         event("turn/completed", turn={"id": "turn", "status": "completed"}),
     ]
+
+
+class ActivityCaptionTests(unittest.TestCase):
+    def test_known_command_families_are_concrete_and_bilingual(self):
+        for command, fragment in (
+            ("/bin/zsh -lc 'cd /work && git diff -- Sources/Sidebar.swift'", "Sidebar.swift"),
+            ("envvar=1 rg -n 'draft' native/Sources/ComposerView.swift", "Ищу в ComposerView.swift"),
+            ("sed -n '1,8p' /Users/name/project/App.py | head", "Читаю App.py"),
+            ("git -C /project status --short", "Проверяю состояние Git"),
+            ("bash scripts/test_native.sh", "Запускаю тесты · macOS"),
+            ("PYTHONDONTWRITEBYTECODE=1 python3.11 -m unittest test_x", "Запускаю тесты · Python"),
+            ("swift build --package-path native", "Собираю проект · swift"),
+            ("npm run lint", "Проверяю код · npm"),
+        ):
+            with self.subTest(command=command):
+                item = {"kind": "commandExecution", "status": "inProgress", "command": command}
+                label = activity_label(item)
+                self.assertIn(fragment, label['ru'])
+                self.assertTrue(label['en'].replace('·', '').isascii())
+                self.assertNotEqual(label, activity_label({**item, "status": "failed"}))
+                self.assertNotIn("passed", activity_label({**item, "status": "failed"})["en"].lower())
+
+    def test_codex_command_actions_take_priority_and_do_not_expand_receipts(self):
+        run = AgentRun(Path("/tmp"), lambda _: None)
+        item = {"type": "commandExecution", "id": "a", "command": "custom alias",
+                "commandActions": [{"type": "unknown"}, {"type": "read", "path": "/PRIVATE/Chat.swift",
+                                                         "command": "PRIVATE", "name": "PRIVATE"}]}
+        run.record(item, False)
+        self.assertEqual(run.items["a"]["activity"]["ru"], "Читаю Chat.swift")
+        self.assertNotIn("PRIVATE", str(run.items["a"]))
+        self.assertNotIn("commandActions", run.items["a"])
+        run.record({**item, "commandActions": [{"type": "search", "path": "source", "query": "PRIVATE"}]}, True)
+        self.assertEqual(run.items["a"]["activity"]["en"], "Project search")
+        self.assertNotIn("PRIVATE", str(run.items["a"]))
+        row = {"kind": "commandExecution", "command": "git status", "status": "inProgress"}
+        self.assertEqual(activity_label(row, [{"type": "listFiles"}])["en"], "Exploring folders")
+        self.assertEqual(activity_label(row, [None, {"type": "unknown"}])["en"], "Checking Git status")
+
+    def test_caption_never_copies_raw_input_arguments_queries_output_or_paths(self):
+        for item in [
+            {"kind": "commandExecution", "command": 'sh -lc "unclosed'},
+            {"kind": "commandExecution", "command": "cat /home/PRIVATE/.env"},
+            {"kind": "commandExecution", "command": "rg 'PRIVATE' /root/secret_PRIVATE.md"},
+            {"kind": "commandExecution", "command": "rg 'PRIVATE' ./src/View.swift"},
+            {"kind": "commandExecution", "command": "echo PRIVATE | sh"},
+            {"kind": "commandExecution", "command": "git diff -- README.md && echo PRIVATE"},
+            {"kind": "fileRead", "path": "/PRIVATE/token.md"},
+            {"kind": "fileChange", "paths": ["PRIVATE.key"]},
+            {"kind": "search", "query": "PRIVATE", "path": "/PRIVATE/tests"},
+            {"kind": "webSearch", "query": "PRIVATE", "url": "https://example.com/?TOKEN=PRIVATE"},
+            {"kind": "computerUse", "tool": "type_text", "app": "PRIVATE", "arguments": "PRIVATE"},
+            {"kind": "reasoning", "summary": "PRIVATE"},
+        ]:
+            caption = activity_label({**item, "text": "PRIVATE", "output_preview": "PRIVATE"})
+            self.assertNotIn("PRIVATE", str(caption))
+            self.assertNotIn("/", str(caption))
+        self.assertFalse(activity_label({"kind": "commandExecution", "command": "unrecognized PRIVATE"}))
+        self.assertFalse(activity_label({"kind": "commandExecution", "command": None}))
+
+    def test_only_bounded_agent_receipt_gets_labels_and_one_tool_stays_one_row(self):
+        events = []
+        progress = WorkLog(events.append, "full_access")
+        def emit(event):
+            events.append(deepcopy(event))
+            if event.get("event") == "agent_activity":
+                progress.tool(event["item"])
+        run = AgentRun(Path("/tmp"), emit)
+        cmd = {"id": "x", "type": "commandExecution", "command": "cat /PRIVATE/Chat.swift"}
+        run.record(cmd, False)
+        run.record({**cmd, "status": "completed", "aggregatedOutput": "PRIVATE"}, True)
+        rows = [e["item"] for e in events if e.get("event") == "agent_activity"]
+        self.assertEqual([item["activity"]["ru"] for item in rows], ["Читаю Chat.swift", "Чтение Chat.swift"])
+        self.assertEqual(len(progress.entries), 1)
+        self.assertNotIn("Chat.swift", str(progress.entries))
+        self.assertNotIn("PRIVATE", str(progress.entries))
 
 
 class PublicWorkLogTests(unittest.TestCase):

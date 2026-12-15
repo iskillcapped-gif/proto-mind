@@ -56,7 +56,7 @@ extension NativeChecks {
                 }
             } catch { failure = error.localizedDescription }
         }
-        transport.connect(key: key, start: LiveVoiceProtocol.start(context: "Synthetic integration test. Use list_projects to answer the spoken question about projects."))
+        transport.connect(key: key, start: LiveVoiceProtocol.start(context: "Synthetic integration test. Use list_projects to answer the spoken question about projects.", commandModel: .legacyDefault))
         let deadline = Date().addingTimeInterval(25)
         while !started, failure == nil, Date() < deadline { try await Task.sleep(for: .milliseconds(50)) }
         guard started, failure == nil else { throw NativeError.message(failure ?? "Live start timed out") }

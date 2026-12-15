@@ -77,7 +77,7 @@ extension NativeChecks {
         guard let preview = app.contextPreview, let report = try? NativeAutoSkillsReport(preview.value["auto_skills"]) else {
             throw NativeError.message("No verified automatic-skill context preview")
         }
-        try check(report.state == "ready" && report.value["catalog_count"].integer >= 1 && !report.value["selector_attempted"].flag,
+        try check(["local_selected", "local_no_match"].contains(report.state) && report.value["catalog_count"].integer >= 1 && !report.value["selector_attempted"].flag,
                   "Real stdio context preview sees a verified catalog without calling Codex")
         try check(try fileBytes(project) == before && fileBytes(privateState) == privateBefore,
                   "Automatic catalog preview writes neither personal stores nor private run/history files")
@@ -109,7 +109,11 @@ extension NativeChecks {
         code = code.replacingOccurrences(of: "class NativeBackend:", with: "from proto_mind.steering_fixture import FixtureSubscription\n\nclass NativeBackend:")
             .replacingOccurrences(of: "subscription_factory=CodexSubscription", with: "subscription_factory=FixtureSubscription")
         try code.write(to: bridge, atomically: true, encoding: .utf8)
-        let app = AppModel(configuration: LaunchConfiguration(projectRoot: project, python: python, stateDirectory: state))
+        let defaultsName = "pm.learning-tests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: defaultsName)!
+        defer { defaults.removePersistentDomain(forName: defaultsName) }
+        let config = LaunchConfiguration(projectRoot: project, python: python, stateDirectory: state)
+        let app = AppModel(configuration: config, uiDefaults: defaults)
         defer { app.shutdown() }
         await app.start()
         app.setProvider("codex"); app.cloudConsent = true
@@ -131,5 +135,6 @@ extension NativeChecks {
         try check(last?.role == "assistant" && last?.isError == false
                   && last?.autoSkills?["state"].text == "local_selected",
                   "A Codex turn with automatic skills keeps its answer and the local match report (\(seen))")
+        try await projectLearningIntegration(app, config: config, defaults: defaults)
     }
 }

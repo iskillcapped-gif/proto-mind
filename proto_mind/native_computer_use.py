@@ -6,6 +6,8 @@ their OpenAI Developer ID signatures and expected bundle identifiers.
 """
 from __future__ import annotations
 
+import base64
+import math
 import os
 from pathlib import Path
 import plistlib
@@ -22,6 +24,57 @@ COMPUTER_USE_TOOLS = frozenset({
     "press_key", "scroll", "drag", "select_text", "perform_secondary_action",
 })
 REQUIRED_COMPUTER_USE_TOOLS = frozenset({"get_app_state", "click", "type_text", "press_key", "scroll"})
+
+
+def computer_preview(item: dict, completed: bool) -> dict | None:
+    """Reduce one signed helper event for the current UI only. Never add this to an agent receipt."""
+    tool = item.get("tool")
+    if (item.get("type") != "mcpToolCall" or item.get("server") != SERVER_NAME or
+            tool not in COMPUTER_USE_TOOLS or tool == "list_apps"):
+        return None
+    args = item.get("arguments")
+    args = args if isinstance(args, dict) else {}
+    context = item.get("appContext")
+    app = args.get("app") or args.get("app_name") or (context.get("appName") if isinstance(context, dict) else "")
+    if isinstance(app, str) and app.startswith("/") and app.endswith(".app"):
+        app = Path(app).stem
+    if (not isinstance(app, str) or not 0 < len(app) <= 120 or
+            not app.isprintable() or any(c in app for c in "/\\:?")):
+        return None
+    result = item.get("result")
+    result = result if isinstance(result, dict) else {}
+    failed = completed and (item.get("status") != "completed" or bool(item.get("error")) or result.get("isError") is True)
+    event = {"app": app, "action": tool, "phase": "failed" if failed else "done" if completed else "start"}
+    if failed:
+        return event
+    # Coordinates refer to the previous screenshot. Element IDs and accessibility
+    # trees are neither pixel positions nor appropriate content for the preview.
+    if (tool == "click" and args.get("element_index") is None) or tool == "drag":
+        x, y = (args.get("x"), args.get("y")) if tool == "click" else (args.get("to_x"), args.get("to_y"))
+        if all(type(v) in (float, int) and 0 <= v <= 32768 and math.isfinite(v) for v in (x, y)):
+            event.update(x=x, y=y)
+    content = result.get("content")
+    if completed and isinstance(content, list):
+        for block in content[:16]:
+            if not isinstance(block, dict) or block.get("type") != "image":
+                continue
+            data = block.get("data")
+            # The local bridge rejects whole lines over 8 MiB. Leave headroom,
+            # skip unsupported images and never forward text, URLs or metadata.
+            if (block.get("mimeType") not in ("image/jpeg", "image/png", "image/webp") or
+                    not isinstance(data, str) or not 0 < len(data) <= 4 * 1024 * 1024):
+                continue
+            try:
+                header = base64.b64decode(data, validate=True)[:12]
+            except ValueError:
+                continue
+            if (header.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")) or
+                    header.startswith(b"RIFF") and header[8:] == b"WEBP"):
+                event["frame"] = data
+                break
+    return event
+
+
 CLIENT_RELATIVE_PATH = Path("computer-use/Codex Computer Use.app/Contents/SharedSupport/"
                             "SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient")
 

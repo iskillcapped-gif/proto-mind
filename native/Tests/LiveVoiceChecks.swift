@@ -9,7 +9,57 @@ extension NativeChecks {
     }
 
     @MainActor
+    static func commandModelContracts(root: URL) throws {
+        let suite = "voice-models." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let state = root.appendingPathComponent("voice-models")
+        let key = NativeUIPreference.key("voice", stateDirectory: state) + ".commandModel"
+        let voice = LiveVoiceModel(stateDirectory: state, defaults: defaults)
+        defer { voice.shutdown() }
+        try check(voice.commandModel == .luna56 && defaults.object(forKey: key) == nil,
+                  "Existing profiles keep their previous command rate without a write on read")
+        voice.setMode(.live)
+        voice.setLiveSpeaker(.quartz)
+        let choices: [(LiveCommandModel, String)] = [
+            (.sol, "gpt-6.2-sol"), (.astra, "gpt-6.3-astra"), (.luna6, "gpt-6-luna"), (.luna56, "gpt-5.6-luna")
+        ]
+        try check(Set(choices.map { $0.0 }) == Set(LiveCommandModel.allCases), "Every command model has a session test")
+        for (choice, id) in choices {
+            voice.setCommandModel(choice)
+            let restarted = LiveVoiceModel(stateDirectory: state, defaults: defaults)
+            defer { restarted.shutdown() }
+            let session = restarted.liveSessionStart(context: "test")["session"]
+            let backend = session["delegation"]["responses"]
+            try check(restarted.commandModel == choice && defaults.string(forKey: key) == id && backend["model"].text == id
+                      && restarted.mode == .live && !restarted.inCall && session["model"].text == "gpt-live-1"
+                      && session["audio"]["output"]["voice"].text == "quartz" && session["store"] == .bool(false),
+                      "Changing commands to \(id) persists separately from the Live speaker and does not start a call")
+            try check(backend["tools"] == .array(LiveVoiceProtocol.tools) && backend["parallel_tool_calls"] == .bool(false)
+                      && backend["tool_choice"].text == "auto", "Switching models preserves the same serial tool contract")
+        }
+        voice.setCommandModel(.astra)
+        let other = LiveVoiceModel(stateDirectory: root.appendingPathComponent("unrelated"), defaults: defaults)
+        defer { other.shutdown() }
+        try check(other.commandModel == .luna56 && other.mode == .mac, "Command selection does not cross profile boundaries")
+        defaults.set("invalid-model", forKey: key)
+        let invalid = LiveVoiceModel(stateDirectory: state, defaults: defaults)
+        defer { invalid.shutdown() }
+        try check(invalid.commandModel == .luna56 && defaults.string(forKey: key) == "invalid-model",
+                  "An unrecognized stored model cannot be sent as an arbitrary paid model")
+        let denied: JSONValue = .object(["type": .string("response.event"), "event": .object([
+            "type": .string("response.failed"), "response": .object(["error": .object(["code": .string("model_not_found")])])])])
+        let invalidModel: JSONValue = .object(["type": .string("error"), "error": .object([
+            "param": .string("session.delegation.responses.model"), "code": .string("unsupported_value")])])
+        let failedVoice: JSONValue = .object(["type": .string("error"), "error": .object([
+            "param": .string("session.model"), "code": .string("model_not_found")])])
+        try check(LiveCommandModel.sol.rejected(by: denied) && LiveCommandModel.sol.rejected(by: invalidModel)
+                  && !LiveCommandModel.sol.rejected(by: failedVoice), "Live and delegated model errors stay distinct")
+    }
+
+    @MainActor
     static func liveVoiceContracts(root: URL) throws {
+        try commandModelContracts(root: root)
         let sources = PublicVoiceSamples.load(from: URL(fileURLWithPath: FileManager.default.currentDirectoryPath))
         try check(sources.count == 15 && sources["ripple"]?.pathExtension == "wav" && sources["nira"]?.pathExtension == "mp3",
                   "The packaged sample index contains the expected public GPT Live examples")
@@ -32,7 +82,7 @@ extension NativeChecks {
         try check(audio.full && abs(sample.duration - 0.8) < 0.01, "The bounded sample buffer produces valid local 24 kHz audio")
         try audio.push(Data(repeating: 13, count: 600000))
         try check(audio.wave()?.count == 240044, "A long server reply never exceeds five seconds of PCM")
-        let start = LiveVoiceProtocol.start(context: "Selected: fixture")
+        let start = LiveVoiceProtocol.start(context: "Selected: fixture", commandModel: .sol)
         try check(start["type"] == .string("session.start") && start["session"]["model"] == .string("gpt-live-1")
                   && start["session"]["store"] == .bool(false), "Live uses its own protocol and disables remote session storage")
         try check(start["session"]["audio"]["format"]["rate"] == .number(24_000)

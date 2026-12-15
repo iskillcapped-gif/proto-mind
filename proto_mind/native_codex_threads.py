@@ -30,7 +30,7 @@ LEGACY_FIELDS = frozenset({"conversation_id", "thread_id", "workspace", "created
 MODE_FIELDS = LEGACY_FIELDS | {"instruction_mode"}
 FIELDS = MODE_FIELDS | {"instruction_contract_hash"}
 WORKSPACE_FIELDS = frozenset({"path", "device", "inode"})
-MODES = frozenset({"chat", "full_access"})
+MODES = frozenset({"chat", "full_access", "project"})
 LEGACY_MODE = "legacy_unknown"
 UNKNOWN_INSTRUCTION_CONTRACT = "legacy_unknown"
 
@@ -241,7 +241,7 @@ class CodexThreadStore:
             raise CodexThreadStoreError("Invalid Codex thread access mode.")
         if instruction_contracts is not None:
             if (not isinstance(instruction_contracts, dict)
-                    or set(instruction_contracts) != MODES):
+                    or set(instruction_contracts) not in (MODES, MODES - {"project"})):
                 raise CodexThreadStoreError("Invalid current instruction contracts.")
             instruction_contracts = {
                 key: _contract_hash(value) for key, value in instruction_contracts.items()
@@ -261,7 +261,7 @@ class CodexThreadStore:
         stale_modes = sorted(
             row["instruction_mode"] for row in mode_rows
             if instruction_contracts is not None
-            and row["instruction_contract_hash"] != instruction_contracts[row["instruction_mode"]]
+            and row["instruction_contract_hash"] != instruction_contracts.get(row["instruction_mode"])
         )
         refresh_required = selected is not None and selected["instruction_mode"] in stale_modes
         linked = selected is not None and not refresh_required

@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from proto_mind.native_project_memory import NativeProjectMemory
+from proto_mind.project_recall_search import HYBRID
 from proto_mind.native_project_recall import ProjectRecall
 from proto_mind.native_work_sessions import workspace_identity
 
@@ -50,7 +51,7 @@ def evaluate(corpus: dict) -> dict:
         results = []
         for case in corpus["cases"]:
             auto = ProjectRecall(root, state, conversation=conversation, workspace=workspace_identity(workspace),
-                                 text=case["query"], mode="chat")
+                                 text=case["query"], mode="chat", algorithm=HYBRID)
             manual = memory.listing(query=case["query"])
             expected = set(case["expected"])
             for mode, items in (("automatic", auto.notes), ("library", manual["items"])):
@@ -72,5 +73,5 @@ def evaluate(corpus: dict) -> dict:
                            "precision": round(tp / (tp + fp), 4) if tp + fp else 1.0,
                            "recall": round(tp / (tp + fn), 4) if tp + fn else 1.0,
                            "false_positive": fp, "false_negative": fn}
-        return {"modes": modes, "state_byte_stable": True, "results": results,
+        return {"algorithm": HYBRID, "modes": modes, "state_byte_stable": True, "results": results,
                 "scope": "Synthetic local selection only; no provider generation or general semantic-quality claim."}

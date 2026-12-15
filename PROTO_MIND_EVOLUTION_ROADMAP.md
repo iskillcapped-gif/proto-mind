@@ -1,6 +1,31 @@
 # Proto-Mind: Current Direction
 
-Updated 2026-12-11. Native **0.75.12 (142)** uses Claude Code 2.1.294. The developer Mac and new portable builds use Codex CLI 0.177.1. The published 0.75.12 installer contains Codex CLI 0.169.0. iOS **0.1.0 preview**.
+## Voice commands — December 16
+
+Development build **0.81.3** adds a per-profile command model to GPT Live 1 on
+both desktops. Choose Sol, Astra or either Luna version under Settings → Voice. The choice
+affects the next call and leaves the task model and permissions in place.
+System speech continues to use the chat directly.
+
+## Chat progress — December 16
+
+The macOS **0.81.2 (153)** follow-up restores the arrow over buttons when leaving the editor, including the compact two-row composer.
+
+The **0.81.1 (152)** development build keeps [mid-task corrections](native/TASKS.md)
+in chronological order with public work updates. Both desktop apps use short
+captions for recognized actions and preserve the existing delivery records.
+
+## Project memory and experience — December 15
+
+The **0.81.0 (151)** development build adds [two learning modes](native/LEARNING.md),
+local multilingual retrieval and shared project experience across providers. Users can
+inspect the evidence for a suggestion, mark it outdated or restore it. Existing project
+note history and per-chat controls remain available. Check real project recall against
+the [fixed scenarios](evals/project_recall/) as the matching rules evolve.
+
+## Earlier milestones
+
+As of 2026-12-11, Native **0.75.12 (142)** uses Claude Code 2.1.294. The developer Mac and new portable builds use Codex CLI 0.177.1. The published 0.75.12 installer contains Codex CLI 0.169.0. iOS **0.1.0 preview**.
 
 The Claude subscription experiment now has a local integration through the official Agent SDK and unmodified Claude Code login. [Setup and scope](CLAUDE_CONNECTION.md). The operator has connected Pro; read-only live checks confirmed the account's model catalog and subscription quotas. Native 0.73.1 added exact model versions and separate Codex/Claude limits; 0.74.0 fixes the independently checked review findings, including durable Claude sessions, memory replacement, Native intent routing and stateful MCP. 0.74.2 keeps per-turn memory current in resumed Claude sessions, continues interrupted ones and keeps failed requests visible to models. Core updates after it show each Claude turn's token use and narrow automatic memory labels and decisions; 0.74.3 marks messages that one task's model sends to another; 0.74.4 lets updates reach a running Claude turn and adds a restart-for-update button; 0.74.5 fixes interface-audit findings; 0.74.6 shows what Claude does during a turn; 0.74.7 keeps macOS permissions across updates; 0.74.9 gives Claude computer use; 0.74.10 makes its clicks reach the captured app and shows Claude Code compaction; 0.74.11–0.74.15 keep long chats scrolling smoothly while tasks run; 0.74.16 aligns computer use with Anthropic's toolset. Additional review ideas, particularly cross-provider context transfer, are deferred at the operator's request. Real disposable-project tasks remain the next acceptance step; metadata checks do not establish model quality.
 

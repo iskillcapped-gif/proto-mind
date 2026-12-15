@@ -81,7 +81,8 @@ def source_inventory(root: Path) -> list[Path]:
         allowed = (path.parent in {PurePosixPath("proto_mind"), PurePosixPath("proto_mind/reasoners")}
                    and path.suffix == ".py") or (
             path.parent == PurePosixPath("proto_mind/persona") and path.suffix == ".json") or raw in {
-                "proto_mind/starter_skills.json", "proto_mind/voice_samples.json", "scripts/native_github_cli.py"}
+                "proto_mind/starter_skills.json", "proto_mind/voice_samples.json",
+                "proto_mind/recall_vectors.bin", "proto_mind/recall_vectors.LICENSE", "scripts/native_github_cli.py"}
         if allowed:
             source = root / raw
             if source.is_symlink() or not source.is_file():
@@ -149,6 +150,8 @@ def smoke_runtime(app: Path) -> None:
                if key in {"PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "USER", "SHELL"}}
         env.update(PYTHONPATH=str(resources / "core"), PYTHONDONTWRITEBYTECODE="1", PYTHONNOUSERSITE="1",
                    PROTO_MIND_CODEX_EXECUTABLE=str(executable))
+        run(python, "-c", "from proto_mind.recall_vectors import table; assert table() is not None",
+            env=env, cwd=resources / "core", timeout=30)
         response = run(python, "-u", "-m", "proto_mind.native_bridge", "--code-root", resources / "core",
             "--project-root", profile / "core", "--state-dir", profile / "native", env=env, cwd=resources / "core",
             input='{"id":"package-check","method":"bootstrap","params":{}}\n',
@@ -211,6 +214,7 @@ def package(root: Path, binaries: Path, output: Path, cache: Path, identity: str
         licenses = resources / "Licenses"
         licenses.mkdir()
         shutil.copy2(root / "LICENSE", licenses / "Proto-Mind-LICENSE.txt")
+        shutil.copy2(resources / "core/proto_mind/recall_vectors.LICENSE", licenses / "Blink-LICENSE.txt")
         shutil.copy2(root / "native/Distribution/SwiftTerm-LICENSE.txt", licenses / "SwiftTerm-LICENSE.txt")
         shutil.copy2(archives["codex_license"], licenses / "Codex-LICENSE.txt")
         shutil.copy2(archives["codex_notice"], licenses / "Codex-NOTICE.txt")

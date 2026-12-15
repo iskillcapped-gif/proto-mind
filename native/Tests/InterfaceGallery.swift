@@ -23,6 +23,7 @@ extension NativeChecks {
         app.error = nil
         await metadata.refresh(app: app)
         try await galleryMenus(app: app, selected: selected, file: file)
+        try await galleryTaskFlow(app: app, root: root, file: file)
         for english in [true, false] {
             L10n.language = english ? .english : .russian
             try await galleryRender(ShowMeStudioView(studio: app.showMe, app: app), size: NSSize(width: english ? 500 : 698, height: 676),
@@ -428,7 +429,7 @@ extension NativeChecks {
         return (log, receipt)
     }
 
-    @MainActor private static func galleryRender<Content: View>(_ content: Content, size: NSSize, dark: Bool, to destination: URL,
+    @MainActor static func galleryRender<Content: View>(_ content: Content, size: NSSize, dark: Bool, to destination: URL,
                                                                prepare: ((NSView) async throws -> Void)? = nil) async throws {
         let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)

@@ -4,6 +4,47 @@ Decision date: 2026-08-31. This is post-contest work for the operator's personal
 
 For the current priority map, see [Current Direction](PROTO_MIND_EVOLUTION_ROADMAP.md). This file preserves release contracts and historical evidence; a limitation or proposal in an older section is scoped to that release.
 
+## Voice command model — Native 0.81.3 (154), local development
+
+- Settings → Voice → GPT Live 1 → API usage now offers GPT-6.2 Sol, GPT-6.3 Astra, GPT-6 Luna and GPT-5.6 Luna for voice commands. The selected model and its standard input and output rates appear together.
+- Profiles without a saved choice retain GPT-5.6 Luna. The setting takes effect on the next call. Live speech, command processing and the model that runs a task are separate choices. Mac voice and voice samples do not use the command model.
+- Rejection of a command model ends the call with a settings hint. The app does not resubmit the command to a different model. Offline tests exercise the session payload, isolated profile preferences and rejection paths. Live availability depends on the API project.
+
+## Button cursors — Native 0.81.2 (153), local development
+
+- The composer uses the text cursor over the editor and an arrow over its controls and spacing. Shared button styles also restore the arrow on hover.
+- Slow passes from the editor into the toolbar could leave the I-beam over a highlighted button in 0.81.1. The interactive cursor check follows these transitions in a floating workspace and a two-row side chat.
+
+## Chat progress — Native 0.81.1 (152), local development
+
+- Added an AppKit cursor region behind the composer toolbar. See 0.81.2 for the follow-up.
+- Corrections keep their send time and position between public actions. Receipts and attachments still belong to the original turn. Historical corrections without position metadata stay with the original message.
+- Live captions identify recognized operations such as reading a source file, comparing a Git diff or running tests. Unknown actions keep a generic label. Codex and Claude get a per-turn request to report specific public milestones.
+
+## Project memory and experience — Native 0.81.0 (151), local development
+
+- [Settings → Memory](native/LEARNING.md) offers Review first and Automatic for future messages. New profiles start with Review first. Each running turn retains its original mode, scope and switches.
+- The project library records direct statements, repair lessons, evidence and advisory procedures. Show Me waits for a reviewed patch to be applied. Votes, retirement and restore affect future recall.
+- Local hybrid search combines words, identifiers, multilingual vectors and feedback. Codex, Claude, API and Ollama can use the same selected context in a project. Existing manual records retain their provenance.
+- Tests use disposable profiles, provider fixtures, real local Git patches and two fixed [recall corpora](evals/project_recall/). These verify selection and delivery to the provider boundary. Actual responses depend on the model.
+
+## Tasks and context — Native 0.80.0 (150), local development
+
+- [Task controls](native/TASKS.md) live with the originating chat in main and companion windows. The Python bridge discovers installed Codex App Server capabilities. Optional requests run on explicit action. PM owns one text queue per conversation across providers.
+- Codex messages link to a local work session, exact provider turn, account proof, project and access mode. Branches use that turn as a cutoff. The Git option creates a new checkout at current HEAD. Recovery reads the final text of a completed turn, retains the interruption record and never resubmits.
+- Temporary model and effort changes affect subsequent steps in the current Codex turn. Separate questions stay outside the main transcript. A context meter, manual compaction, soft goal budgets, local process statistics and a separate read-only Git review support long tasks.
+- Project access uses a live grant, native workspace-write sandbox and one-time approvals for compatible requests. It enables no PM desktop controls. Delegated agent input to Codex is typed as tool output. A busy recipient cannot accept it as an operator correction.
+- Open text previews watch for local edits. Compare and reload preserve unsaved drafts until the operator chooses to replace them. Project search supports short patterns across nested folders.
+- macOS and Windows share the protocol. Qt offscreen and loopback checks on macOS do not certify Windows isolation, packaging or desktop behavior. See [Windows checks](windows/TESTING.md).
+
+## In-chat task preview — Native 0.79.2 (149), local development
+
+- Main and companion chats show the latest observation above the composer. Click to enlarge or collapse to a single line. Browser previews link to the exact tab. New agent tabs on Mac open in the background.
+- An action can supply a target ring when the tool provides a position. An accessibility index alone never implies coordinates. Browser reinspection can keep a recent mark on the same document and viewport.
+- The preview reuses computer observations and requests a local snapshot of the browser viewport after a tool action. It adds no model requests or continuous desktop recording. Existing tool permissions and provider handling still apply.
+- Stop, completion, revoked access and 45 seconds without a new observation clear the transient display. No frames or markers are added to transcripts, receipts or work logs.
+- Windows uses the same interaction in its Qt client, with Chromium and the existing screen permission controls. Public downloads remain on the previously published build.
+
 ## Voice in the cube — Native 0.79.1 (148)
 
 - An active call borrows the cube when minimized. Restore, mute and end remain accessible while folded. A temporary orb in normal mode leaves the main workspace untouched. A connection failure brings the panel back.

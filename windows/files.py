@@ -14,7 +14,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QListWidget,
-    QListWidgetItem,
     QPlainTextEdit,
     QSizePolicy,
     QSplitter,
@@ -27,7 +26,6 @@ from proto_mind.native_images import MAX_IMAGES, MAX_TOTAL_IMAGE_BYTES
 from proto_mind.native_workspace import MAX_CONTEXT_FILE_CHARS, MAX_CONTEXT_FILES
 from windows.chat import Readable
 from windows.design import (
-    BLUE,
     MINT,
     SOFT,
     Elide,
@@ -40,6 +38,7 @@ from windows.design import (
     text,
 )
 from windows.language import t
+from windows.file_updates import FileUpdates
 
 IMAGE = {".jpg", ".jpeg", ".png"}
 OFFICE = {".docx", ".xlsx", ".pptx"}
@@ -340,7 +339,8 @@ class FilePage(QWidget):
         l.addWidget(self.split, 1)
         self.list_body, top = panel(gap=5)
         self.filter = QLineEdit()
-        self.filter.setPlaceholderText(t("Filter files…", "Фильтр файлов…"))
+        self.filter.setMaxLength(160)
+        self.filter.setPlaceholderText(t("Search this folder and below…", "Поиск по папке и вложенным…"))
         self.filter.setObjectName("filter")
         self.filter.setClearButtonEnabled(True)
         self.filter.textChanged.connect(self.filter_items)
@@ -373,6 +373,7 @@ class FilePage(QWidget):
             size=26,
             color=MINT,
         )
+        self.updates = FileUpdates(self, preview_bar)
         preview_bar.addWidget(self.attach_button)
         self.wide_button = button("expand", t("Expand preview", "Развернуть просмотр"), self.wide, size=26)
         preview_bar.addWidget(self.wide_button)
@@ -421,9 +422,7 @@ class FilePage(QWidget):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.root / self.dir)))
 
     def filter_items(self, q):
-        for n in range(self.listing.count()):
-            it = self.listing.item(n)
-            it.setHidden(q.casefold() not in it.text().casefold())
+        self.updates.filter(q)
 
     def up(self):
         self.dir = str(PurePosixPath(self.dir).parent)
@@ -435,9 +434,9 @@ class FilePage(QWidget):
         self.load(None)
 
     def load(self, selection):
-        self.ticket += 1
-        token = self.ticket
         self.close_preview()
+        self.updates.reset()
+        token = self.ticket
         self.listing.clear()
         self.filter.clear()
         self.back.setEnabled(bool(self.dir))
@@ -450,18 +449,9 @@ class FilePage(QWidget):
             if error:
                 self.status.setText(error["message"])
                 return
-            for row in data["entries"]:
-                suffix = Path(row["name"]).suffix.lower()
-                glyph = "folder" if row["directory"] else "image" if suffix in IMAGE else "file"
-                item = QListWidgetItem(icon(glyph, BLUE if row["directory"] else SOFT, 16), " " + row["name"])
-                item.setData(Qt.UserRole, row)
-                item.setToolTip(row["path"])
-                self.listing.addItem(item)
-            count = len(data["entries"])
-            self.status.setText(
-                t(f"{count} visible items", f"Показано {count}")
-                + (t("   ·   Partial list", "   ·   Неполный список") if data.get("partial") else "")
-            )
+            self.updates.entries = data["entries"]
+            self.updates.partial = data.get("partial",False)
+            self.filter_items(self.filter.text())
             if selection:
                 self.open_file(selection)
 
@@ -476,6 +466,7 @@ class FilePage(QWidget):
             self.open_file(row["path"])
 
     def open_file(self, value):
+        self.updates.forget()
         self.ticket += 1
         token = self.ticket
         self.preview_data = None
@@ -507,6 +498,7 @@ class FilePage(QWidget):
             elif "content" in data:
                 self.plain.setPlainText(describe(data))
             else:
+                self.updates.watch()
                 if value.lower().endswith(".md"):
                     self.markdown.present(data["preview"])
                     self.stack.setCurrentWidget(self.markdown)
@@ -584,6 +576,9 @@ class FilePage(QWidget):
             )
 
     def close_preview(self):
+        self.updates.forget()
+        self.preview_data = None
+        self.ticket += 1
         self.preview_box.hide()
         self.list_body.show()
         self.selection = ""

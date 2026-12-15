@@ -65,6 +65,12 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     var memorySuggestions: JSONValue? = nil
     var memorySuggestionSourceID: UUID? = nil
     var turnReference: JSONValue? = nil
+    var learningOffer: Bool? = nil
+    var codexLink: CodexTurnLink? = nil
+    var codexUsage: JSONValue? = nil
+    var codexCompacted: Bool? = nil
+    var codexApplied: String? = nil
+    var recovered: Bool? = nil
     var taskUpdates: [TaskUpdate]? = nil
     /// When the usage limit that stopped this turn renews, as Claude Code announced it.
     var limitResetsAt: Date? = nil
@@ -96,6 +102,9 @@ struct Conversation: Codable, Identifiable, Equatable {
     var apiConnectionID: UUID?
     var codexAccountID: UUID?
     var codexSessionResetPending: Bool?
+    var pendingBranch: ChatBranch?
+    var sessionGoal: ChatGoal?
+    var nextTasks: [NextTask] = []
     var reasoningEffort = ""
     var autoSkillsEnabled = true
     var autoProjectRecallEnabled = true
@@ -113,6 +122,7 @@ struct Conversation: Codable, Identifiable, Equatable {
     init() {}
 
     enum CodingKeys: String, CodingKey {
+        case pendingBranch, sessionGoal, nextTasks
         case apiWorkspaceGeneration, workspaceParentID, workspaceContinuation, workspaceQuestions, apiWorkspaceToolsEnabled, apiConnectionID, codexAccountID, codexSessionResetPending
         case id, title, createdAt, updatedAt, messages, provider, model, reasoningEffort, autoSkillsEnabled, autoProjectRecallEnabled, memorySuggestionsEnabled, archived, draft, workspacePath, pendingFiles, pendingImages, pendingPDFs, pendingCriteria, draftContinuation, dismissedWorkSessionWarnings
     }
@@ -139,6 +149,12 @@ struct Conversation: Codable, Identifiable, Equatable {
         apiConnectionID = try values.decodeIfPresent(UUID.self, forKey: .apiConnectionID)
         codexAccountID = try values.decodeIfPresent(UUID.self, forKey: .codexAccountID)
         codexSessionResetPending = try values.decodeIfPresent(Bool.self, forKey: .codexSessionResetPending)
+        pendingBranch = try values.decodeIfPresent(ChatBranch.self, forKey: .pendingBranch)
+        sessionGoal = try values.decodeIfPresent(ChatGoal.self, forKey: .sessionGoal)
+        nextTasks = try values.decodeIfPresent([NextTask].self, forKey: .nextTasks) ?? []
+        guard nextTasks.count <= NextTask.limit, Set(nextTasks.map(\.id)).count == nextTasks.count,
+              nextTasks.allSatisfy({ NextTask.valid($0.text) }), pendingBranch?.parent != id,
+              sessionGoal?.isValid != false else { throw NativeError.message("Invalid saved tasks or session goal.") }
         reasoningEffort = try values.decodeIfPresent(String.self, forKey: .reasoningEffort) ?? ""
         autoSkillsEnabled = try values.decodeIfPresent(Bool.self, forKey: .autoSkillsEnabled) ?? true
         autoProjectRecallEnabled = try values.decodeIfPresent(Bool.self, forKey: .autoProjectRecallEnabled) ?? true

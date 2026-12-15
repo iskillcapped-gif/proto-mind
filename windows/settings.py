@@ -53,7 +53,7 @@ class Settings(Sheet):
             ),
             ("voice", "audio", t("Voice", "Голос"), self.voice),
             ("windows", "cube", t("Windows", "Окна"), self.windows),
-            ("memory", "memory", t("Context", "Контекст"), self.memory),
+            ("memory", "memory", t("Memory", "Память"), self.memory),
             ("services", "link", t("Connections", "Подключения"), lambda: Services(host)),
             ("privacy", "shield", t("Privacy", "Приватность"), self.privacy),
             ("about", "info", t("About", "О программе"), self.about),
@@ -264,35 +264,11 @@ class Settings(Sheet):
 
     def memory(self):
         w, l = self.base()
-        self.section(
-            l,
-            t("Project context", "Контекст проекта"),
-            t(
-                "When enabled, selected project notes and skills may be sent to the provider with your message.",
-                "Если включить эти опции, ПМ может передать провайдеру подходящие заметки и навыки вместе с запросом.",
-            ),
-        )
-        self.toggle(l, "recall", t("Recall relevant project notes", "Подбирать заметки проекта"))
-        self.toggle(
-            l,
-            "memory_suggestions",
-            t(
-                "Suggest notes from my messages in Codex chats",
-                "Предлагать заметки из моих сообщений в чатах Codex",
-            ),
-        )
-        l.addWidget(
-            text(
-                t(
-                    "Recognizes explicit decisions locally. Only you can save them.",
-                    "ПМ выделит ваши решения локально. Каждое сохранение подтверждаете вы.",
-                ),
-                12,
-                SOFT,
-                wrap=True,
-            )
-        )
-        self.toggle(l, "skills", t("Suggest relevant skills automatically", "Подбирать навыки автоматически"))
+        from windows.learning import controls
+
+        controls(self, l)
+        l.addWidget(line())
+        self.section(l, t("Project context", "Контекст проекта"))
         self.toggle(
             l,
             "delegate_access",
@@ -302,7 +278,7 @@ class Settings(Sheet):
             ),
         )
         l.addWidget(line())
-        key = self.host.active_chat()
+        key = self.chat_key
         self.link(l, "memory", t("Review memory", "Открыть память"), lambda: self.host.memory(key, self))
         self.link(
             l,

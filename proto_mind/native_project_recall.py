@@ -1,4 +1,4 @@
-"""Read-only, bounded recall from explicitly saved notes in one exact workspace."""
+"""Bounded read-only recall from manual notes and scoped project experience."""
 from proto_mind.platform_files import absolute_local
 from copy import deepcopy
 import hashlib
@@ -9,11 +9,15 @@ from proto_mind.native_private_records import HASH, snapshot_hash
 from proto_mind.native_project_memory import NativeProjectMemory
 from proto_mind.native_workspace_key import same_workspace
 from proto_mind.project_recall_terms import content_terms as tokens
-from proto_mind.project_recall_search import ALGORITHM, rank_notes
+from proto_mind.project_recall_search import ALGORITHM, HYBRID, rank_notes
+from proto_mind.semantic_recall import for_turn as hybrid_rank
+from proto_mind.project_learning import MAX_RECALL_COUNT, ProjectLearning
+from proto_mind.recall_vectors import table
+from proto_mind.learning_candidates import PROVIDERS
 
 
 SCHEMA = "proto_mind.native_project_recall.v1"
-SUPPORTED_ALGORITHMS = {"local_content_token_overlap_v1", "local_content_terms_v2", ALGORITHM}
+SUPPORTED_ALGORITHMS = {"local_content_token_overlap_v1", "local_content_terms_v2", ALGORITHM, HYBRID}
 MAX_NOTES = 3
 MAX_CHARACTERS = 6000
 FIELDS = {"schema", "conversation_id", "workspace", "goal_sha256", "access_mode", "state", "algorithm",
@@ -29,9 +33,9 @@ def validate_project_recall(value, *, notes=None, record=None):
             or not isinstance(value["algorithm"], str) or value["algorithm"] not in SUPPORTED_ALGORITHMS
             or not isinstance(value["state"], str) or value["state"] not in {"selected", "no_match", "empty", "unavailable"}
             or not isinstance(value["conversation_id"], str) or str(UUID(value["conversation_id"])) != value["conversation_id"]
-            or not isinstance(value["access_mode"], str) or value["access_mode"] not in {"chat", "full_access"}
+            or not isinstance(value["access_mode"], str) or value["access_mode"] not in {"chat", "full_access", "project"}
             or not isinstance(value["goal_sha256"], str) or not HASH.fullmatch(value["goal_sha256"])
-            or any(type(value[key]) is not int or not 0 <= value[key] <= 200
+            or any(type(value[key]) is not int or not 0 <= value[key] <= (MAX_RECALL_COUNT if value["algorithm"] == HYBRID else 200)
                    for key in ("total_count", "active_count", "matching_count", "omitted_count"))
             or type(value["characters"]) is not int or not 0 <= value["characters"] <= MAX_CHARACTERS
             or not isinstance(value["selected_ids"], list) or len(value["selected_ids"]) > MAX_NOTES
@@ -54,7 +58,7 @@ def validate_project_recall(value, *, notes=None, record=None):
             or value["state"] == "empty" and value["active_count"] != 0
             or value["state"] == "no_match" and (not value["active_count"] or value["matching_count"])
             or value["state"] == "unavailable" and (value["source_snapshot_hash"] is not None or value["total_count"])
-            or value["state"] != "unavailable" and (workspace is None or not isinstance(value["source_snapshot_hash"], str)
+            or value["state"] != "unavailable" and (workspace is None and value["algorithm"] != HYBRID or not isinstance(value["source_snapshot_hash"], str)
                                                         or not HASH.fullmatch(value["source_snapshot_hash"]))):
         raise ValueError("Inconsistent automatic recall state/counts.")
     if notes is not None and ([row["id"] for row in notes] != value["selected_ids"]
@@ -63,16 +67,17 @@ def validate_project_recall(value, *, notes=None, record=None):
         raise ValueError("Recalled note provenance differs from the selection.")
     if record is not None and (value["conversation_id"] != record.get("conversation_id")
             or workspace != record.get("workspace") or value["access_mode"] != record.get("access_mode")
-            or value["goal_sha256"] != record.get("input_sha256") or record.get("provider") not in {"codex", "claude"}):
+            or value["goal_sha256"] != record.get("input_sha256") or record.get("provider") not in (PROVIDERS if value["algorithm"] == HYBRID else {"codex", "claude"})):
         raise ValueError("Recall belongs to another task, project or provider.")
 
 
 class ProjectRecall:
-    def __init__(self, root, state_dir, *, conversation, workspace, text, mode, algorithm=ALGORITHM):
-        if not isinstance(algorithm, str) or algorithm not in {"local_content_terms_v2", ALGORITHM}:
+    def __init__(self, root, state_dir, *, conversation, workspace, text, mode, algorithm=ALGORITHM, skills=True):
+        if not isinstance(algorithm, str) or algorithm not in {"local_content_terms_v2", ALGORITHM, HYBRID}:
             raise ValueError("Unsupported project recall algorithm.")
         self.root, self.workspace = root, deepcopy(workspace)
         self.memory = NativeProjectMemory(root, state_dir, conversation, workspace) if workspace is not None else None
+        self.learning = ProjectLearning(root, state_dir, conversation, workspace) if algorithm == HYBRID else None
         self.notes = []
         self.report = {"schema": SCHEMA, "conversation_id": str(UUID(conversation)), "workspace": deepcopy(workspace),
                        "goal_sha256": hashlib.sha256(text.encode()).hexdigest(), "access_mode": mode,
@@ -80,10 +85,21 @@ class ProjectRecall:
                        "total_count": 0, "active_count": 0, "matching_count": 0, "selected_ids": [], "characters": 0,
                        "omitted_count": 0, "reason": "Select a project folder to recall its explicitly saved notes.",
                        "read_only": True, "model_call_performed": False, "permission_granted": False, "automatic_learning": False}
-        if self.memory is None:
+        if self.memory is None and not self.learning:
             return
         if injection_state(root)["enabled"] is not False:
             self.report["reason"] = "Project recall is unavailable while disabled Context Injection cannot be verified. Settings were not changed."
+            return
+        if self.learning:
+            try:
+                self.learning.read()
+            except (OSError, ValueError):
+                self.report["reason"] = "The local memory or project identity needs review. No notes were attached."
+                return
+            records = list(self.learning.rows.values())
+            active = self.learning.active(skills)
+            ranked = hybrid_rank(active, text)
+            self._finish(records, active, ranked, {}, self.learning.selection_hash)
             return
         all_records, records, replaced, issues = self.memory._read()
         if issues:
@@ -99,14 +115,18 @@ class ProjectRecall:
             matches = [(len(query & tokens(row["body"]["content"])), row["saved_at"], row["id"], row)
                        for row in active]
             ranked = [row for overlap, _, _, row in sorted(matches, reverse=True) if overlap]
+        self._finish(records, active, ranked, replaced, snapshot_hash(all_records))
+
+    def _finish(self, records, active, ranked, replaced, snapshot):
+        workspace, algorithm = self.workspace, self.report["algorithm"]
         characters = 0
         for row in ranked:
             size = len(row["body"]["content"]) + len(row["body"]["basis"])
             if len(self.notes) < MAX_NOTES and characters + size <= MAX_CHARACTERS:
-                self.notes.append({**self.memory._item(row, replaced), "workspace": deepcopy(workspace)})
+                self.notes.append({**NativeProjectMemory._item(row, replaced), "workspace": deepcopy(workspace)})
                 characters += size
         state = "selected" if self.notes else "no_match" if active else "empty"
-        self.report.update(state=state, source_snapshot_hash=snapshot_hash(all_records), total_count=len(records), active_count=len(active),
+        self.report.update(state=state, source_snapshot_hash=snapshot, total_count=len(records), active_count=len(active),
                            matching_count=len(ranked), selected_ids=[row["id"] for row in self.notes], characters=characters,
                            omitted_count=len(ranked) - len(self.notes), reason={
                                "selected": ("Current notes matched content terms and explicit file, service or environment qualifiers. Redundant single-word matches were omitted; local lexical selection, not factual verification."
@@ -114,11 +134,18 @@ class ProjectRecall:
                                "no_match": "No informative content-term match, including supported word forms and aliases. No note was added.",
                                "empty": "No active notes for this exact project. No store was initialized or old memory migrated.",
                            }[state])
+        if self.learning:
+            self.report["reason"] = ("Local vectors and content terms" if table() else "Local content terms only (vector table unavailable)") + (
+                f" · {len(self.notes)} active matches selected. Check applicability against current evidence.")
         self.revalidate()
         validate_project_recall(self.report)
 
     def revalidate(self):
         if self.report["state"] == "unavailable":
+            return
+        if self.learning:
+            if self.learning.read().selection_hash != self.report["source_snapshot_hash"]:
+                raise ValueError("Project experience changed before sending. Reopen the preview.")
             return
         all_records, _, _, issues = self.memory._read()
         if (issues or snapshot_hash(all_records) != self.report["source_snapshot_hash"]

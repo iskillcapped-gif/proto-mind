@@ -33,6 +33,8 @@ EXTRAS = (
     "assets/proto_mind_native_icon.png",
     "proto_mind/persona/brother-0.1.0.json",
     "proto_mind/starter_skills.json",
+    "proto_mind/recall_vectors.bin",
+    "proto_mind/recall_vectors.LICENSE",
     "proto_mind/voice_samples.json",
 )
 

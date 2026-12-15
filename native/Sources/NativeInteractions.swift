@@ -38,6 +38,7 @@ private struct NativeHoverFeedback: ViewModifier {
             .onHover { next in
                 if hovered != next { hovered = next }
             }
+            .nativeButtonPointer()
             .animation(animation, value: state)
     }
 }
@@ -62,6 +63,22 @@ extension ButtonStyle where Self == NativeHoverButtonStyle {
 }
 
 extension View {
+    /// AppKit can send the last cursorUpdate while still inside the editor. On re-entry
+    /// SwiftUI may also consider its default pointer unchanged. Use the actual hover
+    /// region, without changing state, pushing a cursor stack or overriding drags.
+    func nativeButtonPointer() -> some View {
+        onContinuousHover { phase in
+            guard case .active = phase, NSCursor.current != .arrow, NSEvent.pressedMouseButtons == 0 else { return }
+            NSCursor.arrow.set()
+        }
+    }
+
+    @ViewBuilder
+    func nativeEditorPointer() -> some View {
+        if #available(macOS 15, *) { pointerStyle(.horizontalText) }
+        else { self }
+    }
+
     func nativeHoverSurface() -> some View { modifier(NativeHoverFeedback()) }
 }
 
@@ -89,6 +106,7 @@ private struct NativeTextButtonLabel<Label: View>: View {
             .foregroundStyle(enabled && hovered ? hover : color)
             .opacity(pressed ? 0.75 : 1)
             .contentShape(Rectangle())
+            .nativeButtonPointer()
             .onHover { next in if hovered != next { hovered = next } }
     }
 }

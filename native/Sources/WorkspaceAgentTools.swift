@@ -36,6 +36,7 @@ extension AppModel {
     static func delegatedTaskBody(_ text: String) -> String { delegatedTaskOrigin(text)?.body ?? text }
 
     func stopWorkspaceTools(for state: ConversationExecution) {
+        state.preview.clear()
         state.showMeTurn?.closeTools()
         state.workspaceToolsAllowed = false
         for task in state.inputCalls.values { task.cancel() }
@@ -162,6 +163,7 @@ extension AppModel {
             let (capture, mapping) = try await computerUse.capture(app: state.computerCapture?.app)
             _ = try requireWorkspaceTurn(state, request)
             state.computerCapture = mapping
+            state.preview.computerCapture(capture, mapping: mapping)
             if case .object(let image) = capture { fields.merge(image) { $1 } }
         } catch {
             fields["capture_error"] = .string(error.localizedDescription)
@@ -247,6 +249,11 @@ extension AppModel {
             for other in executions.values where other !== state && other.running && other.computerCapture != nil {
                 other.computerCapture = nil
                 other.needsFreshCapture = true
+                if case .computer = other.preview.item?.source { other.preview.clear() }
+            }
+            let observe: (ComputerUseController.Step, CGPoint?) -> Void = { [weak state] step, location in
+                guard let state, state.running, state.workspaceToolsAllowed, state.requestID == request else { return }
+                state.preview.step(step, at: location, mapping: state.computerCapture)
             }
             switch name {
             case "pm_screen_zoom":
@@ -255,19 +262,21 @@ extension AppModel {
                 }
                 let result = try await computerUse.zoom(args["region"].items.map(\.integer), of: capture)
                 _ = try requireWorkspaceTurn(state, request)
+                state.preview.computerCapture(result, mapping: capture, zoom: true)
                 return result
             case "pm_screen_capture":
                 let (result, mapping) = try await computerUse.capture(app: args["app"].isNull ? nil : args["app"].text)
                 _ = try requireWorkspaceTurn(state, request)
                 state.computerCapture = mapping
                 state.needsFreshCapture = false
+                state.preview.computerCapture(result, mapping: mapping)
                 return result
             case "pm_computer_action":
-                let result = try await computerUse.perform(args, capture: state.computerCapture)
+                let result = try await computerUse.perform(args, capture: state.computerCapture, observe: observe)
                 return args["capture"].flag ? await capturingAfter(result, state: state, request: request) : result
             default:
                 let steps = try ComputerUseController.plan(batch: args["steps"].items, capture: state.computerCapture)
-                let outcome = try await computerUse.run(steps, capture: state.computerCapture)
+                let outcome = try await computerUse.run(steps, capture: state.computerCapture, observe: observe)
                 var result: [String: JSONValue] = ["done": .array(outcome.results)]
                 if let failure = outcome.failure {
                     result["failed"] = .object(["step": .number(Double(outcome.results.count + 1)), "error": .string(failure)])
@@ -300,7 +309,7 @@ extension AppModel {
             let id = try workspaceTarget(args, source: source.id, allowSelf: false)
             let delegatedToken = try await prepareWorkspaceDelegation(source: source, target: id, state: state, request: request)
             do {
-                return try await sendExternalTaskMessage(Self.delegatedTaskMessage(args["text"].text, from: source), id: id, authorized: { [weak self, weak state] in
+                return try await sendExternalTaskMessage(Self.delegatedTaskMessage(args["text"].text, from: source), id: id, delegatedBy: source.provider + " · " + source.model, authorized: { [weak self, weak state] in
                     guard let self, let state else { return false }
                     return (try? self.requireWorkspaceTurn(state, request)) != nil
                 }, finished: { [weak self] _ in if let delegatedToken { self?.releaseWorkspaceDelegation(id: id, token: delegatedToken) } })
@@ -377,12 +386,8 @@ extension AppModel {
             return .object(["pages": .array(browserPages.map { .object(["browser_id": .string($0.browser.id.uuidString), "url": .string($0.browser.currentURL?.absoluteString ?? ""), "title": .string($0.browser.title)]) })])
         case "pm_browser_open":
             let url = try NativeBrowserURL.parse(args["url"].text)
-            let browser = NativeBrowserTab()
-            guard panel.open(.browser(browser)) != nil else { throw NativeError.message("Close a panel tab first.") }
-            let owner = state.conversationID
-            browser.bookmarkChatID = owner
-            browser.openTab = { [weak panel] url in panel?.openBrowser(url, bookmarkChat: owner) }
-            browser.navigate(url.absoluteString)
+            let browser = try panel.openAgentBrowser(url, owner: state.conversationID)
+            watchPage(browser, action: .open, state: state, request: request)
             return .object(["browser_id": .string(browser.id.uuidString), "status": .string("loading"), "url": .string(url.absoluteString)])
         case "pm_browser_inspect", "pm_browser_action", "pm_browser_navigate", "pm_browser_screenshot":
             guard let id = UUID(uuidString: args["browser_id"].text),
@@ -391,11 +396,24 @@ extension AppModel {
                 guard browser.messenger == nil else { throw NativeError.message("Use a browser tab; this is a messenger connection.") }
                 let url = try NativeBrowserURL.parse(args["url"].text)
                 browser.navigate(url.absoluteString)
+                watchPage(browser, action: .open, state: state, request: request)
                 return .object(["status": .string("loading"), "url": .string(url.absoluteString)])
             }
-            if name == "pm_browser_inspect" { return try await browser.agentInspect() }
-            if name == "pm_browser_screenshot" { return try await browser.agentScreenshot() }
-            return try await browser.agentAction(args)
+            if name == "pm_browser_inspect" || name == "pm_browser_screenshot" {
+                let result = name == "pm_browser_inspect" ? try await browser.agentInspect() : try await browser.agentScreenshot()
+                watchPage(browser, action: .inspect, state: state, request: request)
+                return result
+            }
+            let revision = browser.navigationRevision
+            let bounds = browser.webView.bounds
+            let url = browser.webView.url
+            var location: CGPoint?
+            let result = try await browser.agentAction(args) { location = $0 }
+            let action: ActionPreview.Action = args["action"].text == "fill" ? .type : args["action"].text == "select" ? .select : .click
+            let hit = location.map { ActionPreview.BrowserHit(action: action, marker: $0, revision: revision,
+                                                              urlHash: url?.hashValue, bounds: bounds) }
+            watchPage(browser, action: action, state: state, request: request, target: browser.webView.url == url ? hit : nil)
+            return result
         default: throw NativeError.message("Unknown PM workspace tool.")
         }
     }
@@ -416,7 +434,7 @@ extension AppModel {
     private func prepareWorkspaceDelegation(source: Conversation, target: UUID, state: ConversationExecution, request: String) async throws -> String? {
         guard workspaceDelegationEnabled.contains(source.id), ["codex", "claude"].contains(source.provider), !isRunning(target),
               let child = conversations.first(where: { $0.id == target && $0.workspaceParentID == source.id }),
-              !hasAgentAccessSelection(child) else { return nil }
+              accessMode(child) == "chat" else { return nil }
         _ = try requireWorkspaceTurn(state, request)
         let execution = execution(for: target)
         try await prepareConversationAccount(execution)

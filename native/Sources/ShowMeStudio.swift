@@ -395,6 +395,8 @@ extension ShowMeStudio {
                 }
                 if var item = review {
                     item.responseID = responseID
+                    item.learningRunID = app.conversations.first(where: { $0.id == item.taskID })?
+                        .messages.first(where: { $0.id == responseID })?.turnReference?["run_id"].text
                     item.replayHash = turn.replayHash
                     item.completed = turn.responseID != nil && turn.saved
                     review = item
@@ -463,6 +465,9 @@ extension ShowMeStudio {
         }
         var params = item.params
         params["reviewed_digest"] = diff["digest"]
+        if let runID = item.learningRunID {
+            params["learning_run"] = .object(["run_id": .string(runID), "conversation_id": .string(item.taskID.uuidString)])
+        }
         working = true; issue = nil
         operation = Task {
             defer { working = false }
@@ -470,6 +475,12 @@ extension ShowMeStudio {
                 let result = try await app.serviceClient.request("show_me_apply", params)
                 guard result["applied"].flag, result["digest"] == diff["digest"] else { throw ShowMeClip.invalid }
                 item.applied = true; review = item; diff = .null
+                if result["learning"]["state"].text == "review", let response = item.responseID {
+                    app.setLearningOffer(true, chat: item.taskID, message: response)
+                }
+                if result["learning"]["state"].text == "unavailable" {
+                    issue = L10n.pick("Изменения перенесены. Проверьте память проекта.", "Changes applied. Check the project memory.")
+                }
                 try item.save(state)
                 recent = ShowMeReview.recent(state)
             } catch {

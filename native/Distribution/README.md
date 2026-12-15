@@ -10,7 +10,7 @@ developer data paths and running developer app remain independent.
 On an Apple Silicon development Mac with Command Line Tools and Python 3.11+:
 
 ```sh
-bash scripts/build_portable_app.sh --output dist/portable-0.79.1
+bash scripts/build_portable_app.sh --output dist/portable-0.81.3
 ```
 
 Choose a new output directory each time; the builder refuses to overwrite a
@@ -20,7 +20,8 @@ previous release. It downloads only the pinned runtime/notice artifacts in
 bundle for runtime provenance and source hashes.
 
 The source allowlist includes root Python modules, `reasoners/`, Persona's
-immutable JSON kernel, the starter skill pack and the GitHub wrapper script.
+immutable JSON kernel, the starter skill pack, voice sample index, the local
+recall vector table and its license, and the GitHub wrapper script.
 It excludes private `data/`, histories, accounts, logs, exports, tests and the
 operator's untracked documents even if they exist in the checkout. Python's
 dependency notices come from the matching full standalone archive.
@@ -63,7 +64,7 @@ bash scripts/test_native.sh --portable-only
 python3 -m unittest proto_mind.tests.test_native_portable
 bash scripts/run_tests.sh
 bash scripts/test_native.sh
-python3 scripts/verify_portable_app.py 'dist/portable-0.79.1/Proto-Mind.app' --account-probe
+python3 scripts/verify_portable_app.py 'dist/portable-0.81.3/Proto-Mind.app' --account-probe
 ```
 
 Also move a packaged app to a path containing spaces and exercise first launch,

@@ -14,9 +14,13 @@ from uuid import uuid4
 MAX_BYTES = 512 * 1024
 MAX_RECORDS = 200
 PROJECT_RECORD_LIMIT = 2000  # Reserve space for note archive/restore history as well as the 200 notes.
-NAMESPACES = frozenset({"learning_history", "project_memory"})
+NAMESPACES = frozenset({"learning_history", "project_memory", "recollections", "repair_receipts"})
 SCHEMA = "proto_mind.native_private_record.v1"
 HASH = re.compile(r"[0-9a-f]{64}")
+
+
+class PrivateRecordConflict(ValueError):
+    """A competing writer was detected before we published any bytes."""
 
 
 def encoded(value) -> bytes:
@@ -46,7 +50,7 @@ class PrivateRecordStore:
             raise ValueError("Unknown fixed private namespace.")
         self.directory = state_dir / namespace
         self.namespace = namespace
-        self.record_limit = PROJECT_RECORD_LIMIT if namespace == "project_memory" else MAX_RECORDS
+        self.record_limit = {"project_memory": PROJECT_RECORD_LIMIT, "recollections": 4096}.get(namespace, MAX_RECORDS)
 
     @contextmanager
     def _directory(self, create=False):
@@ -122,7 +126,25 @@ class PrivateRecordStore:
     def scan(self, validate):
         try:
             with self._directory() as directory:
-                return self._scan(directory, validate)
+                if directory is None or self.namespace not in {"recollections", "repair_receipts"}:
+                    return self._scan(directory, validate)
+                # Avoid mistaking a concurrent writer's staging file for damage.
+                # A reader never creates or removes the persistent lock.
+                try:
+                    lock = os.open(".writer.lock", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+                except FileNotFoundError:
+                    return self._scan(directory, validate)
+                try:
+                    if not stat.S_ISREG(os.fstat(lock).st_mode):
+                        raise ValueError("Unsafe private reader lock.")
+                    fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                    return self._scan(directory, validate)
+                finally:
+                    os.close(lock)
+        except BlockingIOError as exc:
+            if self.namespace in {"recollections", "repair_receipts"}:
+                raise PrivateRecordConflict("Learning operation in progress.") from exc
+            return [], ["Private evidence directory is busy."]
         except (OSError, ValueError):
             return [], ["Private evidence directory is unavailable, unsafe or unreadable. No initialization/repair."]
 
@@ -147,17 +169,22 @@ class PrivateRecordStore:
             try:
                 if not stat.S_ISREG(os.fstat(lock).st_mode):
                     raise ValueError("Unsafe private writer lock.")
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError as exc:
+                    if self.namespace in {"recollections", "repair_receipts"}:
+                        raise PrivateRecordConflict("Another learning operation is writing.") from exc
+                    raise
                 rows, issues = self._scan(directory, validate)
                 if issues:
                     raise ValueError("Private storage needs inspection before saving: " + "; ".join(issues))
                 if require_fresh_snapshot and (expected_snapshot is None or snapshot_hash(rows) != expected_snapshot):
-                    raise ValueError("Private records changed after preview. Review the current state; nothing saved.")
+                    raise PrivateRecordConflict("Private records changed after preview. Review the current state; nothing saved.")
                 existing = next((row for row in rows if row["id"] == record["id"]), None)
                 if existing is not None:
                     return existing, False
                 if expected_snapshot is not None and snapshot_hash(rows) != expected_snapshot:
-                    raise ValueError("Private records changed after preview. Review the current state; nothing saved.")
+                    raise PrivateRecordConflict("Private records changed after preview. Review the current state; nothing saved.")
                 if len(rows) >= self.record_limit:
                     raise ValueError("Private record limit reached. No cleanup or overwrite.")
                 temporary = ".pending-" + uuid4().hex

@@ -178,6 +178,7 @@ class Browser(QWidget):
         self.service = service
         self.snapshot = ""
         self.last_url = ""
+        self.revision = 0
         self.loading = False
         self.allow_agent = False
         name = ("isolated-" + self.uid) if self.private else service if service in SITES else "web"
@@ -395,6 +396,7 @@ class Browser(QWidget):
         self.view.setUrl(QUrl(target))
 
     def starting(self):
+        self.revision += 1
         self.loading = True
         self.snapshot = ""
         self.progress.show()
@@ -530,6 +532,9 @@ class Browser(QWidget):
             self.revoke()
 
     def revoke(self):
+        for run in list(self.host.tasks.running.values()):
+            if run.preview and run.preview.source == self.uid:
+                self.host.tasks.show_preview(run, None)
         self.share = self.owner = self.snapshot = ""
         self.shared_state()
 

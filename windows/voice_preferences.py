@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 
-from PySide6.QtCore import QTimer, QUrl
+from PySide6.QtCore import QSignalBlocker, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QCheckBox, QComboBox, QLineEdit, QWidget
 
@@ -27,7 +27,7 @@ from windows.design import (
 )
 from windows.language import t
 from windows.language_packs import PACKS, install
-from windows.live import VOICES
+from windows.live import COMMAND_MODELS, VOICES, selected_command_model
 from windows.voice_preview import LivePreview
 
 
@@ -107,6 +107,20 @@ class VoicePreferences(QWidget):
         cloud.addWidget(self.demo_note)
         self.sample.changed.connect(self.sample_state)
         self.sample.failed.connect(self.demo_note.setText)
+        row = box(row=True, gap=8)
+        label = t("Command model", "Модель для команд")
+        row.addWidget(text(label, 14, TEXT, True))
+        self.commands = QComboBox()
+        self.commands.setAccessibleName(label)
+        for model_id, model in COMMAND_MODELS.items():
+            self.commands.addItem(model.title, model_id)
+        self.commands.setCurrentIndex(self.commands.findData(selected_command_model(self.store)))
+        self.commands.currentIndexChanged.connect(self.change_commands)
+        row.addWidget(self.commands, 1)
+        cloud.addLayout(row)
+        self.rate = text("", 12, SOFT, wrap=True)
+        self.show_rate()
+        cloud.addWidget(self.rate)
         self.key = QLineEdit()
         self.key.setEchoMode(QLineEdit.Password)
         self.key.setMaxLength(2048)
@@ -256,6 +270,27 @@ class VoicePreferences(QWidget):
         self.audition.setAccessibleName(hint)
         self.demo_note.setText(detail)
 
+    def show_rate(self):
+        model = COMMAND_MODELS[self.commands.currentData()]
+        self.rate.setText(
+            t(
+                f"Per 1M tokens · {model.input_price} input · {model.output_price} output. "
+                "Standard rates without caching (Dec 2026). Tasks keep their chat model.",
+                f"За 1 млн токенов · {model.input_price.replace('.', ',')} за ввод · "
+                f"{model.output_price.replace('.', ',')} за вывод. Тарифы без кэша за декабрь 2026. "
+                "Задачи выполняет модель чата.",
+            )
+        )
+
+    def change_commands(self, *_):
+        choice = self.commands.currentData()
+        if self.host.voice_active() or self.host.dictation or choice not in COMMAND_MODELS:
+            with QSignalBlocker(self.commands):
+                self.commands.setCurrentIndex(self.commands.findData(selected_command_model(self.store)))
+            return
+        self.store.set("voice.commandModel", choice)
+        self.show_rate()
+
     def change_live(self, *_):
         self.stop_samples()
         self.store.set("voice.live", self.speakers.currentData())
@@ -306,8 +341,8 @@ class VoicePreferences(QWidget):
         self.local_page.setVisible(not active)
         self.explain.setText(
             t(
-                "Live sends audio and requested task data to OpenAI. Voice and command processing use your API balance. Your subscription is separate.",
-                "Live передаёт звук и запрошенные данные задач в OpenAI. Голос и команды оплачиваются с баланса API отдельно от подписки.",
+                "Live sends audio and requested task data to OpenAI. Voice ($0.05 per minute) and commands are billed separately from ChatGPT. Changes apply on your next call.",
+                "Live передаёт звук и запрошенные данные задач в OpenAI. $0,05/мин и команды оплачиваются через API отдельно от подписки. Выбор действует со следующего звонка.",
             )
             if active
             else t(

@@ -71,10 +71,9 @@ final class ComputerInputQueue: ObservableObject {
     }
 }
 
-/// Screen capture, mouse and keyboard for Claude with Full Mac. Proto-Mind's own
-/// windows float above other apps in cube mode, keep focus and make covered apps
-/// stop redrawing, so they are hidden while the model operates other apps and
-/// return shortly after its last action or when the turn ends.
+/// Screen capture, mouse and keyboard for Claude with Full Mac. Keep the
+/// viewer available beside named windows. Hide PM when input could hit it
+/// or a desktop capture would include PM itself.
 @MainActor
 final class ComputerUseController {
     private var hidden = false
@@ -98,6 +97,9 @@ final class ComputerUseController {
         checkAccess = nil
         if (restoreOnRelease || Task.isCancelled) && lastRequest == ticket.request { restoreWindows() }
         else if lastRequest == ticket.request {
+            // Keep the task's viewer available between observations without
+            // stealing focus from the target or interrupting a held drag.
+            if heldMouse == nil { revealAfterInput() }
             restore = Task { @MainActor [weak self] in
                 do { try await Task.sleep(for: .seconds(10)) } catch { return }
                 self?.stop(request: ticket.request)
@@ -118,14 +120,33 @@ final class ComputerUseController {
         try checkAccess()
     }
 
-    private func beginAction() async throws {
+    private func beginAction(hide: Bool = true) async throws {
         try check()
-        if !hidden, !NSApp.isHidden {
+        if hide, !NSApp.isHidden {
             hidden = true
             NSApp.hide(nil)
             try await Task.sleep(for: .milliseconds(450))
             try check()
         }
+    }
+
+    private func revealAfterInput() {
+        guard hidden else { return }
+        hidden = false
+        if NSApp.isHidden { NSApp.unhideWithoutActivation() }
+    }
+
+    /// A named window capture excludes our app. Leave the chat available
+    /// beside it unless our own UI could intercept this particular input.
+    private func shouldHide(_ step: Step, capture: ComputerCapture?, pointer: CGPoint) -> Bool {
+        guard capture?.pid != nil else { return true }
+        if step.action == "wait" || step.action == "cursor_position" { return false }
+        if ["key", "type", "hold_key"].contains(step.action) { return NSApp.isActive }
+        if step.action == "drag" || step.action == "mouse_down" { return true }
+        let target = step.start ?? pointer
+        let hit = NSPoint(x: target.x, y: CGDisplayBounds(CGMainDisplayID()).height - target.y)
+        let number = NSWindow.windowNumber(at: hit, belowWindowWithWindowNumber: 0)
+        return NSApp.windows.contains { $0.isVisible && $0.windowNumber == number }
     }
 
     private func releaseMouse() {
@@ -141,9 +162,7 @@ final class ComputerUseController {
         lastRequest = nil
         restore?.cancel()
         restore = nil
-        guard hidden else { return }
-        hidden = false
-        NSApp.unhide(nil)
+        revealAfterInput()
     }
 
     // MARK: Screen
@@ -152,18 +171,20 @@ final class ComputerUseController {
         guard CGPreflightScreenCaptureAccess() else {
             throw NativeError.message("macOS has not allowed Proto-Mind Native to record the screen. Ask the user to enable it in System Settings → Privacy & Security → Screen & System Audio Recording and restart PM.")
         }
-        try await beginAction()
+        try await beginAction(hide: app?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false)
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("pm-screen-" + UUID().uuidString + ".png")
         defer { try? FileManager.default.removeItem(at: file) }
         var arguments = ["-x", "-t", "png"]
         let area: CGRect
         var pid: pid_t? = nil
         if let app = app?.trimmingCharacters(in: .whitespacesAndNewlines), !app.isEmpty {
-            guard let found = Self.frontWindow(of: app) else { throw NativeError.message("No visible window of \(app) was found.") }
+            guard let found = Self.frontWindow(of: app), found.pid != getpid() else { throw NativeError.message("No visible window of \(app) was found.") }
             // A window capture shows the window even where another app covers it, while
             // clicks reach whatever is on top. Bring the app forward so both agree.
             await Self.activate(found.pid)
-            let window = Self.frontWindow(of: app) ?? found
+            guard let window = Self.frontWindow(of: app), window.pid == found.pid else {
+                throw NativeError.message("The application changed during capture.")
+            }
             arguments += ["-o", "-l", String(window.id)]
             area = window.bounds
             pid = window.pid
@@ -239,6 +260,7 @@ final class ComputerUseController {
         for window in normalWindows() {
             guard let owner = window[kCGWindowOwnerName as String] as? String, owner.localizedCaseInsensitiveContains(app),
                   let number = window[kCGWindowNumber as String] as? Int, let pid = window[kCGWindowOwnerPID as String] as? Int,
+                  pid != Int(getpid()),
                   let values = window[kCGWindowBounds as String] as? NSDictionary,
                   let bounds = CGRect(dictionaryRepresentation: values), bounds.width > 40, bounds.height > 40 else { continue }
             return (CGWindowID(number), bounds, pid_t(pid))
@@ -381,21 +403,25 @@ final class ComputerUseController {
         return plan
     }
 
-    func perform(_ args: JSONValue, capture: ComputerCapture?) async throws -> JSONValue {
+    func perform(_ args: JSONValue, capture: ComputerCapture?, observe: ((Step, CGPoint?) -> Void)? = nil) async throws -> JSONValue {
         let step = try Self.plan(args, capture: capture)
-        let outcome = try await run([step], capture: capture)
+        let outcome = try await run([step], capture: capture, observe: observe)
         if let failure = outcome.failure { throw NativeError.message(failure) }
         return outcome.results[0]
     }
 
     /// Runs steps in order and stops at the first failure, like Anthropic's computer-use batch actions.
-    func run(_ steps: [Step], capture: ComputerCapture?) async throws -> (results: [JSONValue], failure: String?) {
+    func run(_ steps: [Step], capture: ComputerCapture?, observe: ((Step, CGPoint?) -> Void)? = nil) async throws -> (results: [JSONValue], failure: String?) {
         guard AXIsProcessTrusted() else {
             throw NativeError.message("macOS has not allowed Proto-Mind Native to control the computer. Ask the user to enable it in System Settings → Privacy & Security → Accessibility.")
         }
         return await runSteps(steps) { step in
-            try await beginAction()
-            return try await execute(step, capture: capture)
+            let pointer = CGEvent(source: nil)?.location ?? .zero
+            try await beginAction(hide: shouldHide(step, capture: capture, pointer: pointer))
+            let result = try await execute(step, capture: capture, pointer: pointer)
+            let usesPointer = !["type", "key", "hold_key", "wait"].contains(step.action)
+            observe?(step, usesPointer ? step.end ?? step.start ?? pointer : nil)
+            return result
         }
     }
 
@@ -412,8 +438,7 @@ final class ComputerUseController {
         return (results, nil)
     }
 
-    private func execute(_ step: Step, capture: ComputerCapture?) async throws -> JSONValue {
-        let pointer = CGEvent(source: nil)?.location ?? .zero
+    private func execute(_ step: Step, capture: ComputerCapture?, pointer: CGPoint) async throws -> JSONValue {
         let at = step.start ?? pointer
         var result: [String: JSONValue] = ["done": .string(step.action)]
         switch step.action {

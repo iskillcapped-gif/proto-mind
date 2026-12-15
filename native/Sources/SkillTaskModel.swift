@@ -22,7 +22,7 @@ final class SkillTaskModel: ObservableObject, Identifiable {
     var current: Bool { app.skillTask?.id == id && app.selectedID == scope.conversationID && app.selected?.workspacePath == scope.workspace }
     var locked: Bool { !current || app.busy || app.client.turnOutstanding || loading || app.selected?.archived != false }
     var ready: Bool { !locked && preview?.ready == true && formMatches(preview!.body) }
-    private var mode: String { app.fullAccessEnabled ? "full_access" : "chat" }
+    private var mode: String { app.selected.map { app.accessMode($0) } ?? "chat" }
     private func formMatches(_ body: JSONValue) -> Bool {
         body["goal"] == .string(goal.trimmingCharacters(in: .whitespacesAndNewlines)) &&
         body["success_criteria"]["items"].items.map({ $0["text"].text }) == (try? NativeTaskCriteria.parse(criteriaText)) &&
@@ -67,7 +67,7 @@ extension AppModel {
     var skillTaskMatchesDraft: Bool {
         guard let task = pendingSkillTask else { return true }
         return task.goal == composer.trimmingCharacters(in: .whitespacesAndNewlines) && task.criteria == selected?.pendingCriteria &&
-            task.body["provider"] == .string(selected?.provider ?? "") && task.body["access_mode"] == .string(fullAccessEnabled ? "full_access" : "chat")
+            task.body["provider"] == .string(selected?.provider ?? "") && task.body["access_mode"] == .string(selected.map { accessMode($0) } ?? "chat")
     }
     func openSkillTask(skillID: String) async {
         guard !busy, !client.turnOutstanding, let selected, !selected.archived, let workspace = selected.workspacePath else {

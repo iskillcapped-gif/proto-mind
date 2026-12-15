@@ -10,15 +10,15 @@ jump in a screen recording and checks the total. Try the same
 [eight-second clip](https://virencore.com/assets/show-me/seat-picker.mp4)
 in **+ → Show Me → Analyze clip**. [Walkthrough and privacy notes](native/SHOW_ME.md).
 
-## Download 0.79.1
+## Download 0.81.3
 
 | Platform | Package | First launch |
 | --- | --- | --- |
-| macOS 14+ · Apple Silicon | [Mac beta · DMG](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.79.1-beta/Proto-Mind-0.79.1-arm64-beta.dmg) | [Mac instructions](INSTALL_MACOS.md) · Ad-hoc signed, without Apple notarization |
-| Windows x64 | [Windows preview · EXE](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.79.1-beta/Proto-Mind-0.79.1-Windows-x64-Setup.exe) | [Windows instructions](windows/README.md) · [Первый запуск](windows/START_RU.md) · Unsigned |
+| macOS 14+ · Apple Silicon | [Mac beta · DMG](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.81.3-beta/Proto-Mind-0.81.3-arm64-beta.dmg) | [Mac instructions](INSTALL_MACOS.md) · Ad-hoc signed, without Apple notarization |
+| Windows x64 | [Windows preview · EXE](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.81.3-beta/Proto-Mind-0.81.3-Windows-x64-Setup.exe) | [Windows instructions](windows/README.md) · [Первый запуск](windows/START_RU.md) · Unsigned |
 
-[Checksums for both installers](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.79.1-beta/SHA256SUMS)
-· [Release notes](https://github.com/iskillcapped-gif/proto-mind/releases/tag/v0.79.1-beta)
+[Checksums for both installers](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.81.3-beta/SHA256SUMS)
+· [Release notes](https://github.com/iskillcapped-gif/proto-mind/releases/tag/v0.81.3-beta)
 
 Both packages include their own runtimes and use per-user profiles. The Windows
 preview works directly on your PC. Its automated checks run on Windows Server
@@ -35,7 +35,11 @@ development profile separate.
   accepts updates. “Stop” during playback interrupts the voice. Full access
   and API models default to manual send. Model usage still applies.
 - GPT Live 1 can find and manage PM tasks through a separate paid API
-  connection. Choose a speaker in **Settings → Voice**. Preview system voices
+  connection. In **Settings → Voice → GPT Live 1**, choose a speaker and
+  a **Command model** for the next call. GPT-6.2 Sol, GPT-6.3 Astra,
+  GPT-6 Luna and GPT-5.6 Luna have separate
+  [API rates](https://developers.openai.com/api/docs/pricing). The chat
+  keeps its own model, memory and access. Preview system voices
   and available OpenAI recordings for free. Other Live previews require a
   confirmed API request for a short greeting. Previewing never opens the
   microphone or sends chat content.
@@ -44,7 +48,30 @@ For current development guidance, see [`AGENTS.md`](AGENTS.md). The [current pri
 
 ## Native macOS Direction
 
-The current development workspace is **Native 0.79.1 / PM Remote 0.2.0 Preview**, built with SwiftUI/AppKit over the existing Python cognitive core. Models can work with PM projects, conversations, browser pages, documents and explicitly connected services. This development line is separate from the earlier submitted Build Week baseline.
+The current development workspace is **Native 0.81.3 / PM Remote 0.2.0 Preview**, built with SwiftUI/AppKit over the existing Python cognitive core. Models can work with PM projects, conversations, browser pages, documents and explicitly connected services. This development line is separate from the earlier submitted Build Week baseline.
+
+**[Project memory and experience](native/LEARNING.md)** in 0.81.0 lets you
+choose **Review first** or **Automatic** under Settings → Memory. A new chat
+can find a previous solution even when the wording and model have changed.
+Review its evidence, rate the suggestion or retire it. PM keeps learning
+local and sends selected items with a normal request when recall is on.
+The [evaluation examples](evals/project_recall/) cover Russian, Ukrainian and English.
+
+**[Tasks and context](native/TASKS.md)** in the development build lets you queue
+a second message, ask a separate question mid-task or switch compatible Codex
+models for the rest of a turn. Branch from a particular reply into a side
+window, optionally in a separate Git worktree. A missed final Codex answer
+can be checked against its exact saved turn without sending the prompt again.
+The queue works across providers. CLI features depend on your installation
+and account. The installers above still reflect the published release.
+
+**Task preview** appears above the message box while the assistant uses an approved
+computer tool or the built-in browser. Click a frame to enlarge it, collapse the
+card to a single line, or jump to the original browser tab. A ring marks a known
+target. Some actions provide only a label. Frames update with tool activity and
+can lag behind the window while the assistant thinks. The preview stays out of
+chat history and disappears on Stop, completion or 45 seconds of inactivity.
+Searches without a browser tab keep their existing text summary.
 
 **Window layouts** — switch projects and your window positions come back. Use
 the browser star to save a project bookmark, the speaker under a reply to hear
@@ -129,7 +156,7 @@ it for the selected model.
 
 **Computer use targeting (0.74.10):** Claude's clicks reach the app it captured even when another window lies over it, and the work log shows when Claude Code compacts a long conversation. [Release details](NATIVE_MACOS_ROADMAP.md#computer-use-targeting-and-compaction-rows--native-07410).
 
-**Claude computer use (0.74.9):** with Full Mac, Claude can see the screen and operate apps with the mouse and keyboard; PM hides its own windows while Claude works in other apps. [Release details](NATIVE_MACOS_ROADMAP.md#claude-computer-use--native-0749).
+**Claude computer use** lets Claude see the screen and operate apps with the mouse and keyboard under Full Mac access. PM briefly hides its windows for full-screen captures and when they could interfere with the action. [Release details](NATIVE_MACOS_ROADMAP.md#claude-computer-use--native-0749).
 
 **Relative changed files (0.74.8):** the changed-files summary shows paths relative to the task folder. [Release details](NATIVE_MACOS_ROADMAP.md#relative-changed-files--native-0748).
 

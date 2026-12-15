@@ -6,6 +6,7 @@ from proto_mind.project_recall_terms import content_terms
 from proto_mind.text_normalization import normalize_text
 
 ALGORITHM = "local_content_terms_v3"
+HYBRID = "local_hybrid_vectors_v4"
 TECHNOLOGIES = frozenset("redis postgresql sqlite python swift docker github typescript javascript selenium wayforpay mongodb mysql".split())
 ENVIRONMENTS = frozenset({"local", "production", "staging"})
 PATH_WORD = re.compile(r"(?<![\w@])(?:\.{0,2}/|/)?[\w.-]+(?:/[\w.-]+)*/?")
@@ -52,6 +53,6 @@ def rank_notes(records: list[dict], query: str) -> list[dict]:
 def requested_algorithm(params: dict) -> str:
     # No option means a pre-v3 Native client. Its old receipt format stays usable.
     value = params.get("project_recall_algorithm", "local_content_terms_v2")
-    if not isinstance(value, str) or value not in {"local_content_terms_v2", ALGORITHM}:
+    if not isinstance(value, str) or value not in {"local_content_terms_v2", ALGORITHM, HYBRID}:
         raise ValueError("Unknown project recall algorithm.")
     return value

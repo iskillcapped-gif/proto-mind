@@ -28,6 +28,12 @@ struct NativeChecks {
         }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("proto-native-checks-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
+        if let service = LaunchConfiguration.argument("--codex-loopback"),
+           let fixture = LaunchConfiguration.argument("--fixture"), let python = LaunchConfiguration.argument("--python") {
+            try await nativeCodexFlow(fixture: URL(fileURLWithPath: fixture), service: URL(fileURLWithPath: service),
+                                      python: URL(fileURLWithPath: python), root: root)
+            return
+        }
         if CommandLine.arguments.contains("--release-checks-only") {
             try await appUpdateDetection(root: root)
             return
@@ -41,6 +47,7 @@ struct NativeChecks {
         if let gallery = LaunchConfiguration.argument("--ui-gallery") {
             try await interfaceGallery(directory: URL(fileURLWithPath: gallery, isDirectory: true), root: root); return
         }
+        if CommandLine.arguments.contains("--composer-pointer-window") { try await composerPointerWindow(root: root); return }
         if CommandLine.arguments.contains("--link-pointer-window") { try await linkPointerWindow(); return }
         if let messages = LaunchConfiguration.argument("--perf-bench") {
             try await transcriptPerformance(root: root, messages: Int(messages) ?? 80); return
@@ -218,6 +225,14 @@ struct NativeChecks {
             try projectRecallContracts(root: root)
             try await projectRecallIntegration(fixture: URL(fileURLWithPath: fixture), python: URL(fileURLWithPath: python), root: root)
             print("Native project memory checks: \(passed) OK")
+            return
+        }
+        if CommandLine.arguments.contains("--project-learning-only"),
+           let fixture = LaunchConfiguration.argument("--fixture"), let python = LaunchConfiguration.argument("--python"),
+           let service = LaunchConfiguration.argument("--steering-service") {
+            try await autoSkillsCodexTurn(fixture: URL(fileURLWithPath: fixture), service: URL(fileURLWithPath: service),
+                                          python: URL(fileURLWithPath: python), root: root)
+            print("Native project learning checks: \(passed) OK")
             return
         }
         if CommandLine.arguments.contains("--learning-only"),

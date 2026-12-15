@@ -4,6 +4,8 @@ import SwiftUI
 
 extension NativeChecks {
     @MainActor static func workspaceAgentTools(fixture: URL, python: URL, root: URL) async throws {
+        try await chatFlowChecks(fixture: fixture, python: python, root: root)
+        try await actionPreviewChecks(fixture: fixture, python: python, root: root)
         let configuration = LaunchConfiguration(projectRoot: fixture, python: python, stateDirectory: root.appendingPathComponent("agent-workspace"))
         let app = AppModel(configuration: configuration)
         defer { app.shutdown() }

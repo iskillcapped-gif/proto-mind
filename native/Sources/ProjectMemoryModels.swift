@@ -24,17 +24,17 @@ struct ProjectNote: Identifiable, Equatable {
     var archived: Bool { raw["status"] == .string("archived") }
     var statusTitle: String { active ? L10n.text("В памяти") : archived ? L10n.text("Убрана из памяти") : L10n.text("Заменена") }
     var selection: JSONValue { .object(["id": raw["id"], "record_hash": raw["record_hash"]]) }
-    init(_ raw: JSONValue) throws {
+    init(_ raw: JSONValue, allowLearned: Bool = false) throws {
         guard case .object(let fields) = raw, Set(fields.keys) == ["id", "record_hash", "saved_at", "kind", "content", "basis", "status", "supersedes_id", "verification"],
               decisionHashValue(raw["id"].text), decisionHashValue(raw["record_hash"].text), !raw["saved_at"].text.isEmpty,
-              Self.kinds.contains(raw["kind"].text), ["active", "superseded", "archived"].contains(raw["status"].text),
+              (Self.kinds.contains(raw["kind"].text) || allowLearned && raw["kind"].text == "procedure"), ["active", "superseded", "archived"].contains(raw["status"].text),
               (1...4000).contains(raw["content"].text.unicodeScalars.count), (1...1000).contains(raw["basis"].text.unicodeScalars.count),
               raw["supersedes_id"] == .string("") || decisionHashValue(raw["supersedes_id"].text),
-              raw["verification"] == .string("operator_asserted_not_independently_verified") else { throw projectMemoryError() }
+              LearningMode.validEvidence(raw, allowLearned: allowLearned) else { throw projectMemoryError() }
         self.raw = raw
     }
     static func title(_ kind: String) -> String {
-        ["project_fact": L10n.text("Факт проекта"), "preference": L10n.text("Предпочтение"), "decision": L10n.text("Решение"), "lesson": L10n.text("Вывод"), "constraint": L10n.text("Ограничение")][kind] ?? kind
+        ["procedure": L10n.pick("Навык", "Skill"), "project_fact": L10n.text("Факт проекта"), "preference": L10n.text("Предпочтение"), "decision": L10n.text("Решение"), "lesson": L10n.text("Вывод"), "constraint": L10n.text("Ограничение")][kind] ?? kind
     }
 }
 
@@ -124,14 +124,14 @@ func checkKnowledgeMetadata(_ value: JSONValue) throws {
           ["permission_granted", "automatic_skill_execution"].allSatisfy({ value[$0] == .bool(false) }),
           case .array(let notes) = value["project_memory"], notes.count <= 5, !notes.isEmpty || fields["skill_task"] != nil || automatic,
           Set(notes.map { $0["id"].text }).count == notes.count else { throw projectMemoryError() }
+    let hybrid = automatic && value["project_recall"]["algorithm"].text == LearningMode.algorithm
     if let skill = fields["skill_task"] { try checkSkillTaskReference(skill) }
     for note in notes {
         guard case .object(let fields) = note, Set(fields.keys) == ["id", "record_hash", "kind", "workspace", "characters", "content_sha256", "verification"],
-              ["id", "record_hash", "content_sha256"].allSatisfy({ decisionHashValue(note[$0].text) }), ProjectNote.kinds.contains(note["kind"].text),
-              note["verification"] == .string("operator_asserted_not_independently_verified"),
+              ["id", "record_hash", "content_sha256"].allSatisfy({ decisionHashValue(note[$0].text) }), (ProjectNote.kinds.contains(note["kind"].text) || hybrid && note["kind"].text == "procedure"),
+              LearningMode.validEvidence(note, allowLearned: hybrid),
               note["characters"] == .number(Double(note["characters"].integer)), (1...4000).contains(note["characters"].integer),
-              ProjectMemoryScope(conversationID: UUID(), workspace: note["workspace"]["path"].text).matches(note["workspace"]),
-              note["workspace"]["path"].text.hasPrefix("/") else { throw projectMemoryError() }
+              LearningMode.validScope(note, allowLearned: hybrid) else { throw projectMemoryError() }
     }
     if automatic { _ = try NativeProjectRecallReport(value["project_recall"], notes: notes) }
 }
@@ -141,7 +141,7 @@ func checkProjectMemorySources(_ value: JSONValue, metadata: JSONValue) throws {
     guard case .array(let notes) = sources, notes.count == metadata["project_memory"].items.count, notes.count <= 5 else { throw projectMemoryError() }
     for (note, reference) in zip(notes, metadata["project_memory"].items) {
         guard case .object(let row) = note else { throw projectMemoryError() }
-        let parsed = try ProjectNote(.object(row.filter { $0.key != "workspace" }))
+        let parsed = try ProjectNote(.object(row.filter { $0.key != "workspace" }), allowLearned: metadata["project_recall"]["algorithm"].text == LearningMode.algorithm)
         let hash = SHA256.hash(data: Data(parsed.content.utf8)).map { String(format: "%02x", $0) }.joined()
         guard parsed.active, ["id", "record_hash", "kind", "workspace", "verification"].allSatisfy({ note[$0] == reference[$0] }),
               reference["characters"].integer == parsed.content.unicodeScalars.count, reference["content_sha256"] == .string(hash) else { throw projectMemoryError() }

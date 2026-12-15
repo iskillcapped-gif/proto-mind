@@ -22,10 +22,16 @@ final class ConversationExecution: ObservableObject {
     var observation: AnyCancellable?
     @Published var running = false
     let live = LiveTurnOutput()
+    let preview = ActionPreview()
+    @Published var flow = ChatFlow()
+    @Published var projectGrant: AgentAccessGrant?
     var stream: String { get { live.stream } set { live.stream = newValue } }
     var agentItems: [JSONValue] { get { live.agentItems } set { live.agentItems = newValue } }
     var agentReceipt: JSONValue { get { live.agentReceipt } set { live.agentReceipt = newValue } }
     var workLog: JSONValue { get { live.workLog } set { live.workLog = newValue } }
+    var updateAnchor: TaskUpdateAnchor {
+        TaskUpdateAnchor(log: workLog, streaming: !stream.isEmpty || !pendingStream.isEmpty)
+    }
     private var pendingStream = ""
     private var streamFlush: Task<Void, Never>?
     @Published private var statusKey = "Готов"
@@ -103,6 +109,8 @@ final class ConversationExecution: ObservableObject {
     }
 
     func clearTurn() {
+        preview.clear()
+        flow.endTurn()
         showMeTurn?.closeTools(); showMeTurn = nil
         for task in inputCalls.values { task.cancel() }
         inputCalls.removeAll()
@@ -165,6 +173,8 @@ extension AppModel {
             guard archived.contains(id) || (id != selectedID && (!recent.contains(id) || now.timeIntervalSince(state.client.lastActivity) >= 600)) else { continue }
             if !archived.contains(id), agentGrants[id] != nil,
                !rememberedAgentAccess.contains(where: { $0.conversationID == id }) { continue }
+            if !archived.contains(id), state.projectGrant != nil { continue }
+            state.projectGrant = nil
             state.client.disconnectIfIdle()
             agentGrants.removeValue(forKey: id)
         }
@@ -198,7 +208,16 @@ extension AppModel {
     func receiveExecutionEvent(_ event: JSONValue, state: ConversationExecution) {
         guard state.running, event["request_id"].text == state.requestID else { return }
         switch event["event"].text {
+        case "queue_owner":
+            guard UUID(uuidString: event["conversation_id"].text) == state.conversationID,
+                  conversations.contains(where: { $0.id == state.conversationID && $0.provider == "claude" }),
+                  NativeTurnReceipt.isHash(event["account_ref"].text) else { return }
+            state.flow.accountProof = event["account_ref"].text
+        case "codex_controls", "codex_context", "codex_rerouted", "codex_approval", "codex_approval_closed":
+            guard UUID(uuidString: event["conversation_id"].text) == state.conversationID else { return }
+            state.flow.receive(event)
         case "workspace_tool": receiveWorkspaceTool(event, state: state)
+        case "computer_preview": receiveComputerPreview(event, state: state)
         case "answer_delta": state.appendStream(event["delta"].text)
         case "answer_reset": state.resetStream()
         case "steering_ready": receiveTaskUpdateTarget(event, execution: state)

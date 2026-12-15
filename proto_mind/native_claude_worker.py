@@ -171,7 +171,7 @@ async def run(payload):
                     if limit is not None and outcome["error_code"] == "rate_limit": outcome["limit_resets_at"] = limit
                     if live["pending"] and outcome["success"]:
                         # This answer stays visible as progress; the update's turn answers last.
-                        if outcome["text"]: emit({"event": "commentary", "id": str(uuid4()), "text": outcome["text"]})
+                        if outcome["text"]: emit({"event": "commentary", "id": "earlier-answer:" + str(uuid4()), "text": outcome["text"]})
                         text, streamed, waiting = "", False, True
                         continue
                     live["finished"] = True

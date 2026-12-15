@@ -68,6 +68,12 @@ def browser_plan(replies, url):
     if not replies:
         return "list_projects", {}
     last = replies[-1]
+    assert "previewTarget" not in last and "marker" not in last
+    if last.get("performed"):
+        if sum(bool(r.get("performed")) for r in replies) == 2:
+            # Exercise an immediate reinspection of the clicked control.
+            return "browser_inspect", dict(browser_id=replies[1]["browser_id"])
+        time.sleep(0.25)  # Keep the fill visible before issuing a different action.
     if "error" in last:
         return "Failure: " + last["error"]
     if len(replies) == 1:
@@ -77,6 +83,7 @@ def browser_plan(replies, url):
     if "elements" in last:
         assert not any(e["kind"] == "password" for e in last["elements"])
         if last["title"] == "Got it":
+            time.sleep(0.35)  # Allow the click + inspect to paint before completion.
             return "browser_screenshot", dict(browser_id=tab)
         actions = sum(bool(r.get("performed")) for r in replies)
         if actions >= 2:
@@ -185,10 +192,17 @@ def input_fixture(pump):
     pump()
     info = identify(int(field.winId()))
     assert info.pid == os.getpid() and info.title == "Synthetic test field"
-    run = Bag(chat=Bag(id="check"), turn="check-turn", stopping=False, screen=True)
+    run = Bag(chat=Bag(id="check"), turn="check-turn", stopping=False, screen=True, preview=None)
     host = QObject()
     host.store = {"screen_tools": True}
-    host.tasks = Bag(running=dict(check=run))
+    previews = []
+    def watch(owner, item):
+        assert owner is run
+        run.preview = item
+        if item is not None:
+            previews.append((item.action, item.marker))
+
+    host.tasks = Bag(running=dict(check=run), show_preview=watch)
     host.closing = False
     output = []
 
@@ -206,6 +220,7 @@ def input_fixture(pump):
             "Test window has no input focus"
         )
         assert not shot["view_only"] and not shot["zoom"]
+        assert run.preview.source == "screen" and not run.preview.image.isNull()
         assert ctl.bar.registered, "Stop key unavailable"
         assert api()[0].GetForegroundWindow() == info.hwnd
         try:
@@ -219,6 +234,11 @@ def input_fixture(pump):
         zoom = output.pop()
         assert zoom["zoom"] and zoom["width"] == 120
         assert ctl.driver.frame.width == shot["width"]
+        assert run.preview.region[2:] == (120, 60)
+        ctl.begin(call)
+        ctl.grab()
+        pump(12, lambda: bool(output))
+        assert output.pop()["focused"]
         phrase = "Studio · Київ"
         steps = [
             dict(action="click", x=173, y=61),
@@ -230,9 +250,12 @@ def input_fixture(pump):
         result = output.pop()
         assert isinstance(result, dict), str(result)[:180]
         assert len(result["steps"]) == 3 and field.text() == phrase, repr(field.text())
+        assert any(a == "click" and pos is not None for a, pos in previews), previews
+        assert ("type", None) in previews and run.preview.image.width() == result["width"]
         ctl.route(call, "pm_computer_action", dict(action="hold_key", text="left", amount=5))
         assert ctl.driver.keys
         ctl.stop()
+        assert run.preview is None
         assert not run.screen and not ctl.driver.keys and not ctl.mutex and not ctl.bar.isVisible()
         assert not ctl.bar.registered
         print(

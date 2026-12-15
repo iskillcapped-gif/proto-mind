@@ -17,6 +17,7 @@ struct ComposerView: View {
 
     @State private var criteriaOpen = false
     @State private var contextOpen = false
+    @State private var flowChat: FlowChatSelection?
     private var cannotSend: Bool { !context.canSend }
     private var sourceIsMain: Bool { conversationID == nil }
     private func submit() { guard let id = context.id else { return }; Task { await model.submit(conversationID: id) } }
@@ -53,6 +54,9 @@ struct ComposerView: View {
             if context.conversation?.provider == "codex", let note = context.warning ?? (sourceIsMain ? model.modelSelectionNotice : nil) {
                 Text(note).font(.system(size: 12)).foregroundStyle(.orange).padding(.horizontal, 4)
             }
+            if let chat = context.conversation, !chat.archived {
+                TaskFlowStrip(app: model, chat: chat, show: openFlow(chat.id))
+            }
             if context.conversation?.draftContinuation != nil {
                 HStack(spacing: 8) {
                     Label(L10n.text("Продолжение предыдущей задачи"), systemImage: "clock.arrow.circlepath")
@@ -88,6 +92,7 @@ struct ComposerView: View {
                                        return model.receiveAttachmentDrop(urls, conversationID: sourceIsMain ? nil : context.id, in: presentations)
                                    },
                                    onDropHover: { model.attachmentDropTargeted = $0 }, onDropError: { model.error = $0 }) { submit() }
+                        .nativeEditorPointer()
                         .frame(height: min(160, max(66, CGFloat(context.draft.components(separatedBy: "\n").count) * 23 + 30)))
                 }
                 if model.dictation.displayConversationID == context.id { DictationStatusView(dictation: model.dictation) }
@@ -95,6 +100,7 @@ struct ComposerView: View {
                     HStack(spacing: 8) {
                         attachmentMenu
                         optionsButton
+                        if let chat = context.conversation { ChatFlowButton(app: model, chat: chat, show: openFlow(chat.id)) }
                         if ["codex", "claude"].contains(context.conversation?.provider ?? "") { ComposerAccessMenu(model: model, conversationID: context.id) }
                         Spacer(minLength: 8)
                         ModelSelectionMenu(model: model, conversationID: context.id, openSettings: { openSettings() })
@@ -105,6 +111,7 @@ struct ComposerView: View {
                         HStack(spacing: 8) {
                             attachmentMenu
                             optionsButton
+                        if let chat = context.conversation { ChatFlowButton(app: model, chat: chat, show: openFlow(chat.id)) }
                             if ["codex", "claude"].contains(context.conversation?.provider ?? "") { ComposerAccessMenu(model: model, conversationID: context.id, compact: true) }
                             Spacer(minLength: 4)
                         }
@@ -116,6 +123,9 @@ struct ComposerView: View {
                         }
                     }
                 }.padding(.horizontal, 12).padding(.top, 4).padding(.bottom, 12)
+                    // Cover the padding and the space between both rows, too.
+                    .contentShape(Rectangle())
+                    .nativeButtonPointer()
             }
             .background(NativeTheme.composer, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(PanelDesign.border).allowsHitTesting(false))
@@ -124,9 +134,17 @@ struct ComposerView: View {
             .onChange(of: context.draft) { _, value in
                 if editorDraft != value { editorDraft = value; editorRevision += 1 }
             }
+            .workspaceSheet(item: $flowChat) { selection in
+                TaskFlowView(app: model, id: selection.id, close: { flowChat = nil })
+            }
             .workspaceSheet(isPresented: $criteriaOpen) { TaskCriteriaView(model: model, conversationID: context.id) }
             .workspaceSheet(isPresented: $contextOpen) { ContextDeskView(model: model, conversationID: context.id) }
             .workspaceSheet(isPresented: $starterSkillsOpen) { StarterSkillsView(client: context.id.map { model.execution(for: $0).client } ?? model.client) }
+    }
+
+    private struct FlowChatSelection: Identifiable { let id: UUID }
+    private func openFlow(_ id: UUID) -> Binding<Bool> {
+        .init(get: { flowChat?.id == id }, set: { flowChat = $0 ? FlowChatSelection(id: id) : nil })
     }
 
     private var attachmentMenu: some View {
@@ -180,17 +198,20 @@ struct ComposerView: View {
             Button { openOption { criteriaOpen = true } } label: {
                 option(L10n.text("Критерии результата"), detail: context.conversation?.pendingCriteria.isEmpty != false ? L10n.text("Как проверить, что задача решена") : L10n.format("Задано: \(context.conversation?.pendingCriteria.count ?? 0)"), icon: "checklist")
             }
-            if context.conversation?.provider == "claude" {
+            if LearningMode.supports(context.conversation?.provider ?? "") {
                 Divider()
-                Toggle(L10n.text("Вспоминать автоматически"), isOn: setting(\.autoProjectRecallEnabled))
-                Button(L10n.text("Заметки проекта…")) { openOption { openMemory() } }
-            }
-            if context.conversation?.provider == "codex" {
-                Divider()
+                Button { openOption { model.settingsSection = .learning; openSettings() } } label: {
+                    HStack {
+                        Label(L10n.pick("Память", "Memory"), systemImage: "brain")
+                        Spacer()
+                        Text(model.learningMode.title).foregroundStyle(.secondary)
+                        Image(systemName: "chevron.right").font(.caption2)
+                    }.contentShape(Rectangle())
+                }
                 DisclosureGroup(L10n.text("Навыки")) {
                     VStack(alignment: .leading, spacing: 10) {
                         Toggle(L10n.text("Подбирать автоматически"), isOn: setting(\.autoSkillsEnabled))
-                        Text(L10n.text("Короткий запрос модели для подбора навыков")).font(.caption).foregroundStyle(.secondary)
+                        Text(L10n.pick("Локальный подбор без дополнительного запроса модели.", "Local matching with no extra model call.")).font(.caption).foregroundStyle(.secondary)
                         if sourceIsMain && model.pendingSkillTask != nil { Button(L10n.text("Убрать ручной выбор"), action: model.removeSkillTask) }
                         Button(L10n.text("Встроенный набор…")) { openOption { starterSkillsOpen = true } }
                         if sourceIsMain { Button(L10n.text("Личная библиотека…")) { openOption { Task { await model.showLibrary(.skills) } } } }
@@ -199,8 +220,8 @@ struct ComposerView: View {
                 DisclosureGroup(L10n.text("Память проекта")) {
                     VStack(alignment: .leading, spacing: 10) {
                         Toggle(L10n.text("Вспоминать автоматически"), isOn: setting(\.autoProjectRecallEnabled))
-                        Toggle(L10n.text("Предлагать новые заметки"), isOn: setting(\.memorySuggestionsEnabled))
-                        Text(L10n.text("Только сохранённые заметки этой папки. Новые записи — после вашего подтверждения.")).font(.caption).foregroundStyle(.secondary)
+                        Toggle(L10n.pick("Учиться в этом чате", "Learn from this chat"), isOn: setting(\.memorySuggestionsEnabled))
+                        Text(model.learningMode.detail).font(.caption).foregroundStyle(.secondary)
                         Button(L10n.text("Заметки проекта…")) { openOption { openMemory() } }
                     }.padding(.top, 10)
                 }
@@ -275,35 +296,41 @@ struct ComposerAccessMenu: View {
     @Environment(\.workspacePresentations) private var presentations
     private var context: ConversationComposerContext { ConversationComposerContext(app: model, id: conversationID ?? model.selectedID) }
     var compact = false
+    private var project: Bool { context.conversation.flatMap { model.validProjectGrant($0) } != nil }
+    private var title: String {
+        project ? L10n.pick("В проекте", "Project") : context.fullAccess ? L10n.text("Доступ к Mac") : L10n.text("Только чат")
+    }
     @State private var open = false
 
     var body: some View {
         Button { open.toggle() } label: {
             HStack(spacing: 5) {
-                Image(systemName: context.fullAccess ? "exclamationmark.shield" : "lock.shield")
+                Image(systemName: project ? "folder.badge.gearshape" : context.fullAccess ? "exclamationmark.shield" : "lock.shield")
                 if !compact {
-                    Text(context.fullAccess ? L10n.text("Доступ к Mac") : L10n.text("Только чат"))
+                    Text(title)
                     Image(systemName: "chevron.up").font(.system(size: 9, weight: .semibold))
                 }
             }.font(.system(size: 12)).padding(.horizontal, compact ? 0 : 5).frame(minWidth: 28, minHeight: 32)
         }.buttonStyle(.nativeHover).fixedSize()
-            .foregroundStyle(context.fullAccess ? Color.orange : .secondary)
+            .foregroundStyle(project ? PanelDesign.tint : context.fullAccess ? Color.orange : .secondary)
             .disabled(context.busy || context.conversation?.archived == true)
-            .accessibilityLabel(context.fullAccess ? L10n.text("Полный доступ к Mac включён") : L10n.text("Только чат, инструменты выключены"))
-            .help(context.fullAccess ? L10n.text("Полный доступ к Mac. Stop и Esc не откатывают изменения.") : L10n.text("Модель отвечает без инструментов. Доступ к Mac включается отдельно."))
+            .accessibilityLabel(project ? title : context.fullAccess ? L10n.text("Полный доступ к Mac включён") : L10n.text("Только чат, инструменты выключены"))
+            .help(project ? L10n.pick("Разрешены правки проекта", "Project edits enabled") : context.fullAccess ? L10n.text("Полный доступ к Mac. Stop и Esc не откатывают изменения.") : L10n.text("Модель отвечает без инструментов. Доступ к Mac включается отдельно."))
             .composerPopover(isPresented: $open, width: 301) { accessChoices }
     }
 
     var accessChoices: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 9) {
-                PanelIcon(name: context.fullAccess ? "exclamationmark.shield" : "lock.shield",
+                PanelIcon(name: project ? "folder.badge.gearshape" : context.fullAccess ? "exclamationmark.shield" : "lock.shield",
                           size: 30, tint: context.fullAccess ? .orange : PanelDesign.tint)
-                Text(context.fullAccess ? L10n.text("Полный доступ к Mac включён") : L10n.text("Только чат"))
+                Text(title)
                     .font(.system(size: 13, weight: .semibold))
             }.padding(.horizontal, 6).padding(.top, 3)
             Group {
-                if context.fullAccess {
+                if project {
+                    Text(L10n.pick("Правки в папке проекта. Доступ к экрану выключен. Расширение прав по запросу.", "Project edits. No desktop control. Expanded access needs approval."))
+                } else if context.fullAccess {
                     Text(context.conversation?.provider == "codex" && model.computerUseAvailable
                          ? L10n.text("Файлы, терминал, интернет и экран доступны")
                          : L10n.text("Файлы, терминал и интернет доступны"))
@@ -312,12 +339,24 @@ struct ComposerAccessMenu: View {
                 }
             }.foregroundStyle(.secondary).font(.system(size: 12)).lineSpacing(2).padding(.horizontal, 7)
             Divider()
-            if context.fullAccess {
-                ComposerMenuRow(title: L10n.text("Выключить доступ к Mac"), icon: "lock.shield") {
+            if context.conversation?.provider == "codex", !project, let id = context.id {
+                ComposerMenuRow(title: L10n.pick("Работать в проекте", "Work in project"), icon: "folder.badge.gearshape") {
+                    open = false
+                    Task { await model.enableProjectAccess(id) }
+                }.disabled(!model.cloudConsent || context.conversation?.workspacePath == nil)
+                Text(context.conversation?.workspacePath == nil
+                    ? L10n.pick("Сначала выберите папку проекта.", "Choose a project folder first.")
+                    : L10n.pick("Разрешить чтение и команды с записью в проекте до перезапуска. Без сети для команд и управления экраном. Расширение доступа по запросу.",
+                                "Allow reading and project writes until restart. No command networking or desktop control. Additional access needs approval."))
+                    .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 7)
+            }
+            if context.fullAccess || project {
+                ComposerMenuRow(title: project ? L10n.text("Только чат") : L10n.text("Выключить доступ к Mac"), icon: "lock.shield") {
                     let id = context.id
                     open = false; Task { await model.disableAgentAccess(conversationID: id) }
                 }
-            } else {
+            }
+            if !context.fullAccess {
                 ComposerMenuRow(title: L10n.text("Разрешить доступ к Mac…"), icon: "exclamationmark.shield", forward: true) {
                     let id = context.id
                     open = false

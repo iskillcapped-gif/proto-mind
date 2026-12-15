@@ -118,6 +118,11 @@ def _bounded(text: str, limit: int) -> str:
     return text[:max(0, limit)] + "\n[Local context truncated; do not infer omitted facts.]"
 
 
+def developer_source(mode: str) -> str:
+    return {"full_access": "full_mac_static_contract", "project": "project_static_contract",
+            "chat": "chat_static_contract"}[mode]
+
+
 def claude_system_text(*, full_access: bool, workspace_tools: bool) -> str:
     """The Claude system prompt: identical for every turn of one session."""
     from proto_mind.native_claude_contract import instructions
@@ -252,7 +257,7 @@ def build_instruction_preview(
     retrieval_performed: bool = False,
 ) -> dict[str, Any]:
     """Return a bounded current projection without dispatching or persisting it."""
-    if provider not in {"codex", "ollama", "mock", "api", "claude"} or mode not in {"chat", "full_access"}:
+    if provider not in {"codex", "ollama", "mock", "api", "claude"} or mode not in {"chat", "full_access", "project"} or (mode == "project" and provider != "codex"):
         raise NativeInstructionError("Unknown provider or instruction mode.")
     if type(operator) is not bool or type(retrieval_performed) is not bool:
         raise NativeInstructionError("Instruction preview route flags are invalid.")
@@ -280,7 +285,7 @@ def build_instruction_preview(
         identifier = "base_instructions" if provider == "codex" else "system_instructions"
         layers.append(_layer(identifier, placement, prepared.source, prepared.text, dynamic=True))
         if provider == "codex":
-            source = "full_mac_static_contract" if mode == "full_access" else "chat_static_contract"
+            source = developer_source(mode)
             if developer_instructions is None:
                 raise NativeInstructionError("Codex developer instructions are missing.")
             layers.append(_layer(
@@ -369,7 +374,7 @@ def validate_instruction_preview(value: object) -> dict[str, Any]:
             raise NativeInstructionError(f"Local instruction preview {field} is invalid.")
     if value["provider"] not in {"codex", "ollama", "mock", "api", "claude"}:
         raise NativeInstructionError("Local instruction preview provider is invalid.")
-    if value["mode"] not in {"chat", "full_access", "operator"}:
+    if value["mode"] not in {"chat", "full_access", "project", "operator"} or (value["mode"] == "project" and value["provider"] != "codex"):
         raise NativeInstructionError("Local instruction preview mode is invalid.")
     if type(value["operator"]) is not bool or type(value["recomputed_on_send"]) is not bool:
         raise NativeInstructionError("Local instruction preview route state is invalid.")
@@ -446,10 +451,10 @@ def validate_instruction_preview(value: object) -> dict[str, Any]:
         ):
             raise NativeInstructionError("Bypassed instruction preview contains active provider state.")
     elif value["provider"] == "codex":
-        if value["mode"] not in {"chat", "full_access"} or identifiers != ["base_instructions", "developer_instructions"]:
+        if value["mode"] not in {"chat", "full_access", "project"} or (value["mode"] == "project" and value["provider"] != "codex") or identifiers != ["base_instructions", "developer_instructions"]:
             raise NativeInstructionError("Codex instruction layers are incomplete or out of order.")
         base, developer = layers
-        expected_developer_source = "full_mac_static_contract" if value["mode"] == "full_access" else "chat_static_contract"
+        expected_developer_source = developer_source(value["mode"])
         if (
             base["placement"] != "codex_base_instructions"
             or base["source"] not in {"legacy_cognitive_core_current_projection", "brother_persona_current_projection"}
@@ -564,7 +569,7 @@ def validate_instruction_receipt(value: object) -> dict[str, Any]:
         raise NativeInstructionError("Native instruction receipt scope is invalid.")
     if value["provider"] not in {"codex", "ollama", "api", "claude"}:
         raise NativeInstructionError("Native instruction receipt provider is invalid.")
-    if value["mode"] not in {"chat", "full_access"}:
+    if value["mode"] not in {"chat", "full_access", "project"} or (value["mode"] == "project" and value["provider"] != "codex"):
         raise NativeInstructionError("Native instruction receipt mode is invalid.")
     if value["provider"] in {"ollama", "api"} and value["mode"] != "chat":
         raise NativeInstructionError("Ollama instruction receipt cannot claim Full Mac mode.")
@@ -611,7 +616,7 @@ def validate_instruction_receipt(value: object) -> dict[str, Any]:
         if identifiers != ["base_instructions", "developer_instructions"]:
             raise NativeInstructionError("Codex instruction receipt layers are incomplete or out of order.")
         base, developer = layers
-        expected_developer_source = "full_mac_static_contract" if value["mode"] == "full_access" else "chat_static_contract"
+        expected_developer_source = developer_source(value["mode"])
         if (
             base["placement"] != "codex_base_instructions"
             or base["source"] not in {"legacy_cognitive_core_current_projection", "brother_persona_current_projection"}

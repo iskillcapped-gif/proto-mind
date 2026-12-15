@@ -10,14 +10,17 @@ from uuid import uuid4
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from proto_mind.native_agent import FULL_ACCESS_CONFIRMATION
+from proto_mind.native_agent import FULL_ACCESS_CONFIRMATION, PROJECT_CONFIRMATION
 from proto_mind.native_bridge import MAX_INPUT_CHARS, describe_input
 from proto_mind.native_claude_sessions import BOOTSTRAP_MESSAGES
-from proto_mind.project_recall_search import ALGORITHM
+from proto_mind.project_recall_search import HYBRID
+from windows.action_preview import Observation
+from windows.chat_activity import live_log, send_position
 from windows.bridge import Bridge
 from windows.credentials import Credentials
 from windows.language import t
 from windows.storage import Chat, Store, encode
+from windows.task_flow import TaskFlow, exhausted
 
 
 @dataclass
@@ -34,12 +37,24 @@ class Execution:
     done: bool = False
     unsaved: tuple | None = None
     log: list = field(default_factory=list)
+    update_positions: dict = field(default_factory=dict)
     ancestors: tuple = ()
     pane: int = 0
     media: dict | None = None
     prompt: str = ""
     selected: dict = field(default_factory=dict)
     screen: bool = False
+    preview: Observation | None = field(default=None, repr=False)
+    flow: dict = field(default_factory=dict, repr=False)
+    scope: tuple = ()
+    project: bool = False
+    branch: bool = False
+    sender: str = ""
+    goal: dict | None = None
+
+    @property
+    def mode(self):
+        return "project" if self.project else "full_access" if self.chat.full else "chat"
 
 
 def check_response(run, data):
@@ -65,7 +80,7 @@ def check_response(run, data):
         ref["run_id"] != run.turn
         or ref["conversation_id"] != run.chat.id
         or ref["provider"] != run.chat.model.provider
-        or ref["mode"] != ("full_access" if run.chat.full else "chat")
+        or ref["mode"] != run.mode
     ):
         raise ValueError("The reply targets another task or provider.")
     if data.get("show_me") != run.media:
@@ -101,6 +116,7 @@ class Tasks(QObject):
     cloudChanged = Signal(bool)
     started = Signal(str)
     changed = Signal(str)
+    previewChanged = Signal(str)
     completed = Signal(str, str, str)
     warning = Signal(str, str)
     tool = Signal(object, dict)
@@ -116,6 +132,7 @@ class Tasks(QObject):
         self.factory = factory
         from windows.renewal import Renewals
 
+        self.flow = TaskFlow(self)
         self.renewals = Renewals(self)
         self.visible = lambda key: False
         self.last_usage = {}
@@ -129,9 +146,22 @@ class Tasks(QObject):
         return bool(self.running or any(b.pending for b in self.bridges.values()))
 
     def flush(self):
+        now = time.monotonic()
+        for run in list(self.running.values()):
+            if run.preview and now - run.preview.updated >= 45:
+                self.show_preview(run, None)
         changed, self.dirty = self.dirty, set()
         for chat in changed:
             self.changed.emit(chat)
+
+    def show_preview(self, run, item):
+        key = run.chat.id
+        if self.running.get(key) is not run or (item is not None and (run.stopping or run.done or self.finished)):
+            return
+        if item is run.preview:
+            return
+        run.preview = item
+        self.previewChanged.emit(key)
 
     def _bridge(self, owner, account, services=False):
         pool = self.services if services else self.bridges
@@ -211,11 +241,14 @@ class Tasks(QObject):
                 key=self.vault.read("api." + ms.connection),
             )
             params["api_workspace_tools"] = bool(connection.get("tools"))
-        if is_cloud and ms.provider in ("codex", "claude"):
+        if ms.provider in ("codex", "claude", "api", "ollama") and not text.startswith("/"):
+            mode = self.store.get("learning_mode", "review")
             params.update(
-                auto_project_recall=bool(chat.workspace and self.store.get("recall", False)),
-                project_recall_algorithm=ALGORITHM,
-                auto_skills=bool(self.store.get("skills", False)),
+                learning_mode=mode,
+                learning_enabled=bool(self.store.get("memory_suggestions", True)),
+                auto_project_recall=bool(self.store.get("recall", mode == "automatic")),
+                project_recall_algorithm=HYBRID,
+                auto_skills=bool(self.store.get("skills", mode == "automatic")),
                 local_skill_selection=True,
             )
         if media:
@@ -266,6 +299,8 @@ class Tasks(QObject):
         expected_claude_account=None,
         use_plan=False,
         authorized=None,
+        queued=None,
+        delegated_by="",
     ):
         stored = self.store.chat(key)
         if chat_only and one_turn_access:
@@ -273,7 +308,7 @@ class Tasks(QObject):
         chat = replace(stored, full=one_turn_access) if one_turn_access or chat_only else stored
         if key in ancestors or len(ancestors) > 4:
             raise ValueError(t("Recursive delegation stopped.", "Рекурсивная передача остановлена."))
-        if key in self.running:
+        if key in self.running or key in self.flow.maintenance:
             raise ValueError(t("This chat is busy.", "В этом чате уже идёт задача."))
         text = text.strip()
         plan = self.store.get("plan." + key) if use_plan and not text.startswith("/") and not preserve else {}
@@ -289,13 +324,16 @@ class Tasks(QObject):
         )
         if chat_only:
             params.pop("api_workspace_tools", None)
+        if ancestors or delegated_by or (preserve and not media and not queued):
+            params["delegated_input"] = True
+            params["learning_enabled"] = False
         if (
             chat.model.provider == "codex"
             and chat.workspace
             and not preserve
             and not media
             and not text.startswith("/")
-            and self.store.get("memory_suggestions", False)
+            and not self.store.get("learning_mode") and self.store.get("memory_suggestions", False)
         ):
             params["memory_suggestions"] = True
         if plan and plan.get("continuation"):
@@ -304,17 +342,51 @@ class Tasks(QObject):
             if chat.model.provider != "claude" or not preserve or media or text.startswith("/"):
                 raise ValueError("Invalid continuation target.")
             params["expected_claude_account"] = expected_claude_account
+        if not queued:
+            self.flow.pause(key)
+        elif not self.flow.armed(chat) or not preserve or chat != stored or media or ancestors or chat_only:
+            raise ValueError("Queue permissions changed.")
+        project = (self.flow.mode(chat) == "project" and not (chat_only or ancestors or authorized or text.startswith("/"))
+                   and (not preserve or queued is not None))
+        if project:
+            if media:
+                raise ValueError(t("Switch to chat for media.", "Для медиа выберите режим чата."))
+            params.pop("workspace_tools_version", None)
+        mode = "project" if project else "full_access" if chat.full else "chat"
+        if delegated_by and chat.model.provider == "codex":
+            params["external_source"] = delegated_by
+        if chat.model.provider == "claude":
+            params["queue_owner"] = True
+        if queued and (proof := self.flow.leases[key][1]) and chat.model.provider in ("codex", "claude"):
+            params[f"expected_{chat.model.provider}_account"] = proof
+        branch = self.store.get("branch." + key)
+        if branch:
+            if (chat.model.provider != "codex" or chat.model.account != branch["account"] or
+                    mode != branch["ref"]["mode"] or text.startswith("/") or delegated_by or chat_only or media):
+                raise ValueError(t("Use the source Codex account and access mode, or cancel the branch.",
+                                   "Выберите исходный аккаунт Codex и режим доступа или отмените ветку."))
+            params["branch_from"] = branch["ref"]
+        goal = self.flow.goal(chat)
+        if (goal and not goal["paused"] and not exhausted(goal) and mode == goal["ref"]["mode"]
+                and not (text.startswith("/") or delegated_by or chat_only or ancestors)):
+            params["session_goal"] = goal["objective"]
+            params["session_goal_run_id"] = goal["ref"]["run_id"]
+        else:
+            goal = None
         pipe = self._bridge(key, chat.model.account)
         if pipe.pending:
             raise ValueError(
                 t("Wait for the previous action to finish.", "Дождитесь завершения предыдущего действия.")
             )
-        turn = self.store.begin(stored, text, preserve=preserve, full=chat.full, consume_plan=plan)
+        turn = self.store.begin(stored, text, preserve=preserve, full=chat.full, consume_plan=plan,
+                                mode=mode if chat.model.provider == "codex" and not text.startswith("/") else "",
+                                queued=queued, branch=branch, sender=delegated_by)
         execution = self.running[key] = Execution(
             chat,
             turn,
             pipe,
             ancestors=ancestors,
+            project=project, scope=self.flow.scope(stored), branch=bool(branch), goal=goal, sender=delegated_by,
             media=media,
             screen=params.get("windows_screen_tools", False),
             prompt=text,
@@ -342,7 +414,9 @@ class Tasks(QObject):
                     )
                     return
                 if grant is not None:
-                    params.update(access_mode="full_access", access_token=grant["token"])
+                    if self.flow.scope(self.store.chat(key)) != execution.scope:
+                        raise ValueError("Access changed before dispatch.")
+                    params.update(access_mode=mode, access_token=grant["token"])
                 execution.sent = True
                 pipe.request(
                     "process", params, lambda data, err: self._finish(execution, data, err), key=turn
@@ -350,11 +424,11 @@ class Tasks(QObject):
             except Exception as exc:
                 self._finish(execution, None, {"message": str(exc), "unknown": True})
 
-        if chat.full and not text.startswith("/"):
+        if (chat.full or project) and not text.startswith("/"):
             grant = dict(
                 conversation_id=key,
-                mode="full_access",
-                confirmation=FULL_ACCESS_CONFIRMATION,
+                mode=mode,
+                confirmation=PROJECT_CONFIRMATION if project else FULL_ACCESS_CONFIRMATION,
                 cloud_consent=True,
             )
             if chat.workspace:
@@ -372,7 +446,12 @@ class Tasks(QObject):
         if not run or run.turn != e.get("request_id") or run.done:
             return
         name = e.get("event")
-        if name == "answer_delta":
+        if name == "computer_preview":
+            # Mac helper side channel. Windows displays only locally approved frames.
+            return
+        if name == "queue_owner" or name and name.startswith("codex_"):
+            self.flow.event(run, e)
+        elif name == "answer_delta":
             run.text += str(e.get("delta", ""))
         elif name == "answer_reset":
             run.text = ""
@@ -422,7 +501,9 @@ class Tasks(QObject):
         run = self.running.get(key)
         if not run or run.stopping or run.done:
             return
+        self.flow.pause(key)
         run.stopping = True
+        self.show_preview(run, None)
         run.steering = ""
         self.changed.emit(key)
         if run.sent:
@@ -466,6 +547,7 @@ class Tasks(QObject):
                 )
             payload["attachments"] = selected
         seq = self.store.steer(key, run.turn, text, preserve=preserve, attachments=chat.attachments)
+        run.update_positions[str(seq)] = send_position(run)
         run.pending = seq
 
         def receipt(data, error):
@@ -503,7 +585,16 @@ class Tasks(QObject):
         chat = run.chat.id
         if run.done or self.running.get(chat) is not run:
             return
+        self.show_preview(run, None)
         details = {}
+        if run.chat.model.provider == "codex" and not run.prompt.startswith("/"):
+            details["access_mode"] = run.mode
+            if usage := run.flow.get("usage"):
+                details["codex_context"] = usage
+            if applied := run.flow.get("applied"):
+                details["temporary_selection"] = applied
+        if run.sender:
+            details["sender"] = run.sender
         if error:
             status = "unknown" if error.get("unknown") else "failed"
             text = error.get("message") or t("Check this turn.", "Проверьте этот ход.")
@@ -541,6 +632,7 @@ class Tasks(QObject):
                     "work_session",
                     "provider_thread",
                     "memory_suggestions",
+                    "learning",
                     "knowledge_context",
                     "auto_skills",
                 ):
@@ -559,6 +651,10 @@ class Tasks(QObject):
                     "Could not verify the response against this request. Inspect the task before retrying.",
                     "Не удалось связать ответ с запросом. Проверьте задачу перед повтором.",
                 )
+        if run.update_positions:
+            details["update_positions"] = dict(run.update_positions)
+            if "work_log" not in details and (progress := live_log(run)):
+                details["work_log"] = progress
         run.done = True
         run.steering = ""
         run.unsaved = (status, text, details)
@@ -570,10 +666,13 @@ class Tasks(QObject):
             return
         status, text, details = run.unsaved
         try:
-            ok = self.store.finish(chat, turn, status, text, detail=details, unread=not self.visible(chat))
+            ok = self.store.finish(chat, turn, status, text, detail=details, unread=not self.visible(chat),
+                                   goal=self.flow.goal_progress(run),
+                                   branched=run.branch and (bool(run.flow.get("features")) or status=="complete"))
         except (sqlite3.Error, OSError, ValueError):
             ok = False
         if not ok:
+            self.flow.pause(chat)
             run.text = text
             self.changed.emit(chat)
             self.warning.emit(
@@ -590,11 +689,14 @@ class Tasks(QObject):
             from windows.shelf import remember
 
             remember(self, turn)
+        self.flow.advance(run, status == "complete")
         self.changed.emit(chat)
         self.completed.emit(chat, run.turn, status)
 
     def close(self):
         self.finished = True
+        for run in list(self.running.values()):
+            self.show_preview(run, None)
         self.pulse.stop()
         self.renewals.close()
         for pipe in list(self.bridges.values()) + list(self.services.values()):

@@ -29,6 +29,7 @@ class Coordinator:
         self.grounding_auditor = grounding_auditor or GroundingAuditor()
         self.session_logger = session_logger
         self.pending_correction_hints: list[str] = []
+        self.native_learning_managed = False
 
     def handle(self, user_input: str, *, reasoner_input: str | None = None) -> InteractionResult:
         active_reasoner_input = reasoner_input or user_input
@@ -54,7 +55,15 @@ class Coordinator:
             observer_state=observer_state,
             retrieved_memory=retrieved_memory,
         )
-        summary = self.memory_keeper.apply_memory_updates(summary, retrieved_memory=retrieved_memory)
+        if self.native_learning_managed:
+            # The Native client owns one bounded learning write AFTER successful
+            # completion. Do not let the old core path save, decay or promote
+            # the same message before the user can review it.
+            summary.should_store = summary.should_promote_existing = summary.should_promote_new = False
+            summary.stored_record_type = None
+            summary.storage_rationale = summary.promotion_rationale = "Native learning policy owns this turn."
+        else:
+            summary = self.memory_keeper.apply_memory_updates(summary, retrieved_memory=retrieved_memory)
         working_snapshot = self.memory_keeper.store.load_working_memory()
         persistent_snapshot = self.memory_keeper.store.load_persistent_memory()
         self_reflection = self.self_reflector.reflect(

@@ -31,6 +31,12 @@ extension AppModel {
             execution(for: conversationID).status = "Сначала восстановите сохранение истории"
             return
         }
+        if let branch = conversation.pendingBranch,
+           (branch.link.accountID != conversation.codexAccountID || branch.destination != conversation.workspacePath
+            || conversation.provider != "codex" || branch.link.mode != accessMode(conversation)) {
+            execution(for: conversationID).flow.summary = L10n.pick("Выберите исходный аккаунт, папку и режим доступа для ветки.", "Select the original account, folder and access mode to branch.")
+            return
+        }
         guard beginPanelConversation(conversationID, text: text) else { return }
         let state = execution(for: conversationID)
         let launch = state.beginPreparation()
@@ -73,7 +79,7 @@ extension AppModel {
         await perform(action.text, execution: state, confirmed: true, operatorInput: true)
     }
 
-    func perform(_ text: String, execution state: ConversationExecution, confirmed: Bool, operatorInput: Bool, useDraft: Bool = true, showMe: ShowMeTurn? = nil) async {
+    func perform(_ text: String, execution state: ConversationExecution, confirmed: Bool, operatorInput: Bool, useDraft: Bool = true, showMe: ShowMeTurn? = nil, queued: NextTask? = nil, delegatedBy: String? = nil) async {
         let launch = state.takePreparation()
         let conversationID = state.conversationID
         guard let index = conversations.firstIndex(where: { $0.id == conversationID }) else { state.running = false; return }
@@ -86,7 +92,8 @@ extension AppModel {
         if operatorInput { operationBusy = true }
         defer { if operatorInput { operationBusy = false } }
         let providerClient = state.client
-        let usePersona = !operatorInput && personaEnabled && ["codex", "ollama"].contains(conversations[index].provider)
+        let project = !operatorInput && showMe == nil ? validProjectGrant(conversations[index]) : nil
+        let usePersona = !operatorInput && project == nil && personaEnabled && ["codex", "ollama"].contains(conversations[index].provider)
         invalidateSessionSpinePilot()
         let conversation = conversations[index]
         let history = conversation.history
@@ -96,18 +103,40 @@ extension AppModel {
         let criteria = operatorInput || !useDraft ? [] : conversation.pendingCriteria
         let projectNotes = operatorInput || !useDraft ? [] : projectNoteSelections[conversationID] ?? []
         let skillTask = operatorInput || !useDraft ? nil : preparedSkillTasks[conversationID]
-        let automaticSkills = !operatorInput && conversation.provider == "codex" && conversation.autoSkillsEnabled && skillTask == nil
-        let automaticRecall = !operatorInput && ["codex", "claude"].contains(conversation.provider) && conversation.autoProjectRecallEnabled && projectNotes.isEmpty
+        let policy = learningMode
+        let learningProvider = LearningMode.supports(conversation.provider)
+        let automaticSkills = !operatorInput && learningProvider && conversation.autoSkillsEnabled && skillTask == nil
+        let automaticRecall = !operatorInput && learningProvider && conversation.autoProjectRecallEnabled && projectNotes.isEmpty
         let suggestMemory = !operatorInput && conversation.provider == "codex" && conversation.memorySuggestionsEnabled && conversation.workspacePath != nil
-        let grant = showMe?.repair != false && !operatorInput && cloudConsent && ["codex", "claude"].contains(conversation.provider)
+        let grant = project == nil && showMe?.repair != false && !operatorInput && cloudConsent && ["codex", "claude"].contains(conversation.provider)
             && state.client.connected && agentGrants[conversationID]?.workspace == conversation.workspacePath
             ? agentGrants[conversationID] : nil
+        let mode = project != nil ? "project" : grant == nil ? "chat" : "full_access"
+        let requestedRunID = operatorInput ? nil : UUID()
+        let link = conversation.provider == "codex" ? requestedRunID.map {
+            CodexTurnLink(runID: $0, accountID: conversation.codexAccountID, workspace: conversation.workspacePath, mode: mode)
+        } : nil
+        if let branch = conversation.pendingBranch,
+           (link == nil || delegatedBy != nil || branch.link.accountID != conversation.codexAccountID ||
+            branch.destination != conversation.workspacePath || branch.link.mode != mode || showMe != nil) {
+            state.status = L10n.pick("Проверьте условия создания ветки", "Check branch settings")
+            pauseNextTasks(conversationID); state.running = false
+            return
+        }
+        if let queued {
+            guard queued == conversation.nextTasks.first, state.flow.lease == queueScope(conversation) else {
+                pauseNextTasks(conversationID); state.running = false; return
+            }
+            conversations[index].nextTasks.removeFirst()
+        }
+        let queueProof = queued == nil ? nil : state.flow.queueProof
+        state.flow.begin(link)
         let reviewedRecall = (selectedID == conversationID ? contextPreview : nil).flatMap { try? NativeProjectRecallReport($0.manifest["knowledge_context"]["project_recall"]) }
         let expectedProjectSnapshot = automaticRecall && reviewedRecall?.matches(conversation: conversationID, text: text,
-            workspace: conversation.workspacePath, mode: grant == nil ? "chat" : "full_access") == true
+            workspace: conversation.workspacePath, mode: mode) == true
             ? reviewedRecall?.value["source_snapshot_hash"] : nil
         let continuation = operatorInput || !useDraft ? nil : conversation.draftContinuation
-        let userMessage = ChatMessage(role: "user", text: text, operatorInput: operatorInput, fileContext: files, imageContext: images, pdfContext: pdfs)
+        let userMessage = ChatMessage(role: "user", text: text, operatorInput: operatorInput, fileContext: files, imageContext: images, pdfContext: pdfs, codexLink: link)
         conversations[index].messages.append(userMessage)
         if !operatorInput && useDraft {
             conversations[index].pendingFiles = []; conversations[index].pendingImages = []; conversations[index].pendingPDFs = []
@@ -130,7 +159,7 @@ extension AppModel {
         state.workspaceToolBinding = workspaceToolBinding(conversation)
         state.resetStream(); state.agentItems = []; state.agentReceipt = .null; state.workLog = .null; state.autoSkillsReport = nil
         state.startedAt = Date()
-        state.status = grant == nil ? "Proto-Mind думает" : "Агент подключается · полный доступ + интернет"
+        state.status = project != nil ? L10n.pick("Работаю в проекте", "Working in the project") : grant == nil ? "Proto-Mind думает" : "Агент подключается · полный доступ + интернет"
         guard persist() else {
             // The provider has not been called. Restore the draft and attachments;
             // a local save failure must not create a failed or duplicate turn.
@@ -139,7 +168,7 @@ extension AppModel {
                 restoreComposer()
                 if composer.isEmpty { setComposer(text, preservingContinuation: true) }
             }
-            state.running = false; state.startedAt = nil
+            pauseNextTasks(conversationID); state.flow.endTurn(); state.running = false; state.startedAt = nil
             return
         }
         // persist() includes provisional chats once they have a message.
@@ -148,8 +177,8 @@ extension AppModel {
                                                     messageID: userMessage.id, sentAt: userMessage.createdAt))
         state.sourceMessageID = !operatorInput && Self.updatableProviders.contains(conversation.provider) ? userMessage.id : nil
         state.updateTarget = nil; state.updatesStopped = false
+        var success = false
         do {
-            let requestedRunID = operatorInput ? nil : UUID()
             var params: [String: JSONValue] = [
                 "text": .string(text), "conversation_id": .string(conversationID.uuidString),
                 "provider": .string(conversation.provider), "model": .string(conversation.model),
@@ -178,16 +207,39 @@ extension AppModel {
                 params["auto_skills"] = .bool(automaticSkills)
                 params["local_skill_selection"] = .bool(true)
                 params["auto_project_recall"] = .bool(automaticRecall)
-                params["project_recall_algorithm"] = .string("local_content_terms_v3")
+                params["project_recall_algorithm"] = .string(LearningMode.algorithm)
+                params["learning_mode"] = .string(policy.rawValue)
+                params["learning_enabled"] = .bool(conversation.memorySuggestionsEnabled && delegatedBy == nil)
+                if delegatedBy != nil { params["delegated_input"] = .bool(true) }
                 params["agent_contract_version"] = .number(grant == nil ? 2 : 3)
-                params["memory_suggestions"] = .bool(suggestMemory)
+                params["memory_suggestions"] = .bool(false)
                 if let expectedProjectSnapshot, !expectedProjectSnapshot.isNull { params["expected_project_snapshot"] = expectedProjectSnapshot }
                 if let skillTask { params["skill_task"] = skillTask.selection }
                 if let root = conversation.workspacePath { params["workspace_root"] = .string(root) }
                 if let continuation { params["continuation"] = continuation }
             }
-            if let grant {
+            if let link {
+                if let branch = conversation.pendingBranch { params["branch_from"] = .object(branch.link.fields(branch.parent)) }
+                if let delegatedBy { params["external_source"] = .string(delegatedBy) }
+                if let goal = conversation.sessionGoal, goal.link.matches(conversation), goal.link.mode == link.mode,
+                   !goal.exhausted, !goal.paused, delegatedBy == nil {
+                    params["session_goal"] = .string(goal.objective)
+                    params["session_goal_run_id"] = .string(goal.link.runID.uuidString)
+                }
+                if let queueProof { params["expected_codex_account"] = .string(queueProof) }
+            }
+            if !operatorInput, conversation.provider == "claude" {
+                params["queue_owner"] = .bool(true)
+                if queued != nil, let ref = queueProof ?? claudeAccount.snapshot?.accountRef, !ref.isEmpty {
+                    params["expected_claude_account"] = .string(ref)
+                }
+            }
+            if let project {
+                params["access_mode"] = .string("project")
+                params["access_token"] = .string(project.token)
+            } else if let grant {
                 params["workspace_tools_version"] = .number(1)
+                if conversation.provider == "codex" { params["live_preview"] = .bool(true) }
                 params["access_mode"] = .string("full_access")
                 params["access_token"] = .string(grant.token)
                 if let workspace = grant.workspace { params["workspace_root"] = .string(workspace) }
@@ -211,7 +263,7 @@ extension AppModel {
             if automaticRecall {
                 let report = try NativeProjectRecallReport(result["knowledge_context"]["project_recall"], notes: returnedNotes, run: result["work_session"])
                 guard report.matches(conversation: conversationID, text: text, workspace: conversation.workspacePath,
-                                     mode: grant == nil ? "chat" : "full_access"),
+                                     mode: mode),
                       expectedProjectSnapshot == nil || expectedProjectSnapshot?.isNull == true || report.value["source_snapshot_hash"] == expectedProjectSnapshot,
                       result["knowledge_context"] == result["work_session"]["context_manifest"]["knowledge_context"] else { throw NativeProjectRecallReport.error() }
             } else {
@@ -227,7 +279,7 @@ extension AppModel {
                 // local states are a completed selection too.
                 guard ["selected", "no_match", "local_selected", "local_no_match", "empty", "unavailable"].contains(report.state),
                       report.matches(conversation: conversationID, text: text, workspace: conversation.workspacePath,
-                                     mode: grant == nil ? "chat" : "full_access") else { throw NativeAutoSkillsReport.error() }
+                                     mode: mode) else { throw NativeAutoSkillsReport.error() }
                 state.autoSkillsReport = report
             } else if !result["auto_skills"].isNull { throw NativeAutoSkillsReport.error() }
             let raw = result["text"].text
@@ -275,7 +327,11 @@ extension AppModel {
                                       autoSkills: state.autoSkillsReport?.value,
                                       knowledgeContext: result["knowledge_context"].isNull ? nil : result["knowledge_context"],
                                       memorySuggestions: suggestions, memorySuggestionSourceID: suggestions == nil ? nil : userMessage.id,
-                                      turnReference: turnReference)
+                                      turnReference: turnReference,
+                                      learningOffer: result["learning"]["state"].text == "review" && policy == .review ? true : nil,
+                                      codexLink: link,
+                                      codexUsage: link == nil ? nil : state.flow.context,
+                                      codexApplied: state.flow.applied.isEmpty ? nil : state.flow.applied)
             append(message, to: conversationID)
             showMe?.responseID = message.id
             if !operatorInput, useDraft, let current = conversations.firstIndex(where: { $0.id == conversationID }) {
@@ -287,13 +343,14 @@ extension AppModel {
                 inspectedMessageID = message.id
                 if !result["provider_thread"].isNull { codexThreadStatus = .null }
             }
+            success = !operatorInput && !body.isEmpty && !result["exit_requested"].flag
             state.status = "Готов"
         } catch {
             if let current = conversations.firstIndex(where: { $0.id == conversationID }),
                let failed = conversations[current].messages.firstIndex(where: { $0.id == userMessage.id }) {
                 conversations[current].messages[failed].isError = true
             }
-            let caution = grant == nil && !apiWorkspaceToolsAllowed(conversation) ? "" : L10n.text("\nДействия могли уже изменить файлы. Проверьте журнал и результат перед повтором; автоматического отката нет.")
+            let caution = grant == nil && project == nil && !apiWorkspaceToolsAllowed(conversation) ? "" : L10n.text("\nДействия могли уже изменить файлы. Проверьте журнал и результат перед повтором; автоматического отката нет.")
             let failure = ChatMessage(role: "report", text: error.localizedDescription + caution, isError: true,
                                agentRun: state.agentReceipt.isNull ? nil : state.agentReceipt,
                                workLog: state.workLog.isNull ? nil : state.workLog, autoSkills: state.autoSkillsReport?.value,
@@ -320,12 +377,31 @@ extension AppModel {
             }
             state.status = "Запрос не завершён"
         }
+        if let current = conversations.firstIndex(where: { $0.id == conversationID }) {
+            if success || !state.flow.capabilities.isEmpty { conversations[current].pendingBranch = nil }
+            if let link, delegatedBy == nil, var goal = conversations[current].sessionGoal, goal.link.matches(conversation),
+               goal.link.mode == link.mode, !goal.paused && !goal.exhausted {
+                if let tokens = state.flow.context?["turn_tokens"].integer, tokens > 0 {
+                    goal.spent += tokens
+                    goal.seconds += max(0, Int(Date().timeIntervalSince(state.startedAt ?? Date())))
+                } else { goal.paused = true }
+                if !success || goal.exhausted || state.flow.cancelled { goal.paused = true }
+                conversations[current].sessionGoal = goal
+                if goal.paused { pauseNextTasks(conversationID) }
+            }
+            let missingOwner = ["claude", "codex"].contains(conversation.provider) && state.flow.accountProof == nil
+            if !success || missingOwner || state.flow.cancelled || conversations[current].nextTasks.isEmpty {
+                pauseNextTasks(conversationID)
+            } else if let proof = state.flow.accountProof { state.flow.queueProof = proof }
+        }
         closeTaskUpdateQueue(execution: state)
         stopWorkspaceTools(for: state)
         if showMe?.repair == true { discardAgentGrants(for: conversationID, forgetSelection: false) }
         state.clearTurn()
         releaseIdleBridges()
         let saved = persist()
+        if !saved { pauseNextTasks(conversationID) }
+        else if state.flow.lease != nil { Task { @MainActor in await runNextTask(state) } }
         showMe?.saved = saved
         telegram.taskEnded(app: self, id: conversationID, source: userMessage.id, saved: saved)
         if selectedID == conversationID {
@@ -348,6 +424,7 @@ extension AppModel {
     @discardableResult
     func requestStop(_ state: ConversationExecution, run: String) async throws -> JSONValue {
         guard executions[state.conversationID] === state, state.activeRunID == run else { throw CancellationError() }
+        state.flow.cancelled = true; pauseNextTasks(state.conversationID)
         if state.preparationID == run {
             state.finishPreparation(run)
             state.status = L10n.pick("Остановлено до отправки", "Stopped before sending")

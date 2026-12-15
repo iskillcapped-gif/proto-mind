@@ -1,0 +1,2 @@
+# Keep the packed local search vectors byte-identical on every platform.
+proto_mind/recall_vectors.bin binary

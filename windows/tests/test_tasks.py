@@ -45,6 +45,60 @@ class TaskTests(unittest.TestCase):
         self.tasks = Tasks(self.store)
         self.addCleanup(dispose, self.tasks)
 
+    def test_progress_is_interleaved_with_corrections_and_survives_completion(self):
+        from windows import language
+        from windows.chat_activity import activity_text, live_items, live_log, segments, stream_tail
+        from windows.tasks import Execution
+
+        class Pipe:
+            @staticmethod
+            def request(method, payload, callback):
+                callback({"message_id": payload["message_id"], "status": "accepted"}, None)
+
+        self.addCleanup(language.use, language.current)
+        language.use("en")
+        self.store.set("consent", True)
+        key = self.store.create(model=Model("mock"))
+        chat = self.store.chat(key)
+        turn = self.store.begin(chat, "Initial")
+        run = self.tasks.running[key] = Execution(chat, turn, Pipe(), steering="token")
+        initial = dict(id="c:1", kind="commentary", text="Inspecting the toolbar")
+        first = dict(id="tool:one", kind="tool", tool_kind="commandExecution", tool_id="one", status="completed")
+        item = dict(id="one", kind="commandExecution", status="completed", command="NOT A CAPTION",
+                    activity=dict(en="Reading Toolbar.swift", ru="Чтение Toolbar.swift"))
+        log = dict(schema="proto_mind.native_work_log.v1", id="example", public_only=True,
+                   entries=[initial, first], stage="working")
+        self.tasks._event(key, dict(event="agent_activity", request_id=turn, item=item))
+        self.tasks._event(key, dict(event="work_log", request_id=turn, log=log))
+        self.assertEqual(activity_text(live_log(run), live_items(run)), "Reading Toolbar.swift")
+        self.tasks.steer(key, "Also narrow windows")
+        rows = self.store.messages(key)
+        seq = rows[-1]["seq"]
+        self.assertEqual(segments(rows, run)[turn, seq], ["Inspecting the toolbar", "Reading Toolbar.swift"])
+        language.use("ru")
+        self.assertEqual(activity_text(live_log(run), live_items(run)), "Чтение Toolbar.swift")
+        run.text = "Draft"
+        self.tasks.steer(key, "Keep button sizes")
+        live = self.store.messages(key)
+        next_seq = live[-1]["seq"]
+        self.assertEqual(stream_tail(run), str(next_seq))
+        later = dict(id="commentary:earlier-answer:x", kind="commentary", text="Draft")
+        status = dict(id="c:3", kind="commentary", text="Checking narrow windows")
+        final_log = {**log, "entries": [initial, first, later, status]}
+        self.tasks._event(key, dict(event="answer_reset", request_id=turn))
+        self.tasks._event(key, dict(event="work_log", request_id=turn, log=final_log))
+        self.assertIsNone(stream_tail(run))
+        self.assertEqual(segments(live, run)[turn, next_seq], ["Draft"])
+        self.tasks._finish(run, dict(conversation_id=key, text="Done", work_log=final_log,
+                                     agent_run=dict(items=[item])), None)
+        saved = self.store.messages(key)
+        projected = segments(saved, None)
+        self.assertEqual(projected[turn, seq], ["Inspecting the toolbar", "Чтение Toolbar.swift"])
+        self.assertEqual(projected[turn, next_seq], ["Draft"])
+        self.assertEqual(projected[turn, saved[-1]["seq"]], ["Checking narrow windows"])
+        self.assertEqual([m["content"] for m in self.store.history(key)],
+                         ["Initial", "Also narrow windows", "Keep button sizes", "Done"])
+
     def test_missing_worker_does_not_strand_a_turn(self):
         key = self.store.create(model=Model("mock"))
         pipe = self.tasks._bridge(key, "")
@@ -56,6 +110,57 @@ class TaskTests(unittest.TestCase):
         self.tasks.start(key, "Next request")
         until(lambda: not self.tasks.busy)
         self.assertEqual(self.store.messages(key)[-1]["status"], "complete")
+
+    def test_viewer_ownership_stop_expiry_and_late_callbacks(self):
+        from PySide6.QtGui import QImage
+        from windows.action_preview import Observation
+
+        a, b = [self.store.create(model=Model("mock")) for _ in range(2)]
+        self.tasks.start(a, "First")
+        self.tasks.start(b, "Second")
+        first, second = self.tasks.running[a], self.tasks.running[b]
+        frame = QImage(64, 32, QImage.Format_RGB32)
+        frame.fill(0xff0088ff)
+        obs = Observation("screen", "Private test target", "inspect", frame, region=(-400, 30, 320, 120))
+        item = obs.stepped("click", (-320, 90))
+        self.assertEqual(item.marker, (0.25, 0.5))
+        self.assertIsNone(obs.stepped("click", (0, 0)).marker)
+        self.assertIsNone(item.stepped("type", None).marker)
+        self.tasks.show_preview(first, item)
+        self.assertIsNone(second.preview)
+        self.tasks._event(a, dict(request_id=first.turn, event="computer_preview", frame="PRIVATE"))
+        self.assertEqual(first.log, [])
+        self.tasks.show_preview(second, Observation("browser", "example.invalid", "open", updated=time.monotonic() - 46))
+        self.tasks.flush()
+        self.assertIsNone(second.preview)
+        self.assertIs(first.preview, item)
+        self.tasks.stop(a)
+        self.assertIsNone(first.preview)
+        self.tasks.show_preview(first, item)
+        self.assertIsNone(first.preview)
+        self.tasks.show_preview(second, obs)
+        until(lambda: not self.tasks.busy)
+        self.tasks.show_preview(second, obs)
+        self.assertIsNone(second.preview)
+        self.assertNotIn("Private test target", repr(self.store.messages(b)))
+
+    def test_follow_up_inspection_preserves_only_a_recent_same_page_click(self):
+        from dataclasses import replace
+        from windows.action_preview import Observation
+
+        viewport = (3, 142, 890, 420)
+        click = Observation.page("tab", "example.test", "click", viewport, None, [0.25, 0.6])
+        inspect = Observation.page("tab", "example.test", "inspect", viewport, click)
+        self.assertIsNone(inspect.marker)
+        painted = inspect.painted(None, "example.test", viewport)
+        self.assertEqual(painted.action, "click")
+        self.assertEqual(painted.marker, (0.25, 0.6))
+        for changed in [(4, 142, 890, 420), (3, 98, 890, 420), (3, 142, 910, 420)]:
+            self.assertIsNone(inspect.painted(None, "example.test", changed).marker)
+            self.assertIsNone(Observation.page("tab", "example.test", "inspect", changed, click).hit)
+        self.assertIsNone(Observation.page("other", "example.test", "inspect", viewport, click).hit)
+        expired = replace(click, hit=(click.hit[0], time.monotonic() - 3))
+        self.assertIsNone(Observation.page("tab", "example.test", "inspect", viewport, expired).hit)
 
     def test_two_processes(self):
         project = self.folder / "Мой проект"

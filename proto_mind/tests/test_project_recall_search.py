@@ -26,6 +26,16 @@ class ProjectRecallQualityTests(TestCase):
             with self.subTest(mode=row["mode"], case=row["id"]):
                 self.assertTrue(row["pass"], row)
 
+    def test_repair_paraphrases_across_languages_without_network(self):
+        path = Path(__file__).resolve().parents[2] / "evals/project_recall/experience.json"
+        with patch("subprocess.Popen", side_effect=AssertionError("No process during recall")), \
+                patch("socket.socket.connect", side_effect=AssertionError("No network during recall")):
+            report = evaluate(json.loads(path.read_bytes()))
+        self.assertTrue(report["state_byte_stable"])
+        for row in report["results"]:
+            with self.subTest(mode=row["mode"], case=row["id"]):
+                self.assertTrue(row["pass"], row)
+
     def test_full_path_does_not_fall_back_to_another_directory_with_same_filename(self):
         a, b = "Настройки: service-a/config.json", "Настройки: service-b/config.json"
         self.assertEqual(selected("Что в service-a/config.json?", a, b), [a])

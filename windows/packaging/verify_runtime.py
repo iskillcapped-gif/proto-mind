@@ -25,6 +25,7 @@ from PySide6.QtWebSockets import QWebSocket
 from PySide6.QtWidgets import QApplication
 
 from proto_mind.native_bridge import NativeBackend
+from proto_mind.recall_vectors import table
 from proto_mind.native_claude import environment, executable
 from proto_mind.native_documents import environment as document_environment
 from windows.bridge import ROOT
@@ -70,26 +71,28 @@ def verify_codex_threads(state):
 
     client = CodexSubscription(state)
     try:
-        for full in (False, True):
+        for policy in ("chat", "project", "review", "full_access"):
             rpc = (
                 client.connect()
-                if not full
-                else CodexRPC(find_codex_executable(), client.home, client.workspace, full_access=True)
+                if policy == "chat"
+                else CodexRPC(find_codex_executable(), client.home, client.workspace,
+                              full_access=policy == "full_access", project=policy == "project", review=policy == "review")
             )
             try:
                 settings = dict(
                     cwd=str(client.workspace),
-                    sandbox="danger-full-access" if full else "read-only",
+                    sandbox="danger-full-access" if policy == "full_access" else "read-only",
                     approvalPolicy="never",
                     baseInstructions="Test mode",
                     developerInstructions="No user task",
                     ephemeral=False,
                 )
-                if full:
+                if policy == "full_access":
                     settings["dynamicTools"] = TOOLS + COMPUTER_TOOLS
+                if policy == "project":
+                    settings.update(sandbox="workspace-write", approvalPolicy="on-request", approvalsReviewer="user")
                 result = rpc.request("thread/start", settings)
-                policy = "full_access" if full else "chat"
-                assert client._validate_thread_policy(result, None, client.workspace, policy)
+                assert client._validate_thread_policy(result, None, client.workspace, "chat" if policy == "review" else policy)
                 print("Signed out Codex thread preparation and policy verified", policy)
             finally:
                 rpc.close()
@@ -176,6 +179,8 @@ with tempfile.TemporaryDirectory(prefix="PM Проверка ") as temp:
         )
         assert "Hello, Windows" in result["text"]
         print("Embedded offline conversation: OK")
+        assert table() is not None, "Missing or damaged packaged memory vectors"
+        print("Offline project recall table: OK")
         verify_documents(backend, folder / "Работа")
     finally:
         backend.close()

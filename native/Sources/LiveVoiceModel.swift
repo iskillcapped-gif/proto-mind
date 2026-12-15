@@ -41,6 +41,7 @@ final class LiveVoiceModel: ObservableObject {
     @Published private(set) var voiceIdentifier: String?
     @Published private var speakers: [String: String]
     @Published private(set) var liveSpeaker: LiveSpeaker
+    @Published private(set) var commandModel: LiveCommandModel
     @Published private(set) var allowsInterruption: Bool
     private let defaults: UserDefaults
     private let preference: String
@@ -95,6 +96,7 @@ final class LiveVoiceModel: ObservableObject {
         voiceIdentifier = defaults.string(forKey: prefix + ".speaker")
         speakers = defaults.dictionary(forKey: prefix + ".speakers") as? [String: String] ?? [:]
         liveSpeaker = defaults.string(forKey: prefix + ".liveSpeaker").flatMap(LiveSpeaker.init) ?? .marin
+        commandModel = defaults.string(forKey: prefix + ".commandModel").flatMap(LiveCommandModel.init(rawValue:)) ?? .legacyDefault
         allowsInterruption = (defaults.object(forKey: prefix + ".interrupt") as? Bool) ?? true
         mac = macVoice ?? MacVoiceConversation()
         mac.changed = { [weak self] in self?.objectWillChange.send() }
@@ -183,6 +185,14 @@ final class LiveVoiceModel: ObservableObject {
         liveSpeaker = value
         defaults.set(value.rawValue, forKey: preference + ".liveSpeaker")
     }
+    func setCommandModel(_ value: LiveCommandModel) {
+        guard !inCall, value != commandModel else { return }
+        commandModel = value
+        defaults.set(value.rawValue, forKey: preference + ".commandModel")
+    }
+    func liveSessionStart(context: String) -> JSONValue {
+        LiveVoiceProtocol.start(context: context, voice: liveSpeaker, commandModel: commandModel)
+    }
     func setAllowsInterruption(_ enabled: Bool) {
         guard !inCall else { return }
         allowsInterruption = enabled
@@ -229,7 +239,8 @@ final class LiveVoiceModel: ObservableObject {
             try await audio.start()
             guard self.generation == generation, phase == .connecting else { return }
             contextTitle = app.selected?.title ?? L10n.text("Новый диалог")
-            transport.connect(key: key, start: LiveVoiceProtocol.start(context: context(app), voice: liveSpeaker))
+            // Both choices are locked from .connecting through .closing.
+            transport.connect(key: key, start: liveSessionStart(context: context(app)))
             audioMonitor = Task { [weak self] in
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(1))
@@ -314,6 +325,11 @@ final class LiveVoiceModel: ObservableObject {
     private func receive(_ event: JSONValue) {
         guard mode == .live else { return }
         do {
+            if (phase == .connecting || phase == .active), commandModel.rejected(by: event) {
+                throw NativeError.message(L10n.pick(
+                    "\(commandModel.title) недоступна для команд. Проверьте доступ к модели в OpenAI API или выберите другую в настройках голоса.",
+                    "\(commandModel.title) is unavailable for commands. Check your OpenAI API access or pick another model in Voice settings."))
+            }
             switch event["type"].text {
             case "session.started":
                 guard phase == .connecting else { return }

@@ -5,7 +5,8 @@ from pathlib import Path
 from uuid import UUID
 
 from proto_mind.native_desk import injection_state
-from proto_mind.project_recall_search import ALGORITHM, rank_notes
+from proto_mind.project_recall_search import HYBRID as ALGORITHM
+from proto_mind.semantic_recall import ranked as rank_notes
 from proto_mind.native_private_records import PrivateRecordStore, digest, encoded, snapshot_hash, HASH
 from proto_mind.native_work_sessions import workspace_identity
 from proto_mind.native_workspace_key import same_workspace

@@ -148,6 +148,8 @@ class NativeAPIReasoner(BaseReasoner):
         self.files, self.criteria, self.pdfs = files, criteria, pdfs
         self.project_notes, self.skill_task = project_notes, skill_task
         self.before_provider_call = before_provider_call
+        self.auto_skill_guidance = ""
+        self.project_notes_automatic = False
         self.last_instruction_receipt = None
 
     def respond(self, user_input, retrieved_memory, observer_state, correction_hints=None):
@@ -159,7 +161,7 @@ class NativeAPIReasoner(BaseReasoner):
         self.last_instruction_receipt = build_instruction_receipt(provider=self.instruction_provider, mode=mode, prepared=prepared,
             developer_instructions=None, selected_memory=retrieved_memory, correction_hints=hints)
         prompt = (criteria_context_message(self.criteria) + file_context_message(self.files) + pdf_context_message(self.pdfs)
-                  + knowledge_context_message(self.project_notes, self.skill_task) + user_input)
+                  + knowledge_context_message(self.project_notes, self.skill_task, automatic=self.project_notes_automatic) + self.auto_skill_guidance + user_input)
         return self._dispatch(prepared, prompt)
 
     def _dispatch(self, prepared, prompt):

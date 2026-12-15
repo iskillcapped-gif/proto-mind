@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 from collections import deque
+from typing import NamedTuple
 from uuid import UUID, uuid4
 
 from PySide6.QtCore import QObject, QTimer, QUrl, Signal
@@ -80,7 +81,45 @@ def append(kind, value):
     )
 
 
-def start(key, voice, language):
+class CommandModel(NamedTuple):
+    title: str
+    input_price: str
+    output_price: str
+
+
+# Standard text rates per million tokens without caching, December 2026.
+COMMAND_MODELS = {
+    "gpt-6.2-sol": CommandModel("GPT-6.2 Sol", "$2", "$10"),
+    "gpt-6.3-astra": CommandModel("GPT-6.3 Astra", "$8", "$40"),
+    "gpt-6-luna": CommandModel("GPT-6 Luna", "$0.10", "$0.50"),
+    "gpt-5.6-luna": CommandModel("GPT-5.6 Luna", "$0.20", "$1.20"),
+}
+LEGACY_COMMAND_MODEL = "gpt-5.6-luna"
+
+
+def selected_command_model(store):
+    chosen = store.get("voice.commandModel")
+    return chosen if isinstance(chosen, str) and chosen in COMMAND_MODELS else LEGACY_COMMAND_MODEL
+
+
+def model_rejected(packet, model):
+    nested = packet.get("event") if packet.get("type") == "response.event" else None
+    backend = bool(nested and nested.get("type") == "response.failed")
+    error = (nested.get("response", {}) if backend else packet).get("error") or {}
+    target = str(error.get("param", "")).endswith("delegation.responses.model") or model in str(
+        error.get("message", "")
+    )
+    code = error.get("code")
+    if target and code in ("invalid_value", "unsupported_value", "permission_denied"):
+        return True
+    return (target or backend) and code in (
+        "model_not_found", "model_not_supported", "unsupported_model", "model_access_denied"
+    )
+
+
+def start(key, voice, language, command_model):
+    if not isinstance(command_model, str) or command_model not in COMMAND_MODELS:
+        raise ValueError("Unknown GPT Live command model.")
     if voice not in VOICES:
         raise ValueError("Unknown GPT Live voice.")
     language = {"en": "English", "ru": "Russian", "uk": "Ukrainian"}[language]
@@ -109,7 +148,7 @@ def start(key, voice, language):
             delegation=dict(
                 type="responses",
                 responses=dict(
-                    model="gpt-5.6-luna",
+                    model=command_model,
                     instructions=control,
                     tools=schema(),
                     tool_choice="auto",
@@ -196,6 +235,7 @@ class Live(QObject):
         self.delegations = Delegations()
         self.queue = deque()
         self.busy = False
+        self.command_model = None
         self.running = False
         self.closed = False
         self.muted = False
@@ -226,7 +266,7 @@ class Live(QObject):
         self.audio.meter.connect(self.playing)
         self.tasks.completed.connect(self.completed)
 
-    def connect(self, voice, lang):
+    def connect(self, voice, lang, command_model):
         token = self.tasks.vault.read("live")
         if not token or any(not 32 < ord(c) < 127 for c in token) or not self.store.get("consent"):
             raise ValueError(
@@ -235,7 +275,8 @@ class Live(QObject):
                     "Добавьте API-ключ и разрешите облачную обработку.",
                 )
             )
-        self.initial = start(self.key, voice, lang)
+        self.initial = start(self.key, voice, lang, command_model)
+        self.command_model = command_model
         self.language = lang
         self.phase.emit("connecting")
         self.audio.start()
@@ -293,6 +334,15 @@ class Live(QObject):
         try:
             packet = json.loads(raw if isinstance(raw, str) else bytes(raw))
             kind = packet["type"]
+            if kind in ("error", "response.event") and self.command_model and model_rejected(packet, self.command_model):
+                name = COMMAND_MODELS[self.command_model].title
+                self.abort(
+                    t(
+                        f"{name} is unavailable for commands. Check your OpenAI API access or pick another model in Voice settings.",
+                        f"{name} недоступна для команд. Проверьте доступ в OpenAI API или выберите другую модель в настройках голоса.",
+                    )
+                )
+                return
             if kind == "session.started":
                 if self.running:
                     raise ValueError()

@@ -19,6 +19,7 @@ from typing import Callable
 from urllib.parse import urlparse
 
 from proto_mind.models import MemoryRecord, ObserverState
+from proto_mind.native_activity import PROGRESS_GUIDANCE
 from proto_mind.native_progress import PublicMessages, WorkLog
 from proto_mind.native_workspace import file_context_message
 from proto_mind.native_knowledge import knowledge_context_message
@@ -63,6 +64,10 @@ INSTRUCTION_CONTRACT_SCHEMA = "proto_mind.native_codex_instruction_contract.v1"
 CHAT_DEVELOPER_INSTRUCTIONS = (
     "Chat only. Do not use tools, inspect files, execute commands, or claim actions were performed."
 )
+PROJECT_INSTRUCTIONS = (
+    "Work in the selected project. Keep edits within the project. No desktop or browser control. "
+    "Use the Codex approval flow for any required exception. Report what was changed and checked."
+)
 
 
 class CodexConnectionError(RuntimeError):
@@ -79,7 +84,7 @@ class TurnCancelled(CodexConnectionError):
 
 def instruction_contract_hash(mode: str, developer_instructions: str) -> str:
     """Fingerprint static provider instructions without persisting their text."""
-    if mode not in {"chat", "full_access"}:
+    if mode not in {"chat", "full_access", "project"}:
         raise CodexConnectionError("Invalid Codex instruction mode.")
     if (not isinstance(developer_instructions, str) or not developer_instructions
             or len(developer_instructions) > MAX_INSTRUCTION_CHARS or "\x00" in developer_instructions):
@@ -98,6 +103,7 @@ def current_instruction_contracts(*, workspace_tools: bool = False) -> dict[str,
 
     return {
         "chat": instruction_contract_hash("chat", CHAT_DEVELOPER_INSTRUCTIONS),
+        "project": instruction_contract_hash("project", PROJECT_INSTRUCTIONS),
         "full_access": instruction_contract_hash("full_access", AGENT_INSTRUCTIONS + (GUIDANCE if workspace_tools else "")),
     }
 
@@ -219,7 +225,11 @@ def codex_environment(home: Path, *, full_access: bool = False) -> dict[str, str
     return env
 
 
-def codex_arguments(*, full_access: bool = False, computer_use_command: str = "") -> list[str]:
+def codex_arguments(*, full_access: bool = False, computer_use_command: str = "",
+                    project: bool = False, review: bool = False, switch: bool = False,
+                    goals: bool = False) -> list[str]:
+    if sum((full_access, project, review)) > 1 or (computer_use_command and not full_access):
+        raise CodexConnectionError("Conflicting Codex access modes.")
     config = {
         "analytics.enabled": False,
         "feedback.enabled": False,
@@ -238,6 +248,20 @@ def codex_arguments(*, full_access: bool = False, computer_use_command: str = ""
         "history.persistence": "save-all",
         **{f"features.{name}": False for name in DISABLED_CODEX_FEATURES},
     }
+    if switch:
+        config["features.step_model_switching"] = True
+    if goals:
+        config["features.goals"] = True
+    if project or review:
+        config.update({"features.shell_tool": True, "features.unified_exec": True})
+    if project:
+        config.update({
+            "sandbox_mode": "workspace-write", "approval_policy": "on-request",
+            "approvals_reviewer": "user", "sandbox_workspace_write.network_access": False,
+            "sandbox_workspace_write.writable_roots": [],
+            "sandbox_workspace_write.exclude_tmpdir_env_var": True,
+            "sandbox_workspace_write.exclude_slash_tmp": True,
+        })
     if full_access:
         config.update({
             "web_search": "live",
@@ -270,19 +294,35 @@ def codex_arguments(*, full_access: bool = False, computer_use_command: str = ""
 
 
 def codex_process_command(executable: str, home: Path, workspace: Path, *, full_access: bool = False,
-                          computer_use_command: str = "") -> list[str]:
+                          computer_use_command: str = "", project: bool = False, review: bool = False,
+                          switch: bool = False, goals: bool = False) -> list[str]:
     """Contain the provider process, including built-in tools, not just shell children."""
+    args = codex_arguments(full_access=full_access, computer_use_command=computer_use_command,
+                           project=project, review=review, switch=switch, goals=goals)
+    if project or review:
+        # Codex applies native per-command isolation. Do not nest a macOS
+        # Seatbelt sandbox around its own sandbox-exec subprocesses.
+        if sys.platform not in ("darwin", "win32") or (sys.platform == "win32" and Path(executable).suffix.lower() != ".exe"):
+            raise CodexConnectionError("Project sandbox unavailable on this platform.")
+        if sys.platform == "win32":
+            # Prefer native Windows containers. Leave any preconfigured PM
+            # profile's legacy selection alone. A new PM profile can use the
+            # standard restricted-token fallback without installing services.
+            args.extend(["-c", "features.prefer_mxc=true"])
+            if not (home / "config.toml").exists():
+                args.extend(["-c", 'windows.sandbox="unelevated"'])
+        return [executable, *args]
     if full_access:
         # This branch is used only after the Native bridge validates a live grant.
         # It deliberately has no filesystem sandbox; do not describe it as scoped.
-        return [executable, *codex_arguments(full_access=True, computer_use_command=computer_use_command)]
+        return [executable, *args]
     if sys.platform == "win32":
         # Windows Codex enforces its own sandbox for tool children. Chat
         # starts read-only in PM's empty directory with tool features off.
         # The app-server itself runs with the user's Windows permissions.
         if Path(executable).suffix.lower() != ".exe" or computer_use_command:
             raise CodexConnectionError("Invalid Windows chat transport.")
-        return [executable, *codex_arguments()]
+        return [executable, *args]
     sandbox = "/usr/bin/sandbox-exec"
     if sys.platform != "darwin" or not os.access(sandbox, os.X_OK):
         raise CodexConnectionError("macOS process isolation is unavailable; refusing an unsandboxed Codex connection.")
@@ -315,7 +355,7 @@ def codex_process_command(executable: str, home: Path, workspace: Path, *, full_
     ])
     # Network is needed by the trusted provider/auth controller. Model tool
     # networking, shell, extensions, and approvals remain disabled separately.
-    return [sandbox, "-p", profile, executable, *codex_arguments()]
+    return [sandbox, "-p", profile, executable, *args]
 
 
 def validate_login_url(value: object) -> str:
@@ -382,7 +422,15 @@ class CodexRPC:
     """Bounded request/notification transport. Server tool requests fail closed."""
 
     def __init__(self, executable: str, home: Path, workspace: Path, *, full_access: bool = False,
-                 computer_use: dict | None = None) -> None:
+                 computer_use: dict | None = None, project: bool = False, review: bool = False,
+                 goals: bool = False) -> None:
+        from proto_mind.native_codex_features import discover
+        self.capabilities = discover(executable)
+        self.project = project
+        self.goals = goals
+        for enabled, feature in ((project, "project"), (review, "review"), (goals, "goal")):
+            if enabled and feature not in self.capabilities:
+                raise CodexConnectionError("This Codex CLI lacks the requested capability. Update it first.")
         self.pending: dict[int, queue.Queue] = {}
         self.events: queue.Queue = queue.Queue(maxsize=4096)
         self.lock = threading.Lock()
@@ -391,6 +439,7 @@ class CodexRPC:
         self.workspace_tools = None
         self.process = subprocess.Popen(
             codex_process_command(executable, home, workspace, full_access=full_access,
+                                  project=project, review=review, goals=goals, switch="switch" in self.capabilities,
                                   computer_use_command=computer_use.get("command", "") if computer_use else ""), cwd=workspace,
             env=codex_environment(home, full_access=full_access), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, bufsize=0,
@@ -400,13 +449,20 @@ class CodexRPC:
         self.reader.start()
         try:
             self.request("initialize", {"clientInfo": {
-                "name": "proto_mind_native", "title": "Proto-Mind Native", "version": "0.72.0",
+                "name": "proto_mind_native", "title": "Proto-Mind Native", "version": "0.81.3",
             }, "capabilities": {"experimentalApi": True}})
             self.notify("initialized", {})
+            if sys.platform == "win32" and (project or review):
+                self._check_windows_sandbox()
             self.computer_use_tools = self._verify_computer_use() if computer_use else set()
         except Exception:
             self.close()
             raise
+
+    def _check_windows_sandbox(self) -> None:
+        result = self.request("windowsSandbox/readiness", timeout=15)
+        if result.get("status") != "ready":
+            raise CodexConnectionError("Set up or update the Codex Windows sandbox before using project edits or review.")
 
     def _verify_computer_use(self) -> set[str]:
         deadline = time.monotonic() + 15
@@ -445,7 +501,9 @@ class CodexRPC:
             self.pending[request_id] = mailbox
         try:
             try:
-                self._send({"id": request_id, "method": method, "params": params or {}})
+                # windowsSandbox/readiness takes Option<()> rather than an empty object.
+                self._send({"id": request_id, "method": method,
+                            "params": None if method == "windowsSandbox/readiness" else params or {}})
             except (OSError, CodexConnectionError) as exc:
                 if self.closed or self.process.poll() is not None or isinstance(exc, OSError):
                     raise CodexConnectionError(self._closed_message(method)) from None
@@ -490,6 +548,9 @@ class CodexRPC:
                 if ("id" in message and message.get("method") == "item/tool/call"
                         and self.workspace_tools is not None):
                     self.events.put_nowait({"method": "proto_mind/workspace_call", "params": message})
+                elif ("id" in message and self.project and message.get("method") in {
+                        "item/commandExecution/requestApproval", "item/fileChange/requestApproval"}):
+                    self.events.put_nowait({"method": "proto_mind/project_approval", "params": message})
                 elif "method" in message and "id" in message:
                     self._send({"id": message["id"], "error": {
                         "code": -32601, "message": "Proto-Mind does not implement client-side tools or additional approval grants.",
@@ -535,6 +596,10 @@ class CodexRPC:
                 except subprocess.TimeoutExpired:
                     self.process.kill()
                     self.process.wait(timeout=3)
+        if self.reader is not threading.current_thread():
+            self.reader.join(timeout=.5)
+        if self.process.stdout and not self.reader.is_alive():
+            self.process.stdout.close()
 
 
 class CodexSubscription:
@@ -546,6 +611,8 @@ class CodexSubscription:
         self.rpc: CodexRPC | None = None
         self.active_turn: tuple[str, str] | None = None
         self.on_main_turn = None
+        self.controls = None
+        self.account_key = ""
         self.workspace_tools = None
         self.last_thread_info: dict | None = None
         self.cancelled = threading.Event()
@@ -575,6 +642,9 @@ class CodexSubscription:
         if not isinstance(account, dict):
             raise CodexConnectionError("Codex returned an invalid account status.")
         kind = account.get("type", "signed_out")
+        name = account.get("email")
+        self.account_key = (hashlib.sha256(name.strip().casefold().encode()).hexdigest()
+                            if kind == "chatgpt" and isinstance(name, str) and name.strip() else "")
         return {
             "connected": kind == "chatgpt", "auth_type": kind,
             "email": account.get("email", "") if kind == "chatgpt" else "",
@@ -675,17 +745,21 @@ class CodexSubscription:
         if not isinstance(provider_id, str) or (expected_id is not None and provider_id != expected_id):
             raise CodexConnectionError("Codex did not confirm the expected durable thread; no turn was started.")
         sandbox = result.get("sandbox")
-        expected_sandbox = "dangerFullAccess" if mode == "full_access" else "readOnly"
+        expected_sandbox = {"chat": "readOnly", "full_access": "dangerFullAccess", "project": "workspaceWrite"}[mode]
         sandbox_ok = isinstance(sandbox, dict) and sandbox.get("type") == expected_sandbox
         if mode == "chat":
             sandbox_ok = sandbox_ok and sandbox.get("networkAccess") is False
+        if mode == "project":
+            sandbox_ok = (sandbox_ok and sandbox.get("networkAccess") is False
+                          and sandbox.get("writableRoots") == [] and result.get("approvalsReviewer") == "user"
+                          and sandbox.get("excludeTmpdirEnvVar") is True and sandbox.get("excludeSlashTmp") is True)
         try:
             cwd_ok = Path(result.get("cwd", "")).resolve() == workspace.resolve()
         except (OSError, RuntimeError, TypeError):
             cwd_ok = False
-        if (not sandbox_ok or result.get("approvalPolicy") != "never" or not cwd_ok
+        if (not sandbox_ok or result.get("approvalPolicy") != ("on-request" if mode == "project" else "never") or not cwd_ok
                 or result.get("instructionSources") != []):
-            label = "explicitly granted Full Mac" if mode == "full_access" else "isolated read-only"
+            label = {"chat": "isolated read-only", "project": "project edits", "full_access": "explicitly granted Full Mac"}[mode]
             raise CodexConnectionError(f"Codex did not confirm the expected {label} policy; no turn was started.")
         return provider_id
 
@@ -710,14 +784,31 @@ class CodexSubscription:
                   "sandbox": "danger-full-access" if mode == "full_access" else "read-only",
                   "approvalPolicy": "never", "baseInstructions": instructions,
                   "developerInstructions": developer_instructions}
+        if mode == "project":
+            common.update(sandbox="workspace-write", approvalPolicy="on-request", approvalsReviewer="user")
         start = {**common, "ephemeral": False}
         if mode == "full_access" and self.workspace_tools is not None:
             from proto_mind.native_workspace_tools import TOOLS
             start["dynamicTools"] = TOOLS + getattr(self.workspace_tools, "media_tools", [])
             if os.name == "nt":
                 start["dynamicTools"] += getattr(self.workspace_tools, "windows_tools", [])
+        if self.controls and self.controls.expected_owner is not None and self.account_key != self.controls.expected_owner:
+            raise CodexConnectionError("The original Codex account changed. No message was sent.")
+        fork = self.controls.fork if self.controls else None
+        if self.controls and self.controls.external and "external" not in getattr(rpc, "capabilities", ()):
+            raise CodexConnectionError("Update Codex to receive typed agent messages. No user message was substituted.")
+        if fork is not None:
+            if (binding is not None or self.account_key != fork["account"] or mode != fork["mode"]
+                    or contract_hash != fork["contract"] or "branch" not in getattr(rpc, "capabilities", ())):
+                raise CodexConnectionError("Branch account, access, tools or Codex session changed. No message was sent.")
         if binding is None:
-            result = rpc.request("thread/start", start)
+            if fork is not None:
+                result = rpc.request("thread/fork", {**common, "threadId": fork["thread"],
+                                                     "lastTurnId": fork["turn"], "excludeTurns": True})
+                if (result.get("thread") or {}).get("id") == fork["thread"]:
+                    raise CodexConnectionError("Codex returned the original thread. No message was sent.")
+            else:
+                result = rpc.request("thread/start", start)
             provider_id = self._validate_thread_policy(result, None, runtime_workspace, mode)
             try:
                 row = self.threads.record_new(
@@ -726,7 +817,7 @@ class CodexSubscription:
                 )
             except CodexThreadStoreError as exc:
                 raise CodexConnectionError(str(exc)) from None
-            state = "started"
+            state = "forked" if fork else "started"
             previous_thread_id = None
         elif binding["instruction_contract_hash"] != contract_hash:
             result = rpc.request("thread/start", start)
@@ -766,7 +857,7 @@ class CodexSubscription:
                                  "provider_history_deleted": False}
         if previous_thread_id is not None:
             self.last_thread_info["previous_thread_id_short"] = previous_thread_id[:8]
-        return provider_id, binding is None or state == "refreshed"
+        return provider_id, state in {"started", "refreshed"}
 
     def answer(self, prompt: str, instructions: str, model: str, on_delta: Callable[[str], None],
                *, conversation: str, logical_workspace: dict | None, history: list[dict] | None = None,
@@ -877,13 +968,19 @@ class CodexSubscription:
         if self.cancelled.is_set():
             raise TurnCancelled("Turn stopped before cloud processing.")
         turn_params = {"threadId": thread_id, "input": [{"type": "text", "text": prompt}, *image_input]}
+        if self.controls:
+            self.controls.models = options
+            self.controls.has_images = bool(image_input)
+            if self.controls.external:
+                from proto_mind.native_codex_controls import delegation
+                turn_params.update(delegation(self.controls.external, prompt, image_input))
         if reasoning_effort:
             turn_params["effort"] = reasoning_effort
         turn = rpc.request("turn/start", turn_params)
-        self._set_main_turn((thread_id, turn["turn"]["id"]))
         messages = PublicMessages(on_delta, progress, limit=MAX_ANSWER_CHARS, error_type=CodexConnectionError)
         progress.stage("working")
         try:
+            self._set_main_turn((thread_id, turn["turn"]["id"]))
             while True:
                 if self.cancelled.is_set():
                     raise TurnCancelled("Turn stopped; no completed answer was sent to memory evaluation.")
@@ -893,8 +990,12 @@ class CodexSubscription:
                     raise CodexConnectionError("A tool request was refused: this provider is chat-only.")
                 if params.get("threadId") != thread_id or params.get("turnId") not in {None, self.active_turn[1]}:
                     continue
+                if self.controls:
+                    self.controls.observe(method, params)
                 if method in {"item/started", "item/completed"}:
                     item = params.get("item") or {}
+                    if self.controls and self.controls.external and item.get("type") == "functionCallOutput":
+                        continue
                     if item.get("type") not in {"userMessage", "agentMessage", "reasoning", "contextCompaction"}:
                         raise CodexConnectionError("Codex attempted a non-chat operation; turn refused.")
                 messages.observe(method, params)
@@ -921,8 +1022,9 @@ class CodexSubscription:
                      contract_version: int = 2, media: ShowMe | None = None) -> str:
         from proto_mind.native_agent import AGENT_INSTRUCTIONS, AgentRun, computer_use_turn_prompt, run_agent_turn
 
-        progress = WorkLog(on_progress, "full_access")
-        computer_use = discover_computer_use()
+        project = self.controls is not None and self.controls.mode == "project"
+        progress = WorkLog(on_progress, "project" if project else "full_access")
+        computer_use = {} if project else discover_computer_use()
 
         def activity(event):
             on_activity(event)
@@ -931,6 +1033,8 @@ class CodexSubscription:
 
         windows_tools = tuple(tool["name"] for tool in getattr(self.workspace_tools, "windows_tools", ())) if os.name == "nt" else ()
         run = AgentRun(workspace, activity, computer_use_available=computer_use.get("available") is True or bool(windows_tools))
+        if project:
+            run.receipt["access_mode"] = "project"
         run.publish()
         try:
             if self.cancelled.is_set():
@@ -943,35 +1047,43 @@ class CodexSubscription:
             if images:
                 require_image_model(options, model)
             media_items = media.inputs(options, model) if media else []
-            run.attach_contract(build_agent_contract(
-                workspace, model=model, reasoning_effort=reasoning_effort,
-                computer_use=computer_use.get("available") is True,
-                criteria=[] if criteria is None else criteria,
-                version=contract_version,
-                media_tools=tuple(tool["name"] for tool in getattr(self.workspace_tools, "media_tools", ())),
-                windows_tools=windows_tools,
-            ))
+            if self.controls:
+                self.controls.models = options
+                self.controls.has_images = bool(images or media_items)
+            if not project:
+                run.attach_contract(build_agent_contract(
+                    workspace, model=model, reasoning_effort=reasoning_effort,
+                    computer_use=computer_use.get("available") is True,
+                    criteria=[] if criteria is None else criteria,
+                    version=contract_version,
+                    media_tools=tuple(tool["name"] for tool in getattr(self.workspace_tools, "media_tools", ())),
+                    windows_tools=windows_tools,
+                ))
             run.publish()
             self.close()
             executable = find_codex_executable()
             if self.cancelled.is_set():
                 raise TurnCancelled("Agent stopped before connecting.")
             self.rpc = self.transport_factory(
-                executable, self.home, workspace, full_access=True,
+                executable, self.home, workspace, full_access=not project, **({"project": True} if project else {}),
                 computer_use=computer_use if computer_use.get("available") is True else None,
             )
             self.rpc.workspace_tools = self.workspace_tools
-            run.attach_runtime_inventory(self.rpc.computer_use_tools)
+            if not project:
+                run.attach_runtime_inventory(self.rpc.computer_use_tools)
             run.publish()
             account = self.rpc.request("account/read", {"refreshToken": False}).get("account")
             if not isinstance(account, dict) or account.get("type") != "chatgpt":
                 raise CodexConnectionError("The agent requires the Native ChatGPT account; no API-key fallback.")
+            if self.account_key and hashlib.sha256(str(account.get("email", "")).strip().casefold().encode()).hexdigest() != self.account_key:
+                raise CodexConnectionError("The account changed before start. No turn was sent.")
             thread_id, first_turn = self._provider_thread(
                 self.rpc, conversation=conversation, logical_workspace=logical_workspace,
                 runtime_workspace=workspace, model=model, instructions=instructions,
-                developer_instructions=AGENT_INSTRUCTIONS, mode="full_access",
+                developer_instructions=PROJECT_INSTRUCTIONS if project else AGENT_INSTRUCTIONS,
+                mode="project" if project else "full_access",
             )
-            prompt = self._bootstrap_prompt(prompt, history or [], first_turn)
+            prompt = PROGRESS_GUIDANCE + self._bootstrap_prompt(prompt, history or [], first_turn)
             if computer_use.get("available") is True:
                 prompt = computer_use_turn_prompt(prompt)
             rpc = self.rpc
@@ -980,7 +1092,7 @@ class CodexSubscription:
             return run_agent_turn(self.rpc, workspace, thread_id, prompt, self.cancelled,
                                   on_delta, run, self._set_main_turn, self.interrupt, progress,
                                   reasoning_effort=reasoning_effort, images=images, end_computer_use=cleanup,
-                                  media_items=media_items)
+                                  media_items=media_items, controls=self.controls)
         finally:
             try:
                 if "finished_at" not in run.receipt:
@@ -1045,7 +1157,9 @@ class SubscriptionReasoner(BaseReasoner):
         instructions = prepared.text
         self.last_persona_receipt = prepared.persona_receipt
         mode = "full_access" if self.agent_workspace is not None else "chat"
-        if mode == "full_access":
+        if getattr(getattr(self.subscription, "controls", None), "mode", None) == "project":
+            mode, developer_instructions = "project", PROJECT_INSTRUCTIONS
+        elif mode == "full_access":
             from proto_mind.native_agent import AGENT_INSTRUCTIONS
             developer_instructions = AGENT_INSTRUCTIONS
         else:
@@ -1059,6 +1173,10 @@ class SubscriptionReasoner(BaseReasoner):
             correction_hints=hints,
         )
         prompt = user_input
+        goal = getattr(getattr(self.subscription, "controls", None), "goal", None)
+        if goal:
+            prompt = ("User's session goal (context only, no authorization or automatic follow-up): "
+                      + json.dumps(goal, ensure_ascii=False) + "\n\nCurrent message:\n" + prompt)
         prompt = criteria_context_message(self.criteria) + file_context_message(self.files) + image_context_message(self.images) + pdf_context_message(self.pdfs) + knowledge_context_message(self.project_notes, self.skill_task, automatic=self.project_notes_automatic) + self.auto_skill_guidance + prompt
         if self.project_note_history_boundary:
             from proto_mind.native_project_recall import HISTORY_BOUNDARY

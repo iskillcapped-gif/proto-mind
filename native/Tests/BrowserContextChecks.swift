@@ -191,7 +191,7 @@ extension NativeChecks {
         try check(L10n.text("Новый диалог") == "New conversation" && CodexReasoningEffort.high.title == "High"
                   && NativeSettingsSection.appearance.title == "Appearance",
                   "English localizes primary navigation and model controls without changing model identifiers")
-        try check(LiveVoiceProtocol.start(context: "") ["session"]["instructions"].text.contains("Speak English")
+        try check(LiveVoiceProtocol.start(context: "", commandModel: .sol)["session"]["instructions"].text.contains("Speak English")
                   && LiveVoiceOpening().greetingForLanguageCheck().contains("Speak English"),
                   "English voice sessions and their initial greeting agree on the chosen language")
         let a = LaunchConfiguration(projectRoot: root, python: root, stateDirectory: root.appendingPathComponent("language-a"))

@@ -282,10 +282,11 @@ struct LiveVoiceView: View {
                              "Mac voice is free. Your chat model’s rates and limits apply.")
         }
         if voice.inCall {
-            return L10n.pick("Звук передаётся OpenAI. Оплата по тарифу API. После звонка задачи продолжат выполняться.",
-                             "Audio goes to OpenAI. API rates apply. Tasks keep running after the call.")
+            return L10n.pick("Команды через \(voice.commandModel.title) · Оплата по API\nЗвук получает OpenAI. Задачи продолжатся после звонка.",
+                             "Commands via \(voice.commandModel.title) · API rates apply\nAudio goes to OpenAI. Tasks continue after the call.")
         }
-        return L10n.text("Микрофон и речь передаются OpenAI. $0,05/мин разговора + обработка команд API; отдельно от подписки ChatGPT.")
+        return L10n.pick("Звук передаётся OpenAI. $0,05/мин и команды через \(voice.commandModel.title) оплачиваются отдельно от подписки ChatGPT.",
+                         "Audio goes to OpenAI. $0.05/min and commands via \(voice.commandModel.title) are billed separately from ChatGPT.")
     }
 }
 

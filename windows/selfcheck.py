@@ -329,12 +329,33 @@ def run(app, out):
                     s.set("consent", True)
                     key = keys[1]
                     s.update(key, model=Model("api", model="desktop-test", connection="sample"))
+                    window.open_chat(key, 0)
+                    viewer = window.panes[0].chat.preview
+                    observations = []
+
+                    def collect_preview(owner):
+                        if owner != key:
+                            return
+                        item = viewer.current()
+                        if item and item.marker:
+                            assert item.image and not item.image.isNull()
+                            assert all(0 <= v <= 1 for v in item.marker)
+                            observations.append(item.action)
+                            if item.action == "click":
+                                assert viewer.isVisible()
+                                assert viewer.grab().save(str(out / "browser-preview.png"))
+
+                    window.tasks.previewChanged.connect(collect_preview)
                     window.tasks.start(key, "Try our test page")
                     pump(35, lambda: not window.tasks.busy)
+                    window.tasks.previewChanged.disconnect(collect_preview)
                     msg = s.messages(key)[-1]
                     assert msg["status"] == "complete" and msg["text"] == "Browser verified", msg["text"][
                         :500
                     ]
+                    assert "click" in observations and "fill" in observations, observations
+                    assert viewer.current() is None and viewer.isHidden()
+                    pane = next(p for p in window.panes[1:] if getattr(p.current, "kind", "") == "browser")
                     assert (
                         pane.current.kind == "browser"
                         and not pane.current.owner
@@ -442,6 +463,29 @@ def run(app, out):
             pump()
             assert fresh.chat(current).model == Model("mock") and not fresh.chats()
             assert not fresh.get("consent", False)
+            from windows.flow_view import FlowSheet
+
+            view.input.setPlainText("Проверь содержание статьи")
+            view.submit.click()
+            assert current in russian.tasks.running
+            view.input.setPlainText("Предложи два варианта заголовка")
+            view.next_button.click()
+            flow = russian.tasks.flow
+            flow.pause(current)
+            assert flow.queue(current)[0]["text"] == "Предложи два варианта заголовка"
+            pump(30, lambda: not russian.tasks.busy)
+            assert len(fresh.messages(current)) == 2
+            view.flow_button.click()
+            pump()
+            sheet = next(w for w in view.findChildren(FlowSheet) if w.isVisible())
+            snap(sheet, "queue-ru")
+            sheet.reject()
+            pump()
+            flow.resume(current)
+            pump(30, lambda: not russian.tasks.busy)
+            assert len(fresh.messages(current)) == 4 and not flow.queue(current)
+            assert all(row["status"] == "complete" for row in fresh.messages(current))
+            assert not errors, errors
             russian.close()
             pump()
             fresh.close()

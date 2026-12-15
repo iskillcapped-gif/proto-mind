@@ -12,7 +12,7 @@ extension AppModel {
         let state = executions[id]
         let (status, answer) = conversation.taskResult(running: state?.running == true)
         return .object(["conversation_id": .string(id.uuidString), "title": .string(conversation.title),
-            "status": .string(status), "access": .string(hasAgentAccessSelection(conversation) ? "full_access" : "chat"),
+            "status": .string(status), "access": .string(accessMode(conversation)),
             "project_path": conversation.workspacePath.map(JSONValue.string) ?? .null,
             "provider": .string(conversation.provider), "model": .string(conversation.model),
             "answer": .string(String((answer?.text ?? "").prefix(6000))),
@@ -41,7 +41,7 @@ extension AppModel {
             let rows: [JSONValue] = included.map { conversation in
                 .object(["id": .string(conversation.id.uuidString), "title": .string(conversation.title),
                     "project_path": conversation.workspacePath.map(JSONValue.string) ?? .null,
-                    "running": .bool(isRunning(conversation.id)), "access": .string(hasAgentAccessSelection(conversation) ? "full_access" : "chat")])
+                    "running": .bool(isRunning(conversation.id)), "access": .string(accessMode(conversation))])
             }
             return .object(["status": .string("ok"), "selected_id": selectedID.map { .string($0.uuidString) } ?? .null,
                 "tasks": .array(rows), "partial": .bool(included.count < recent.count)])
@@ -119,7 +119,7 @@ extension AppModel {
     }
 
     /// Voice and paired remote input use the same execution and never consume an editor draft.
-    func sendExternalTaskMessage(_ supplied: String, id: UUID, macVoice: Bool = false,
+    func sendExternalTaskMessage(_ supplied: String, id: UUID, macVoice: Bool = false, delegatedBy: String? = nil,
                                  authorized: @escaping () -> Bool = { true },
                                  finished: ((JSONValue) -> Void)? = nil) async throws -> JSONValue {
         let text = supplied.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -127,6 +127,9 @@ extension AppModel {
               !historyPersistence.blocksSubmission, !store.writeBlocked else { throw NativeError.message(L10n.text("Сообщение пустое, слишком большое или история требует восстановления.")) }
         let state = execution(for: id)
         if state.running {
+            if delegatedBy != nil && conversations.first(where: { $0.id == id })?.provider == "codex" {
+                throw NativeError.message(L10n.pick("Чат занят. Повторите передачу после ответа.", "Wait for the receiving chat to finish before delegating."))
+            }
             guard !macVoice else { throw NativeError.message(L10n.pick("Этот чат уже занят.", "This chat is already busy.")) }
             return try enqueueVoiceTaskUpdate(text, execution: state)
         }
@@ -156,7 +159,7 @@ extension AppModel {
                     finished?(.object(["status": .string("needs_attention"), "answer": .string("")]))
                     return
                 }
-                await perform(text, execution: state, confirmed: false, operatorInput: false, useDraft: false)
+                await perform(text, execution: state, confirmed: false, operatorInput: false, useDraft: false, delegatedBy: delegatedBy)
                 if var result = try? liveVoiceTaskStatus(id) {
                     if conversations.first(where: { $0.id == id })?.messages.last?.id == lastMessageBefore {
                         result = .object(["status": .string("needs_attention"), "answer": .string(L10n.text("Запрос не удалось сохранить или запустить. Проверьте сообщение об ошибке в приложении."))])
