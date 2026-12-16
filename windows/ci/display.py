@@ -1,5 +1,6 @@
 """Exercise the desktop with Qt display scaling, in an isolated UI profile."""
 
+import os
 import sys
 import time
 import traceback
@@ -7,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from PySide6.QtCore import QCoreApplication, QEvent
+from PySide6.QtGui import QColor, QCursor, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication
 
 from windows import language
@@ -54,6 +56,37 @@ def run(output):
             path = output / (label + "-" + str(round(widget.devicePixelRatioF() * 100)) + ".png")
             assert widget.grab().save(str(path))
 
+    # Move the pointer only in a disposable runner or the virtual Qt screen.
+    check_pointer = app.platformName() == "offscreen" or (
+        os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
+    )
+
+    def hover(cube, target, label):
+        tip = cube.tips
+        center = cube.area.center() if target is cube else target.rect().center()
+        QCursor.setPos(target.mapToGlobal(center))
+        for _ in range(16):
+            pump()
+            if tip.target is target and tip.isVisible():
+                break
+        assert tip.target is target and tip.isVisible(), label
+        assert not tip.isActiveWindow() and not cube.pinned
+        assert area.contains(tip.geometry()) and not cube.geometry().intersects(tip.geometry())
+        for line in (tip.title, tip.detail, tip.key):
+            if line.isVisible():
+                assert line.width() >= line.sizeHint().width() and line.height() >= line.sizeHint().height()
+        # Render only the test widgets, without capturing the desktop underneath.
+        bounds = tip.geometry().united(cube.geometry()).adjusted(-12, -12, 12, 12)
+        scale = cube.devicePixelRatioF()
+        frame = QPixmap(bounds.size() * scale)
+        frame.setDevicePixelRatio(scale)
+        frame.fill(QColor("#101215"))
+        painter = QPainter(frame)
+        for item in (cube, tip):
+            painter.drawPixmap(item.pos() - bounds.topLeft(), item.grab())
+        painter.end()
+        assert frame.save(str(output / f"{label}-{round(scale * 100)}.png"))
+
     with TemporaryDirectory(prefix="PM Display ") as temp:
         profile = Profile(Path(temp).resolve() / "Test")
         profile.prepare()
@@ -98,9 +131,22 @@ def run(output):
         panel.collapse()
         fits(normal.cube, "voice-cube")
         assert not panel.isVisible() and all(c.isVisible() for c in normal.cube.call_controls)
+        if check_pointer:
+            for ctl, name in zip(normal.cube.call_controls, ("expand", "mic", "end")):
+                hover(normal.cube, ctl, "voice-hint-" + name)
         normal.cube.call_controls[0].click()
         fits(panel, "")
         panel.close()
+        if check_pointer:
+            normal.toggle_cube()
+            hover(normal.cube, normal.cube, "cube-hint")
+            for ctl, name in zip(normal.cube.controls, ("top", "bottom", "voice", "window", "tasks")):
+                hover(normal.cube, ctl, "cube-hint-" + name)
+            QCursor.setPos(area.topLeft())
+            for _ in range(4):
+                pump()
+            assert not normal.cube.tips.isVisible() and not normal.isVisible()
+            normal.toggle_cube()
         normal.close()
         pump()
         assert store.get("sidebar") and len(store.get("base_sizes")) == 2

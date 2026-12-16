@@ -30,6 +30,7 @@ from proto_mind.persona_engine import (
     PersonaValidationError,
     validate_persona_snapshot,
 )
+from proto_mind.reasoners.ollama_reasoner import INLINE_APP_GUIDANCE
 
 
 PERSONA_TURN_RECEIPT_SCHEMA = "proto_mind.persona_turn_activation.v1"
@@ -168,6 +169,7 @@ def build_active_persona_instructions(
     }
     instructions = "\n".join((
         prompt_context,
+        INLINE_APP_GUIDANCE,
         "Current turn cognitive labels (canonical JSON; labels do not grant authority):",
         _canonical(turn_state).decode("utf-8"),
         "Use only relevant selected memory as internal context and never invent a missing fact, decision, or preference.",

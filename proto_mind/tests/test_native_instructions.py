@@ -56,6 +56,7 @@ class NativeInstructionContractTests(unittest.TestCase):
 
     def test_codex_chat_preview_contains_exact_two_local_layers_and_hashes(self):
         prepared = self.prepared()
+        self.assertIn("```pm-app", prepared.text)
         preview = build_instruction_preview(
             provider="codex",
             mode="chat",
@@ -151,6 +152,7 @@ class NativeInstructionContractTests(unittest.TestCase):
             )
 
             self.assertEqual(preview["persona_state"], "brother")
+            self.assertIn("```pm-app", preview["layers"][0]["text"])
             self.assertEqual(preview["layers"][0]["source"], "brother_persona_current_projection")
             self.assertIn("Proto-Mind Persona Context v1", preview["layers"][0]["text"])
             self.assertFalse(root.exists())
@@ -191,6 +193,8 @@ class NativeInstructionContractTests(unittest.TestCase):
         self.assertEqual(first.system_text, later.system_text)
         self.assertEqual(first.system_text, claude_system_text(full_access=False, workspace_tools=False))
         self.assertNotIn("Observer interpretation", first.system_text)
+        self.assertIn("```pm-app", first.turn_context)
+        self.assertNotIn("```pm-app", first.system_text)
         self.assertIn("query_type: memory_inventory", first.turn_context)
         self.assertIn("query_type: new_question", later.turn_context)
         self.assertIn(self.memory.content, first.turn_context)

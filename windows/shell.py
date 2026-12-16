@@ -12,6 +12,7 @@ from PySide6.QtGui import (
     QGuiApplication,
     QKeySequence,
     QShortcut,
+    QWindow,
 )
 from PySide6.QtWidgets import (
     QApplication,
@@ -22,7 +23,6 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMenu,
     QSplitter,
-    QWidget,
 )
 from shiboken6 import isValid
 
@@ -115,7 +115,14 @@ class Desktop(Features, QMainWindow):
             self.shortcuts.append(shortcut)
         self.dragging_pane = None
         self.toast_widget = None
-        QApplication.instance().installEventFilter(self)
+        # A process-wide Python filter forces Shiboken to wrap internal
+        # WebEngine QObjects mid-construction. Observe only our own windows,
+        # chrome and focus changes, including newly detached panes.
+        self.installEventFilter(self)
+        for pane in self.panes:
+            for widget in (pane, pane.header, pane.title):
+                widget.installEventFilter(self)
+        QApplication.instance().focusChanged.connect(self.focus_changed)
         self.install_features()
         self.refresh_nav()
         self.apply_preferences()
@@ -219,9 +226,26 @@ class Desktop(Features, QMainWindow):
                 except (OSError, AttributeError):
                     pass
 
+    def focus_changed(self, old, current):
+        if self.closing or not current:
+            return
+        for pane in self.panes:
+            if pane.isAncestorOf(current) and self.focus_index != pane.index:
+                self.focus_pane(pane)
+                return
+
     def eventFilter(self, obj, e):
-        if self.closing or not isinstance(obj, QWidget):
+        if self.closing:
             return False
+        if isinstance(obj, QWindow):
+            if e.type() != QEvent.MouseButtonPress:
+                return False
+            owner = next((w for w in (self, *self.panes) if w.isWindow() and w.windowHandle() == obj), None)
+            if owner is None:
+                return False
+            obj = owner.childAt(owner.mapFromGlobal(e.globalPosition().toPoint())) or owner
+        elif e.type() == QEvent.Show and obj.isWindow() and obj.windowHandle():
+            obj.windowHandle().installEventFilter(self)
         if (
             e.type() == QEvent.MouseButtonPress
             or e.type() == QEvent.FocusIn
@@ -388,6 +412,7 @@ class Desktop(Features, QMainWindow):
         else:
             self.cube.enter()
         self.store.set("cube", self.cube.enabled_mode)
+        self.panes[0].update_cube()
         self.apply_preferences()
 
     def set_workspace_visible(self, visible, activate=False):
@@ -869,7 +894,7 @@ class Desktop(Features, QMainWindow):
         self.hover_timer.stop()
         self.usage_timer.stop()
         self.update_timer.stop()
-        QApplication.instance().removeEventFilter(self)
+        QApplication.instance().focusChanged.disconnect(self.focus_changed)
         self.save_layout()
         self.finish_features()
         self.cube.hide()

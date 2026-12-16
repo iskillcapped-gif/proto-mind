@@ -22,7 +22,7 @@ from windows.tests.test_tasks import dispose, until
 
 
 class Inert(QObject):
-    progress = Signal(dict)
+    progress = Signal(object)
 
     def __init__(self, profile, account, parent):
         super().__init__(parent)
@@ -235,6 +235,17 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(len(self.store.messages(parent)), 2)
         pipe.finish(None, {"message": "test"})
 
+    def test_bridge_preserves_large_windows_ids_in_nested_events(self):
+        from windows.bridge import Bridge
+
+        bridge = Bridge(self.profile, parent=self.tasks)
+        received = []
+        bridge.progress.connect(lambda frame: self.tasks.tool.emit(None, frame))
+        self.tasks.tool.connect(lambda _, frame: received.append(frame))
+        event = {"event": "workspace_tool", "project": {"dev": 2**64 - 2, "ino": 2**89 + 47}}
+        bridge.progress.emit(event)
+        self.assertEqual(received, [event])
+
     def test_file_page_nested_fuzzy_atomic_replace_and_stale_attachment(self):
         from types import SimpleNamespace
         from windows.files import FilePage
@@ -243,6 +254,10 @@ class FlowTests(unittest.TestCase):
         folder.mkdir()
         source = folder / "FoldingWindowPreview.swift"
         source.write_text("old")
+        # Stage on the same volume outside the watched folder. Creating the
+        # temporary file must not race the observer before the actual rename.
+        replacement = self.root / "replacement.swift"
+        replacement.write_text("new")
         host = SimpleNamespace(
             tasks=self.tasks,
             store=self.store,
@@ -261,8 +276,6 @@ class FlowTests(unittest.TestCase):
         until(lambda: page.preview_data is not None)
         page.attach()
         original = self.store.chat(self.key).attachments
-        replacement = folder / "replacement.swift"
-        replacement.write_text("new")
         replacement.replace(source)
         until(lambda: page.preview_data.get("preview") == "new", timeout=5)
         self.assertIn("-old", page.updates.change["patch"])

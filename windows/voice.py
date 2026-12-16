@@ -306,7 +306,11 @@ class VoicePanel(QDialog):
             return
         self.muted = not self.muted
         self.mic.setIcon(icon("mute" if self.muted else "mic", GOLD if self.muted else TEXT, 22))
-        hint = t("Unmute", "Включить микрофон") if self.muted else t("Mute", "Выключить микрофон")
+        hint = (
+            t("Unmute microphone", "Включить микрофон")
+            if self.muted
+            else t("Mute microphone", "Выключить микрофон")
+        )
         self.mic.setToolTip(hint)
         self.mic.setAccessibleName(hint)
         self.channel.mute(self.muted)

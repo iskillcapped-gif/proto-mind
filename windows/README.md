@@ -1,6 +1,6 @@
 # Proto-Mind for Windows
 
-**0.81.3 · Windows x64 preview** · [Первый запуск на русском](START_RU.md)
+**0.82.0 · Windows x64 preview** · [Первый запуск на русском](START_RU.md)
 
 The Windows desktop runs locally on the PC. It shares the Python engine and
 provider protocols with macOS. The Qt interface, floating cube, audio devices,
@@ -15,6 +15,17 @@ keeps its own provider and permissions.
 The chat shows the active operation and keeps
 [corrections](../native/TASKS.md) between the relevant public work updates.
 
+Open **+ → Interactive demo** in any chat window.
+To make your own, ask for an interactive chart in chat and click **Run** on the
+answer. [Interactive answers](../README.md#interactive-answers)
+run in a disposable offline preview. Closing it discards the live controls and keeps the source.
+
+Open **Settings → Models**, choose an additional ChatGPT
+profile and select **Remove from list**. This keeps the sign-in and existing
+chats intact. **Restore profile** shows it again. Older duplicate names are
+numbered in creation order. If this is the default account, set a different
+one for new chats first.
+
 Use [project learning](../native/LEARNING.md).
 In Settings → Memory, choose Review first or Automatic. Use the profile switches
 for capture, recall and skill matching. Search and rate entries in the current
@@ -24,18 +35,20 @@ Open [Tasks and context](../native/TASKS.md).
 Queue text in a running chat, branch from a Codex answer, change the model
 for subsequent steps, check context or ask a separate question. With Codex
 and a project selected, the access menu includes project edits. This mode
-and Git review require the Windows sandbox to report ready. A real Windows
-installation still needs [acceptance checks](TESTING.md).
+and Git review require the Windows sandbox to report ready. See the remaining
+[device checks](TESTING.md), including physical audio.
 
 The in-chat preview introduced in 0.79.2 shows the latest authorized screen or Chromium
 observation in its originating chat. Click the image to enlarge, use the chevron
 to collapse, or open the observed tab. A target ring appears when coordinates are
 available. The preview does not grant screen access or save images in chat history.
 
+[Send private feedback](https://virencore.com/feedback/). Please leave out personal information, credentials and chat transcripts.
+
 ## Install the preview
 
-Download the [Windows x64 installer](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.81.3-beta/Proto-Mind-0.81.3-Windows-x64-Setup.exe)
-and [SHA256SUMS](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.81.3-beta/SHA256SUMS).
+Download the [Windows x64 installer](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.82.0-beta/Proto-Mind-0.82.0-Windows-x64-Setup.exe)
+and [SHA256SUMS](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.82.0-beta/SHA256SUMS).
 This preview has no publisher signature. It has been tested on
 a hosted Windows Server x64 desktop. A Windows 11 PC with real audio devices
 is the recommended next testing environment. No ARM64 build has been tested.
@@ -44,7 +57,7 @@ is the recommended next testing environment. No ARM64 build has been tested.
    Compare against a checksum obtained through a trusted channel before running.
 
    ```powershell
-   $setup = 'Proto-Mind-0.81.3-Windows-x64-Setup.exe'
+   $setup = 'Proto-Mind-0.82.0-Windows-x64-Setup.exe'
    $rows = @(Get-Content -LiteralPath .\SHA256SUMS | Where-Object {
        $_ -match ('^[0-9a-f]{64}\s+\*?' + [regex]::Escape($setup) + '$')
    })
@@ -83,9 +96,12 @@ is the recommended next testing environment. No ARM64 build has been tested.
   chat, project files, a browser, a PowerShell terminal or web messengers.
   Select a pane first, then choose a conversation. Detach, enlarge or restore
   panes with the header controls. Save a layout from the project context menu.
-- **Ctrl+Shift+Space** switches to the cube. Hover for a preview, click to
+- Click the mint cube in the main chat header or press **Ctrl+Shift+Space**.
+  The system tray menu also has **Switch cube mode**. Hover for a preview, click to
   keep the workspace open. Background tasks continue when the workspace is
   hidden. Closing the app is different. Check open tasks before quitting.
+  In 0.82.0, hover over the floating buttons to see what each click will do.
+  When a conversation is folded, the microphone hint follows the mute state.
 - **Ctrl+Shift+V** starts a conversation. The microphone in a composer does
   dictation. In **Settings → Voice** select a local voice or GPT Live.
   Local dictation uses a separately downloaded Vosk language pack, available

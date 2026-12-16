@@ -10,21 +10,37 @@ jump in a screen recording and checks the total. Try the same
 [eight-second clip](https://virencore.com/assets/show-me/seat-picker.mp4)
 in **+ → Show Me → Analyze clip**. [Walkthrough and privacy notes](native/SHOW_ME.md).
 
-## Download 0.81.3
+## Download 0.82.0
 
 | Platform | Package | First launch |
 | --- | --- | --- |
-| macOS 14+ · Apple Silicon | [Mac beta · DMG](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.81.3-beta/Proto-Mind-0.81.3-arm64-beta.dmg) | [Mac instructions](INSTALL_MACOS.md) · Ad-hoc signed, without Apple notarization |
-| Windows x64 | [Windows preview · EXE](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.81.3-beta/Proto-Mind-0.81.3-Windows-x64-Setup.exe) | [Windows instructions](windows/README.md) · [Первый запуск](windows/START_RU.md) · Unsigned |
+| macOS 14+ · Apple Silicon | [Mac beta · DMG](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.82.0-beta/Proto-Mind-0.82.0-arm64-beta.dmg) | [Mac instructions](INSTALL_MACOS.md) · Ad-hoc signed, without Apple notarization |
+| Windows x64 | [Windows preview · EXE](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.82.0-beta/Proto-Mind-0.82.0-Windows-x64-Setup.exe) | [Windows instructions](windows/README.md) · [Первый запуск](windows/START_RU.md) · Unsigned |
 
-[Checksums for both installers](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.81.3-beta/SHA256SUMS)
-· [Release notes](https://github.com/iskillcapped-gif/proto-mind/releases/tag/v0.81.3-beta)
+[Checksums for both installers](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.82.0-beta/SHA256SUMS)
+· [Release notes](https://github.com/iskillcapped-gif/proto-mind/releases/tag/v0.82.0-beta)
+· [Send private feedback](https://virencore.com/feedback/) · [Оставить отзыв](https://virencore.com/ru/feedback/)
 
 Both packages include their own runtimes and use per-user profiles. The Windows
 preview works directly on your PC. Its automated checks run on Windows Server
-x64. Tests on a personal Windows PC with physical audio devices are pending.
+x64. Physical microphone and speaker testing on a personal PC is still pending.
 The [portable Mac installation](native/Distribution/README.md) keeps the
 development profile separate.
+
+## Interactive answers
+
+Choose **+ → Interactive demo** to try the wave controls locally, even with an empty
+chat. Closing the demo leaves the draft intact. You can also ask an assistant
+to “Build a project quote calculator here in chat with sliders for hours and rate.”
+Press **Run** on its reply. Open the source to copy it, expand the card, restart
+the preview, or stop it. A second window can run the same answer independently.
+
+The desktop clients recognize a closed `pm-app` Markdown fence containing self-contained
+HTML, CSS and JavaScript. A complete `html` document in a code fence also works.
+The original source stays in the conversation. Opening a chat does not run that code.
+Preview state is temporary. Use sample data and keep secrets out of generated interfaces.
+The preview has no PM tools or signed-in browser session. Use inline assets instead
+of external URLs or libraries. [Implementation notes](native/ENGINEERING.md#interactive-answers).
 
 ## Voice on both desktops
 
@@ -48,7 +64,7 @@ For current development guidance, see [`AGENTS.md`](AGENTS.md). The [current pri
 
 ## Native macOS Direction
 
-The current development workspace is **Native 0.81.3 / PM Remote 0.2.0 Preview**, built with SwiftUI/AppKit over the existing Python cognitive core. Models can work with PM projects, conversations, browser pages, documents and explicitly connected services. This development line is separate from the earlier submitted Build Week baseline.
+The current development workspace is **Native 0.82.0 / PM Remote 0.2.0 Preview**, built with SwiftUI/AppKit over the existing Python cognitive core. Models can work with PM projects, conversations, browser pages, documents and explicitly connected services. This development line is separate from the earlier submitted Build Week baseline.
 
 **[Project memory and experience](native/LEARNING.md)** in 0.81.0 lets you
 choose **Review first** or **Automatic** under Settings → Memory. A new chat

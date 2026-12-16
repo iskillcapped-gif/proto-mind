@@ -36,6 +36,14 @@ ID-signed and notarized release is a separate distribution step. This beta has
 been checked locally with a disposable profile; a second-Mac trial is still
 pending.
 
+## Try an interactive answer
+
+Select **+ → Interactive demo** in an empty chat to try the wave controls without
+an account. For a generated answer, review the source before choosing **Run**.
+Use example data. Closing the preview discards its controls and preserves the source.
+
+[Send private feedback](https://virencore.com/feedback/) · [Оставить отзыв](https://virencore.com/ru/feedback/)
+
 ## Working in several chats
 
 Hover over the cube and click the list button to open Task center. Choose a
@@ -145,7 +153,7 @@ no account, API key or pre-generated answer.
   the conversation. API/local routes do not inherit those screen tools.
 - **Claude:** uses the unmodified Claude Code sign-in and the account's available
   models and usage limits. PM supports one Claude login; multiple ChatGPT
-  accounts remain independent. See [Claude setup](https://github.com/iskillcapped-gif/proto-mind/blob/v0.81.3-beta/CLAUDE_CONNECTION.md).
+  accounts remain independent. See [Claude setup](https://github.com/iskillcapped-gif/proto-mind/blob/v0.82.0-beta/CLAUDE_CONNECTION.md).
 - **Connected tools:** add your own MCP connections in Settings → Connections.
   Enabled services can perform actions on your behalf in authorized tasks.
 - **Saved attachments:** Library → Images / Files keeps copies of sent pictures,
@@ -154,7 +162,7 @@ no account, API key or pre-generated answer.
 - **iPhone preview:** the optional PM Remote connection starts off. PM Remote 0.2.0 supports replies to active questions in shared chats. The separate
   iOS project needs Xcode installation and private Tailscale pairing; no iPhone
   app is included in this DMG or published on the App Store. Physical-phone
-  verification is still pending. See [PM Remote setup](https://github.com/iskillcapped-gif/proto-mind/blob/v0.81.3-beta/ios/README.md).
+  verification is still pending. See [PM Remote setup](https://github.com/iskillcapped-gif/proto-mind/blob/v0.82.0-beta/ios/README.md).
 - **GitHub:** connect your own account in Settings → Connections. GitHub CLI
   (`gh`) is currently a separate prerequisite; follow the connection screen.
 - **Local models:** install and run Ollama separately, then select it in

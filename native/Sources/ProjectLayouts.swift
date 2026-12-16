@@ -191,7 +191,7 @@ final class ProjectLayouts: ObservableObject {
             guard let owner, let message = owner.messages.first(where: { $0.id == tab.message && $0.role == "assistant" }) else { return nil }
             let document = ResponseDocument(text: message.text, conversationTitle: owner.displayTitle)
             return panel.open(.answer(WorkspaceAnswerPreview(conversationID: owner.id, messageID: message.id,
-                                                             title: document.title, text: document.text)))
+                                                             title: document.title, text: document.text, allowsInteractive: !message.isError)))
         case .file:
             guard owner != nil, let preview else { return nil }
             return panel.open(preview)

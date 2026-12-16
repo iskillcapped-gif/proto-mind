@@ -50,7 +50,7 @@ class Offline:
 
 
 class LocalBridge(QObject):
-    progress = Signal(dict)
+    progress = Signal(object)
 
     def __init__(self, profile, account, parent):
         super().__init__(parent)

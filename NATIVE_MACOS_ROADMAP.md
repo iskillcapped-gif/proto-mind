@@ -4,6 +4,14 @@ Decision date: 2026-08-31. This is post-contest work for the operator's personal
 
 For the current priority map, see [Current Direction](PROTO_MIND_EVOLUTION_ROADMAP.md). This file preserves release contracts and historical evidence; a limitation or proposal in an older section is scoped to that release.
 
+## Interactive answers — Native 0.82.0 (155)
+
+The plus menu opens a local interactive example in each chat window.
+A finished response can include a runnable card with source, restart, expand
+and stop controls. Reopening a conversation does not start code. The portable
+application includes both the preview shell and the bilingual wave demo.
+See [interactive answers](native/ENGINEERING.md#interactive-answers).
+
 ## Voice command model — Native 0.81.3 (154), local development
 
 - Settings → Voice → GPT Live 1 → API usage now offers GPT-6.2 Sol, GPT-6.3 Astra, GPT-6 Luna and GPT-5.6 Luna for voice commands. The selected model and its standard input and output rates appear together.

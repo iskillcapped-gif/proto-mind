@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="__PM_LANG__">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wave Lab</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--ink:#ecfaf8;--muted:#a6bdc2;--aqua:#62e6cd;--gold:#ffd38b}
+body{margin:0;color:var(--ink);font:13px system-ui,sans-serif;background:radial-gradient(ellipse at 74% 0,#163239,transparent 62%),#10181e}
+main{min-height:100vh;padding:16px clamp(14px,4vw,28px);display:flex;flex-direction:column;gap:12px}
+header,section,label,.legend{display:flex;align-items:center;justify-content:space-between;gap:8px}
+h1{margin:0;font-size:clamp(16px,3vw,20px);font-weight:580;letter-spacing:-.4px}
+button{cursor:pointer;border:1px solid #46948d66;background:#194541;border-radius:18px;color:var(--aqua);padding:6px 11px;font:550 12px system-ui}
+button[aria-pressed=false]{color:#bfcccc;background:#ffffff0b;border-color:#ffffff20}
+button:hover{border-color:var(--aqua)}
+.figure{position:relative;flex:1;min-height:110px}
+#spot{position:absolute;pointer-events:none;width:9px;height:9px;transform:translate(-50%,-50%);background:#e1fffb;border:2px solid var(--aqua);box-shadow:0 0 0 6px #62e6cd38;border-radius:50%}
+svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;cursor:crosshair}
+.legend{font:11px system-ui;color:var(--muted);justify-content:flex-start;gap:15px}
+.legend span::before{content:'';display:inline-block;height:2px;width:13px;background:var(--aqua);margin:0 5px 3px 0}
+.legend span:last-child::before{background:var(--gold)}
+section{gap:clamp(18px,6vw,42px);margin:2px 0 3px}
+.control{flex:1;min-width:0}
+output{color:var(--aqua);font-variant-numeric:tabular-nums;font-weight:600}
+input{appearance:none;cursor:pointer;width:100%;height:22px;margin:4px 0 0;background:transparent}
+input::-webkit-slider-runnable-track{height:4px;border-radius:9px;background:linear-gradient(90deg,var(--aqua) var(--pos),#ffffff24 var(--pos))}
+input::-webkit-slider-thumb{appearance:none;width:14px;height:14px;border-radius:50%;background:var(--ink);margin-top:-5px;box-shadow:0 0 10px #52e8cd77}
+:focus-visible{outline:2px solid var(--aqua);outline-offset:2px}
+@media(max-width:355px){main{gap:8px;padding:12px}section{flex-direction:column;gap:6px;align-items:stretch}.figure{min-height:85px}.legend{gap:8px}}
+</style>
+</head>
+<body>
+<main>
+<header><h1 id="title">Wave Lab</h1><button id="mix" aria-pressed="true">+ Harmonic</button></header>
+<div class="figure">
+<svg viewBox="0 0 600 150" preserveAspectRatio="none" role="img" aria-labelledby="title">
+<defs>
+  <pattern id="grid" width="30" height="25" patternUnits="userSpaceOnUse"><path d="M30 0H0V25" stroke="#9ec9cf" opacity=".19" stroke-width=".9" fill="none"/></pattern>
+  <linearGradient id="fade" x2="0" y2="1"><stop stop-color="#4af2d0" stop-opacity=".22"/><stop offset="1" stop-color="#4af2d0" stop-opacity="0"/></linearGradient>
+</defs>
+<rect width="600" height="150" fill="url(#grid)"/>
+<path stroke="#7fcac5" opacity=".28" d="M0 75H600"/>
+<path id="fill" fill="url(#fade)"/>
+<path id="base" stroke="#ffd38b" stroke-width="1.5" stroke-dasharray="4 5" fill="none" vector-effect="non-scaling-stroke"/>
+<path id="result" stroke="#62e6cd" stroke-width="2.6" fill="none" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+<path id="marker" stroke="#62e6cd" stroke-dasharray="2 3" opacity=".6"/>
+</svg>
+<span id="spot" aria-hidden="true"></span>
+</div>
+<div class="legend"><span id="signal">Result</span><span id="fundamental">Base wave</span></div>
+<section>
+<div class="control"><label for="frequency"><span id="freqLabel">Frequency</span><output id="hz"></output></label><input type="range" id="frequency" min=".5" max="6" step=".1" value="2.5"></div>
+<div class="control"><label for="phase"><span id="phaseLabel">Phase</span><output id="degrees"></output></label><input type="range" id="phase" min="0" max="360" step="5" value="55"></div>
+</section>
+</main>
+<script>
+const el = id => document.getElementById(id);
+const ru = document.documentElement.lang === 'ru';
+if (ru) {
+  Object.entries({title:'Синтез волн',mix:'+ Гармоника',signal:'Результат',fundamental:'Исходная волна',freqLabel:'Частота',phaseLabel:'Фаза'})
+    .forEach(([id,str])=>el(id).textContent=str);
+}
+let x = 298, harmonic = true;
+function wave(i,baseOnly) {
+  const t = 2*Math.PI*i/600*Number(el('frequency').value);
+  return 75 - 45*Math.sin(t) - (baseOnly || !harmonic ? 0 : 21*Math.sin(3*t+Number(el('phase').value)*Math.PI/180));
+}
+function mark() {
+  el('marker').setAttribute('d','M'+x+' 0V150');
+  el('spot').style.left=x/6+'%';
+  el('spot').style.top=wave(x,false)/1.5+'%';
+}
+function draw() {
+  for (const id of ['frequency','phase']) {
+    const range = el(id);
+    range.style.setProperty('--pos',(range.value-range.min)/(range.max-range.min)*100+'%');
+  }
+  el('hz').textContent=Number(el('frequency').value).toFixed(1)+(ru?' Гц':' Hz');
+  el('degrees').textContent=el('phase').value+'°';
+  const path = base => 'M'+Array.from({length:401},(_,i)=>i*1.5+' '+wave(i*1.5,base).toFixed(2)).join('L');
+  const signal=path(false);
+  el('result').setAttribute('d',signal);
+  el('fill').setAttribute('d',signal+'V150H0Z');
+  el('base').setAttribute('d',path(true));
+  mark();
+}
+document.querySelector('svg').addEventListener('pointermove',e=>{
+  const bounds=e.currentTarget.getBoundingClientRect();
+  x=Math.round(600*(e.clientX-bounds.left)/bounds.width);
+  mark();
+});
+el('mix').onclick=()=>{
+  harmonic=!harmonic;
+  el('mix').setAttribute('aria-pressed',String(harmonic));
+  el('phase').disabled=!harmonic;
+  el('phase').parentElement.style.opacity=harmonic?1:.4;
+  draw();
+};
+document.addEventListener('input',draw);
+document.addEventListener('change',draw);
+draw();
+</script>
+</body>
+</html>

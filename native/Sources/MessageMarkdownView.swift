@@ -4,8 +4,9 @@ struct MarkdownBlock: Equatable {
     enum Kind: Equatable { case text, heading(Int), code(String), listItem(String, Int), quote, rule, table(MarkdownTable) }
     let kind: Kind
     let content: String
+    var interactive: InlineDocument? = nil
 
-    static func parse(_ source: String) -> [MarkdownBlock] {
+    static func parse(_ source: String, allowsInteractive: Bool = false) -> [MarkdownBlock] {
         var result: [MarkdownBlock] = []
         var paragraph: [String] = []
         var code: [String] = []
@@ -21,14 +22,16 @@ struct MarkdownBlock: Equatable {
             paragraphKind = .text
             continuationIndent = 0
         }
-        let lines = source.components(separatedBy: "\n")
+        let lines = source.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
         var consumedThrough = -1
         for (index, line) in lines.enumerated() {
             if index <= consumedThrough { continue }
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if let opened = fence {
                 if trimmed.hasPrefix(opened) && trimmed.dropFirst(opened.count).allSatisfy({ $0 == opened.first }) {
-                    result.append(MarkdownBlock(kind: .code(language), content: code.joined(separator: "\n")))
+                    let content = code.joined(separator: "\n")
+                    let app = allowsInteractive ? InlineDocument.parse(info: language, source: content) : nil
+                    result.append(MarkdownBlock(kind: .code(language), content: content, interactive: app))
                     code = []; fence = nil
                 } else { code.append(line) }
             } else if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
@@ -36,7 +39,7 @@ struct MarkdownBlock: Equatable {
                 let delimiter = trimmed.first!
                 let marker = String(trimmed.prefix(while: { $0 == delimiter }))
                 fence = marker
-                language = String(trimmed.dropFirst(marker.count).prefix(32)).trimmingCharacters(in: .whitespaces)
+                language = String(trimmed.dropFirst(marker.count).prefix(96)).trimmingCharacters(in: .whitespaces)
             } else if trimmed.isEmpty { flush() }
             else if let parsed = MarkdownTable.parse(lines, at: index) {
                 flush()
@@ -120,21 +123,25 @@ struct MarkdownBlock: Equatable {
 }
 
 struct MessageMarkdownView: View, Equatable {
+    enum PreviewMode { case disabled, streaming, answer }
+
     let text: String
     let copy: (String) -> Void
     var openLink: ((URL) -> Void)? = nil
     /// Words being found in the chat, highlighted where they occur.
     var highlight = ""
+    var previewMode: PreviewMode = .disabled
 
     /// A message's actions stay the same while it is shown. Comparing only what is drawn
     /// lets `.equatable()` skip unchanged messages whenever anything else in the app updates;
     /// otherwise every message re-parsed its Markdown on each live update of a running task.
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.text == rhs.text && (lhs.openLink == nil) == (rhs.openLink == nil) && lhs.highlight == rhs.highlight
+            && lhs.previewMode == rhs.previewMode
     }
 
     var body: some View {
-        let blocks = MarkdownBlock.parse(text)
+        let blocks = MarkdownBlock.parse(text, allowsInteractive: previewMode == .answer)
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
                 blockView(block).padding(.top, spacing(before: block, previous: index == 0 ? nil : blocks[index - 1]))
@@ -189,19 +196,35 @@ struct MessageMarkdownView: View, Equatable {
                 case .table(let table):
                     MarkdownTableView(table: table, allowFileLinks: openLink != nil, highlight: highlight)
                 case .code(let language):
-                    VStack(alignment: .leading, spacing: 0) {
-                        HStack {
-                            Text(language.isEmpty ? L10n.text("Код") : language)
-                            Spacer()
-                            Button { copy(block.content) } label: { Label(L10n.text("Копировать"), systemImage: "doc.on.doc") }.buttonStyle(.nativeHover)
-                        }.font(.system(size: 10)).foregroundStyle(.secondary).padding(11)
-                        Divider()
-                        ScrollView(.horizontal) {
-                            Text(ChatFindModel.highlighted(AttributedString(block.content), highlight)).font(NativeTheme.codeFont).padding(13).textSelection(.enabled)
-                        }
-                    }.background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10))
-                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.08)))
+                    if let document = block.interactive {
+                        InlineAppCard(document: document, copy: copy, highlight: highlight).id(document)
+                    } else if previewMode == .streaming && InlineDocument.requested(in: language) {
+                        DisclosureGroup {
+                            codeBlock(language, block.content)
+                        } label: {
+                            Label(L10n.pick("Готовлю интерактив", "Preparing interactive preview"), systemImage: "waveform.path")
+                            Text(ByteCountFormatter.string(fromByteCount: Int64(block.content.utf8.count), countStyle: .file))
+                                .monospacedDigit().foregroundStyle(.secondary)
+                        }.font(.system(size: 12, weight: .medium)).foregroundStyle(PanelDesign.tint)
+                    } else {
+                        codeBlock(language, block.content)
+                    }
                 }
+    }
+
+    private func codeBlock(_ language: String, _ content: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(language.isEmpty ? L10n.text("Код") : language)
+                Spacer()
+                Button { copy(content) } label: { Label(L10n.text("Копировать"), systemImage: "doc.on.doc") }.buttonStyle(.nativeHover)
+            }.font(.system(size: 10)).foregroundStyle(.secondary).padding(11)
+            Divider()
+            ScrollView(.horizontal) {
+                Text(ChatFindModel.highlighted(AttributedString(content), highlight)).font(NativeTheme.codeFont).padding(13).textSelection(.enabled)
+            }
+        }.background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.08)))
     }
 }
 

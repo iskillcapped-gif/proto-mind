@@ -16,9 +16,10 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QApplication, QMenu, QWidget
 
 from windows.design import BLUE, GOLD, ICON, INK, MINT, TEXT, action, button, icon, pop
+from windows.hints import describe, hints
 from windows.language import t
 from windows.orbit import draw
-from windows.panes import fit_rect
+from windows.panes import fit_rect, side_action
 
 
 class Cube(QWidget):
@@ -27,6 +28,9 @@ class Cube(QWidget):
             None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus
         )
         self.host = host
+        self.setObjectName("floatingCube")
+        self.tips = hints()
+        self.installEventFilter(self.tips)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setAccessibleName(t("Proto-Mind cube", "Куб Proto-Mind"))
@@ -55,17 +59,19 @@ class Cube(QWidget):
                     36,
                     76,
                 ),
-                ("sidebar", t("Normal mode", "Обычный режим"), host.toggle_cube, 72, 76),
-                ("tasks", t("Tasks and replies", "Задачи и ответы"), host.show_tasks, 0, 76),
+                (
+                    "window",
+                    t("Return to normal window", "Вернуться в обычное окно"),
+                    host.toggle_cube,
+                    72,
+                    76,
+                ),
+                ("tasks", t("Show tasks and replies", "Показать задачи и ответы"), host.show_tasks, 0, 76),
             ]
         ):
-            b = button(name, caption, fn, size=33, color=MINT if i == 2 else TEXT, pixels=17)
+            b = button(name, caption, fn, size=33, color=MINT if i == 2 else TEXT, pixels=19)
             b.setParent(self)
-            b.setStyleSheet(
-                "QPushButton{background:#21282f; border:1px solid #3b454e; border-radius:16px;}"
-                "QPushButton:hover{background:#34595b;border-color:#75dcd0;}"
-                "QPushButton:pressed{background:#43666d;}"
-            )
+            b.setObjectName("orbitAction")
             b.move(x, y)
             b.hide()
             self.controls.append(b)
@@ -74,7 +80,7 @@ class Cube(QWidget):
             (
                 ("expand", t("Expand conversation", "Развернуть разговор"), "restore", TEXT),
                 ("mic", t("Mute microphone", "Выключить микрофон"), "mute", MINT),
-                ("hangup", t("End conversation", "Завершить разговор"), "close", "#ff6574"),
+                ("hangup", t("End conversation", "Завершить разговор"), "close", "#ff8992"),
             )
         ):
             b = button(
@@ -86,7 +92,14 @@ class Cube(QWidget):
                 pixels=18,
             )
             b.setParent(self)
-            b.setStyleSheet(self.controls[0].styleSheet())
+            b.setObjectName(("orbitAction", "orbitMic", "orbitEnd")[i])
+            if method == "close":
+                b.setToolTip(
+                    t(
+                        "End conversation\nChat tasks keep running",
+                        "Завершить разговор\nЗадачи в чате продолжат выполняться",
+                    )
+                )
             b.move(2 + 37 * i, 76)
             b.hide()
             self.call_controls.append(b)
@@ -98,6 +111,7 @@ class Cube(QWidget):
         self.area = QRect(35, 0, 76, 76)
 
     def menu(self, position):
+        self.tips.track_cube(self, None)
         m = QMenu(self)
         if self.host.update_release:
             label = t("Update", "Обновить") + " · " + self.host.update_release.version
@@ -170,26 +184,69 @@ class Cube(QWidget):
         self.update()
 
     def sync_controls(self):
+        # In classic mode there are no side buttons to the left of the voice orb.
+        self.area.moveLeft(18 if self.folded and not self.enabled_mode else 35)
         for i, ctl in enumerate(self.controls):
             ctl.setVisible(self.enabled_mode and self.hovered and (i < 2 or not self.folded))
         for ctl in self.call_controls:
             ctl.setVisible(self.folded is not None)
+        for i, ctl in enumerate(self.controls[:2], 1):
+            shown = self.host.panes[i].shown
+            describe(ctl, side_action(i, shown))
+            ctl.setIcon(icon("side" + str(i), MINT if shown else TEXT, 19))
+        describe(
+            self.controls[2],
+            t("Show voice conversation", "Открыть разговор")
+            if self.voice_busy
+            else t("Start voice conversation", "Начать голосовой разговор"),
+        )
+        self.describe_core()
         if self.folded:
             muted = self.folded.muted
             mic = self.call_controls[1]
-            hint = t("Unmute", "Включить микрофон") if muted else t("Mute microphone", "Выключить микрофон")
-            mic.setToolTip(hint)
-            mic.setAccessibleName(hint)
+            hint = (
+                t("Unmute microphone", "Включить микрофон")
+                if muted
+                else t("Mute microphone", "Выключить микрофон")
+            )
+            if not self.folded.mic.isEnabled():
+                hint = t("Microphone unavailable", "Микрофон пока недоступен")
+            describe(mic, hint)
             mic.setEnabled(self.folded.mic.isEnabled())
             mic.setIcon(icon("mute" if muted else "mic", GOLD if muted else MINT, 18))
-            self.call_controls[0].setIcon(icon("expand", MINT if self.folded.pending else TEXT, 18))
-            self.setToolTip(self.folded.title.text())
+            if mic.property("muted") != muted:
+                mic.setProperty("muted", muted)
+                mic.style().polish(mic)
+            expand = self.call_controls[0]
+            describe(
+                expand,
+                t("Review the phrase", "Развернуть и проверить фразу")
+                if self.folded.pending
+                else t("Expand conversation", "Развернуть разговор"),
+            )
+            expand.setIcon(icon("expand", MINT if self.folded.pending else TEXT, 18))
+
+    def describe_core(self):
+        if self.folded and not self.enabled_mode:
+            action = t("Click to expand the conversation", "Нажмите, чтобы развернуть разговор")
+        elif self.pinned:
+            action = t("Click to hide the workspace", "Нажмите, чтобы скрыть окна")
         else:
-            self.setToolTip("")
+            action = t("Click to keep the workspace open", "Нажмите, чтобы закрепить окна")
+        if self.folded:
+            status = self.folded.title.text() or t("Voice conversation", "Голосовой разговор")
+            self.setToolTip(status + "\n" + action)
+        else:
+            self.setToolTip(action + "\n" + t("Drag to move the cube", "Потяните, чтобы переместить куб"))
+
+    def hideEvent(self, event):
+        self.tips.track_cube(self, None)
+        super().hideEvent(event)
 
     def hold(self):
         if self.enabled_mode:
             self.pinned = True
+            self.describe_core()
             self.host.set_workspace_visible(True, True)
             self.raise_()
             self.update()
@@ -200,6 +257,7 @@ class Cube(QWidget):
                 self.folded.restore()
             return
         self.pinned = not self.pinned
+        self.describe_core()
         self.host.set_workspace_visible(self.pinned, self.pinned)
         self.suppress = not self.pinned
         self.raise_()
@@ -212,8 +270,6 @@ class Cube(QWidget):
         ).fetchone()[0]
         self.voice_busy = self.host.voice_active()
         self.sync_controls()
-        for i in (1, 2):
-            self.controls[i - 1].setIcon(icon("side" + str(i), MINT if self.host.panes[i].shown else TEXT))
         self.update()
 
     def watch(self):
@@ -227,6 +283,18 @@ class Cube(QWidget):
                 self.suppress = False
             self.sync_controls()
             self.update()
+        target = None
+        if (
+            self.drag is None
+            and self.isVisible()
+            and self.rect().contains(mouse)
+            and not QApplication.activePopupWidget()
+            and not QApplication.activeModalWidget()
+        ):
+            target = self.childAt(mouse)
+            if not target and self.area.contains(mouse):
+                target = self
+        self.tips.track_cube(self, target)
         if over:
             self.until = time.monotonic() + 0.23
         if self.enabled_mode and not self.pinned:
@@ -276,7 +344,7 @@ class Cube(QWidget):
                 continue
             p.setPen(QPen(QColor(INK), 1.5))
             p.setBrush(QColor(color))
-            bubble = QRectF(86, y, 23, 23)
+            bubble = QRectF(self.area.right() - 24, y, 23, 23)
             p.drawEllipse(bubble)
             font = p.font()
             font.setBold(True)

@@ -75,6 +75,29 @@ lifetimes.
 
 ## macOS interface
 
+### Interactive answers
+
+`MessageMarkdownView` enables cards for finished assistant answers in a conversation or
+an answer panel. `InlineDocument.swift` and `windows/inline_document.py` recognize matching
+closed fences, including `pm-app Optional title`, and cap each payload at 192 KiB of UTF-8.
+Leave incomplete, empty and oversized examples in the ordinary code renderer. The model
+guidance in `ollama_reasoner.py` belongs in the per-turn context and the active Persona
+projection. Changing Claude's stable system prompt would change its session contract.
+
+`InlineAppCard` and `windows/inline_card.py` keep launch and display state local to a single
+message and window. Only the demo explicitly selected from + starts on creation. The original
+Markdown remains the history and export source. The renderer receives just the code block,
+encoded as base64 in the packaged `proto_mind/inline_app.html` shell. Preserve the opaque
+origin of its `allow-scripts` iframe, the resource policy and native navigation restrictions.
+Use a new non-persistent WKWebView or off-the-record WebEngine profile every run, with no
+message handlers, project URLs, file pickers, downloads or privileged browser tabs.
+`interactive_demo.html` is the packaged bilingual sample. Both files are copied by the local
+build, the portable Mac packager and the Windows assembler.
+
+Run `bash scripts/test_native.sh --inline-only` for parsing and a live WebKit slider check.
+The Windows tests in `windows/tests/test_inline_app.py` include a disposable loopback provider,
+chat refresh, isolation, source view, reset, focus and switching conversations.
+
 ### Transcripts and input
 
 The transcript renders the latest 30 messages in a non-lazy stack and loads older messages on

@@ -16,6 +16,7 @@ struct WorkspaceAnswerPreview {
     let messageID: UUID
     let title: String
     let text: String
+    var allowsInteractive = true
 }
 
 struct WorkspacePanelTab: Identifiable {
@@ -211,7 +212,7 @@ extension AppModel {
         let document = ResponseDocument(text: message.text,
             conversationTitle: conversations.first { $0.id == conversationID }?.displayTitle ?? "")
         panel.open(.answer(WorkspaceAnswerPreview(conversationID: conversationID, messageID: message.id,
-            title: document.title, text: document.text)))
+            title: document.title, text: document.text, allowsInteractive: !message.isError)))
     }
 
     func showProjectFiles(in panel: WorkspacePanelModel? = nil) {

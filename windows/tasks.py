@@ -119,7 +119,7 @@ class Tasks(QObject):
     previewChanged = Signal(str)
     completed = Signal(str, str, str)
     warning = Signal(str, str)
-    tool = Signal(object, dict)
+    tool = Signal(object, object)  # Preserve the exact bridge frame, including filesystem IDs.
 
     def __init__(self, store: Store, parent=None, factory=Bridge):
         super().__init__(parent)

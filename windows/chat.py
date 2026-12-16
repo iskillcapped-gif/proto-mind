@@ -8,7 +8,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
     QPainter,
@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 from shiboken6 import isValid
 
 from proto_mind.native_bridge import describe_input
+from windows.inline_document import InlineDocument, answer_parts, live_text
 from windows.chat_activity import activity_text, live_items, live_log, segments, stream_tail
 from windows.design import (
     GOLD,
@@ -53,6 +54,7 @@ from windows.design import (
     text,
 )
 from windows.language import effort_name, label, provider_name, t
+from windows.inline_card import InlineCard
 from windows.flow_view import FlowSheet, access_menu, flow_controls, guarded, mode_title, response_actions
 
 
@@ -281,6 +283,8 @@ class ChatView(QFrame):
         self.binding = False
         self.shown_count = 40
         self.auto_bottom = True
+        self.cards = {}
+        self.example = None
         self.last_rows = ()
         self.live_text = None
         self.setMinimumWidth(272)
@@ -300,6 +304,7 @@ class ChatView(QFrame):
         inner.addWidget(self.start, 1)
         self.page, self.thread = panel(margin=(1, 18, 6, 10), gap=16)
         self.view = scroll(self.page)
+        self.view.viewport().installEventFilter(self)
         self.view.verticalScrollBar().rangeChanged.connect(self.grew)
         self.view.verticalScrollBar().valueChanged.connect(self.scrolled)
         inner.addWidget(self.view, 1)
@@ -348,7 +353,7 @@ class ChatView(QFrame):
         self.input.imagePasted.connect(lambda image: self.host.attach_paste(self.key, self, image))
         bar = box(row=True, gap=3)
         composer.addLayout(bar)
-        self.plus = button("plus", t("Add", "Добавить"), self.plus_menu, pixels=20)
+        self.plus = button("plus", t("Attach files and open tools", "Вложения и инструменты"), self.plus_menu, pixels=20)
         self.access = button("shield", t("Access", "Доступ"), self.full_menu, style="compact")
         self.access.setMinimumWidth(30)
         self.models = button(
@@ -377,6 +382,7 @@ class ChatView(QFrame):
         self.findbar.reset()
         if getattr(self, "key", None) and self.key != key:
             self.host.stop_dictation(self)
+            self.dismiss_example(refresh=False)
         self.key = key
         self.preview.sync()
         self.shown_count = 40
@@ -459,8 +465,10 @@ class ChatView(QFrame):
         if self.last_rows != snapshot:
             rows = self.store.messages(key, self.shown_count + 1, near=self.findbar.active)
             self.last_rows = snapshot
-            self.start.setVisible(not rows)
-            self.view.setVisible(bool(rows))
+            if self.example and self.example_seq != (rows[-1]["seq"] if rows else None):
+                self.dismiss_example(refresh=False)
+            self.start.setVisible(not rows and self.example is None)
+            self.view.setVisible(bool(rows) or self.example is not None)
             self.badge.setVisible(not rows)
             self.start.refresh(chat, self.compact)
             if chat.workspace:
@@ -511,7 +519,22 @@ class ChatView(QFrame):
         if self.key in self.tasks.running:
             self.updateTimer.start()
 
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Resize and obj is self.view.viewport():
+            for card in self.cards.values():
+                card.fit()
+            if self.example is not None:
+                self.example.fit()
+        return super().eventFilter(obj, event)
+
     def render(self, chat, rows, run):
+        # An ordinary status update rebuilds the transcript. Move live cards
+        # out before deleting the old rows so their JS state survives.
+        previous, self.cards = self.cards, {}
+        for card in previous.values():
+            card.setParent(self.page)
+        if self.example is not None:
+            self.thread.removeWidget(self.example)
         clear(self.thread)
         self.live_text = None
         if len(rows) > self.shown_count:
@@ -533,7 +556,10 @@ class ChatView(QFrame):
             if tail == str(row["seq"]) and row["turn"] == run.turn:
                 self.thread.addWidget(self.live_text)
                 placed = True
-            self.message(chat, row, correction=position in progress and row["role"] == "user")
+            self.message(chat, row, previous, correction=position in progress and row["role"] == "user")
+        for card in previous.values():
+            card.release()
+            card.deleteLater()
         if run:
             holder, l = panel(gap=8)
             if not placed:
@@ -559,6 +585,8 @@ class ChatView(QFrame):
             )
             l.addLayout(headline)
             self.thread.addWidget(holder)
+        if self.example is not None:
+            self.thread.addWidget(self.example)
         self.thread.addStretch(1)
         if self.auto_bottom and self.findbar.active is None:
             QTimer.singleShot(0, self, self.grew)
@@ -589,13 +617,13 @@ class ChatView(QFrame):
             self.status.setText(f"{mode}   ·   {elapsed // 60}:{elapsed % 60:02}")
             self.live_text.setVisible(bool(run.text))
             if run.text:
-                self.live_text.present(run.text)
+                self.live_text.present(live_text(run.text, t("Preparing interactive preview", "Готовлю интерактив")))
 
     def show_log(self, run):
         latest = next((e["log"] for e in reversed(run.log) if "log" in e), {})
         self.host.receipt(run.chat.id, self, {"work_log": latest}, "running")
 
-    def message(self, chat, row, *, correction=False):
+    def message(self, chat, row, previous, *, correction=False):
         user = row["role"] == "user"
         notice = row["role"] == "notice"
         holder, l = panel("bubble" if user else "", margin=(14, 10, 14, 8) if user else 0, gap=4)
@@ -649,11 +677,23 @@ class ChatView(QFrame):
             l.addWidget(text(t("Recovered text · verify files separately","Текст восстановлен · проверьте файлы отдельно"),13,MINT,wrap=True))
         if not user and detail.get("sender"):
             l.addWidget(text(t("Passed by ","Передал ") + detail["sender"],12,SOFT,wrap=True))
-        body = Readable(value, user or notice)
-        if row["seq"] == self.findbar.active:
-            self.findbar.highlight(body)
-        body.anchorClicked.connect(lambda url: self.host.follow_link(chat.id, url, self))
-        l.addWidget(body)
+        finding = row["seq"] == self.findbar.active
+        ready = row["role"] == "assistant" and row["status"] == "complete" and not row["pending"]
+        parts = answer_parts(value) if ready and not finding else [value]
+        for index, part in enumerate(parts):
+            if isinstance(part, InlineDocument):
+                key = (chat.id, row["seq"], index, part)
+                card = previous.pop(key, None) or InlineCard(part, self.view)
+                self.cards[key] = card
+                l.addWidget(card)
+                card.fit()
+                card.show()
+                continue
+            body = Readable(part, user or notice)
+            if finding:
+                self.findbar.highlight(body)
+            body.anchorClicked.connect(lambda url: self.host.follow_link(chat.id, url, self))
+            l.addWidget(body)
         if user:
             if correction:
                 when = datetime.fromisoformat(row["time"]).astimezone().strftime("%H:%M")
@@ -796,6 +836,33 @@ class ChatView(QFrame):
             )
         pop(b, menu)
 
+    def show_example(self):
+        if self.findbar.active is not None:
+            self.findbar.exit()
+        if self.example is None:
+            try:
+                document = InlineDocument.example(t("en", "ru"))
+            except (OSError, UnicodeError):
+                report(self, t("Interactive demo", "Интерактив"), t("Example unavailable", "Пример недоступен"))
+                return
+            rows = self.store.messages(self.key, 1)
+            self.example_seq = rows[-1]["seq"] if rows else None
+            self.example = InlineCard(document, self.view, self.dismiss_example)
+            self.last_rows = None
+            self.refresh(self.key)
+        QTimer.singleShot(0, self, self.bottom)
+
+    def dismiss_example(self, *, refresh=True):
+        if self.example is not None:
+            self.thread.removeWidget(self.example)
+            self.example.release()
+            self.example.hide()
+            self.example.deleteLater()
+            self.example = None
+            if refresh:
+                self.last_rows = None
+                self.refresh(self.key)
+
     def plus_menu(self):
         menu = QMenu(self)
         key = self.key
@@ -816,6 +883,7 @@ class ChatView(QFrame):
             enabled=not QApplication.clipboard().image().isNull(),
         )
         action(menu, "video", t("Video or audio…", "Видео или аудио…"), lambda: self.host.media(key, self))
+        action(menu, "wave", t("Interactive demo", "Интерактив"), self.show_example)
         menu.addSeparator()
         action(
             menu,
@@ -957,7 +1025,7 @@ class ChatView(QFrame):
         self.access.setIcon(icon("shield", GOLD if full else SOFT))
         value = mode_title(self.tasks.flow.mode(chat))
         self.access.setText("" if self.compact else " " + value + "  ⌃")
-        self.access.setToolTip(value)
+        self.access.setToolTip(t("Choose access", "Выбрать доступ") + "\n" + value)
         if self.compact:
             self.access.setFixedWidth(30)
         else:
@@ -967,7 +1035,9 @@ class ChatView(QFrame):
         value = label(ms)
         if ms.effort:
             value += " · " + effort_name(ms.effort)
-        self.models.setToolTip(provider_name(ms.provider) + "  ·  " + value)
+        provider = provider_name(ms.provider)
+        summary = provider if value == provider else provider + "  ·  " + value
+        self.models.setToolTip(t("Model and effort", "Модель и усилие") + "\n" + summary)
         maximum = max(68, min(198 if self.compact else 350, self.content.width() - 175 - (0 if self.micro else self.access.width())))
         self.models.setText(
             (

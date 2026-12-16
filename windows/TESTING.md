@@ -82,6 +82,7 @@ There is no release, site or package-publishing step.
 | --- | --- |
 | Tasks | Two real bridge processes with offline test replies, isolation, missing service, crash recovery, delayed local writes, correction and resume guards |
 | UI | English and Russian startup, model picker, cloud switch, visible update entry, voice states, independent drafts and files, tab restoration, cube and detachment |
+| Hover | On the hosted runner at 125% and 150%, move the pointer over the cube and folded voice controls. Check label placement, size, focus and dismissal. Preview images contain only the test widgets. |
 | Services | API and browser tool calls on loopback, simulated bot transport, private phone pairing and selected-chat access |
 | Desktop input | A disposable window on a dedicated hosted desktop, focus, coordinates, Unicode, exclusive control and release |
 | Media | Selected window recording, decoded frames, synthetic audio, isolated worktree changes, conflicts and review |
@@ -121,6 +122,9 @@ microphone quality, real account access or Windows 11 hardware compatibility.
 2. Sign in with test subscriptions. Check account changes, model and effort
    lists, quotas and sign-out. Use a deliberately small authorized prompt if
    model billing is acceptable. Confirm correct per-chat results after switching.
+   After a Claude login, verify a first reply, relaunch and ask a follow-up
+   in the same chat. Hide an additional ChatGPT profile, reopen its existing
+   chat, verify the account in the picker and limits, then restore it.
 3. On speakers and headphones, check recognition after pauses, interruption,
    an intentional “stop”, speaker echo, mute, unplugging an audio device and
    selecting a different Windows voice. Exercise GPT Live separately with a

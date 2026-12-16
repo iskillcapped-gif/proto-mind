@@ -35,6 +35,8 @@ EXTRAS = (
     "proto_mind/starter_skills.json",
     "proto_mind/recall_vectors.bin",
     "proto_mind/recall_vectors.LICENSE",
+    "proto_mind/inline_app.html",
+    "proto_mind/interactive_demo.html",
     "proto_mind/voice_samples.json",
 )
 

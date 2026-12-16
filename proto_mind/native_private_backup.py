@@ -66,7 +66,14 @@ def read_file(path: Path, limit=MAX_FILE) -> bytes:
         if not stat.S_ISREG(before.st_mode) or not 0 <= before.st_size <= limit:
             raise ValueError("Файл копии имеет неподдерживаемый тип или размер.")
         raw = stream.read(limit + 1)
-        after, current = os.fstat(stream.fileno()), path.lstat()
+        after = os.fstat(stream.fileno())
+        if os.name == 'nt':
+            # Windows can report different ctime values for a path and a handle.
+            # Reopen without following links and compare the full handle stamps.
+            with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as check:
+                current = os.fstat(check.fileno())
+        else:
+            current = path.lstat()
         if stamp(before) != stamp(after) or stamp(before) != stamp(current) or len(raw) != before.st_size:
             raise ValueError("Файл изменился во время чтения. Повторите проверку.")
         return raw

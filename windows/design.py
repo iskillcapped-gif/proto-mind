@@ -42,6 +42,7 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import isValid
 
+from windows.hints import hints
 from windows.language import t
 
 ICON = str(Path(__file__).resolve().parents[1] / "assets" / "proto_mind_native_icon.png")
@@ -54,6 +55,8 @@ GHOST = "#858e9b"
 GOLD = "#ffc082"
 RED = "#ff8c92"
 PATHS = {
+    "code": "M8 6l-6 6 6 6 M16 6l6 6-6 6 M14 3l-4 18",
+    "wave": "M2 12c4 0 3-8 6-8s4 16 7 16 3-8 7-8",
     "compare": "M3 3h18v18H3z M12 3v18 M5 12h5 M14 12h5 M16.5 9.5v5",
     "tasks": "M3 5l2 2 3-4 M11 5h10 M3 12l2 2 3-4 M11 12h10 M4 19h3 M11 19h10",
     "hangup": "M2 14c0-4 4-6 10-6s10 2 10 6v2h-5l-1-3a14 14 0 0 0-8 0l-1 3H2Z",
@@ -90,8 +93,9 @@ PATHS = {
     "menu": "M4 6h16 M4 12h16 M4 18h12",
     "settings": "M4 6h5 M13 6h7 M4 12h11 M19 12h1 M4 18h3 M11 18h9 M13 6a2 2 0 11-4 0 2 2 0 014 0 M19 12a2 2 0 11-4 0 2 2 0 014 0 M11 18a2 2 0 11-4 0 2 2 0 014 0",
     "sidebar": "M4 4h16q2 0 2 2v12q0 2-2 2H4q-2 0-2-2V6q0-2 2-2Z M9 4v16",
-    "side1": "M4 4h16q2 0 2 2v12q0 2-2 2H4q-2 0-2-2V6q0-2 2-2Z M13 4v16 M13 12h9 M16 8h3",
-    "side2": "M4 4h16q2 0 2 2v12q0 2-2 2H4q-2 0-2-2V6q0-2 2-2Z M13 4v16 M13 12h9 M16 16h3",
+    "side1": "M4 4h16q2 0 2 2v12q0 2-2 2H4q-2 0-2-2V6q0-2 2-2Z M12 4v16 M12 12h10",
+    "side2": "M4 4h16q2 0 2 2v12q0 2-2 2H4q-2 0-2-2V6q0-2 2-2Z M12 4v16 M12 12h10",
+    "window": "M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2Z M3 9h18 M6 6.5h.5 M9 6.5h.5",
     "cube": "M12 2L2.8 7v10L12 22l9.2-5V7L12 2Z M3 7l9 5 9-5 M12 12v10",
     "more": "M5 12h.1 M12 12h.1 M19 12h.1",
     "pin": "M14 3l7 7-3 1-4 5-1 4-9-9 4-1 5-4Z M9 15l-6 6",
@@ -121,9 +125,13 @@ def icon(name, color=SOFT, size=18):
         return QIcon()
     wide = "3.4" if name == "more" else "1.65"
     fill = color if name in ("stop", "hangup") else "none"
+    accent = ""
+    if name in ("side1", "side2"):
+        y = 6 if name == "side1" else 14
+        accent = f'<rect x="14" y="{y}" width="6" height="4" rx="0.8" fill="{color}"/>'
     svg = (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path stroke="{color}" '
-        f'fill="{fill}" stroke-linejoin="round" stroke-linecap="round" stroke-width="{wide}" d="{PATHS[name]}"/></svg>'
+        f'fill="{fill}" stroke-linejoin="round" stroke-linecap="round" stroke-width="{wide}" d="{PATHS[name]}"/>{accent}</svg>'
     )
     result = QIcon()
     renderer = QSvgRenderer(QByteArray(svg.encode()))
@@ -253,6 +261,8 @@ def button(name, hint, callback=None, *, label="", style="", size=32, color=SOFT
     b.setCursor(Qt.PointingHandCursor)
     b.setAccessibleName(hint)
     b.setToolTip(hint)
+    if not label.strip() or style in ("compact", "access", "cubeButton", "newChat"):
+        b.installEventFilter(hints())
     if callback:
         b.clicked.connect(lambda checked=False: callback())
     return b

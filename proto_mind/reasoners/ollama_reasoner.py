@@ -9,6 +9,16 @@ from proto_mind.reasoners.base import BaseReasoner
 from proto_mind.reasoners.mock_reasoner import MockReasoner
 
 
+# Kept in the per-turn projection (including Claude's), not its session fingerprint.
+INLINE_APP_GUIDANCE = (
+    "If the user wants an interactive result in chat, put one complete responsive HTML document "
+    "inside a Markdown fence starting with ```pm-app Short title and ending with ``` on its own line. "
+    "Use inline CSS and JavaScript, SVG or canvas. It runs only when clicked, offline in a 320px-high "
+    "resizable preview without network, external libraries, storage, files or PM APIs. "
+    "Do not require a separate file unless asked. For source-only requests use ordinary code blocks."
+)
+
+
 class OllamaReasoner(BaseReasoner):
     backend_name = "ollama"
 
@@ -98,6 +108,7 @@ class OllamaReasoner(BaseReasoner):
             f"Reasoning priority:\n"
             f"- continuity_priority: {str(continuity_priority).lower()}\n"
             f"- current_user_message_is_primary: {str(not continuity_priority).lower()}\n\n"
+            f"{INLINE_APP_GUIDANCE}\n\n"
             f"Relevant memory selected by MemoryKeeper:\n{memory_context}\n\n"
             f"Previous self-reflection correction hints:\n{correction_context}\n\n"
             "Answer as if this memory is part of your internal state for the turn."

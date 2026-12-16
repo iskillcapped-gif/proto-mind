@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; connect-src 'none'; form-action 'none'; object-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-src about:; worker-src 'none'; img-src data:; font-src data:">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="x-dns-prefetch-control" content="off">
+<style>html,body,iframe{border:0;padding:0;margin:0;width:100%;height:100%;display:block}body{overflow:hidden;background:white}</style>
+</head>
+<body>
+<iframe title="Interactive preview" sandbox="allow-scripts" referrerpolicy="no-referrer"
+ allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'; autoplay 'none'; display-capture 'none'; fullscreen 'none'; payment 'none'; usb 'none'; serial 'none'; midi 'none'; bluetooth 'none'"></iframe>
+<script>
+"use strict";
+// Only this packaged shell runs in the top frame. The document has an opaque
+// origin, no navigation privileges, no parent message listener and no PM API.
+function offline() {
+  for (const key of ["RTCPeerConnection", "webkitRTCPeerConnection", "WebTransport",
+    "webkitSpeechRecognition", "SpeechRecognition", "speechSynthesis", "open",
+    "showOpenFilePicker", "showSaveFilePicker", "showDirectoryPicker"]) {
+    try { Object.defineProperty(window, key, {value: undefined, configurable: false, writable: false}); }
+    catch {}
+  }
+  for (const name of ["submit", "dragover", "drop"]) {
+    addEventListener(name, event => event.preventDefault(), true);
+  }
+  addEventListener("click", event => {
+    if (event.composedPath().some(e => e.matches?.("a[href],area[href],input[type=file]"))) {
+      event.preventDefault();
+    }
+  }, true);
+  addEventListener("error", event => {
+    if (!event.message) return;
+    const warning = document.createElement("div");
+    warning.style.cssText = "position:fixed;bottom:6px;left:6px;right:6px;padding:9px;border-radius:8px;background:#48282b;color:#ffded6;font:12px system-ui;z-index:2147483647;overflow-wrap:anywhere";
+    warning.textContent = "JavaScript · " + event.message.slice(0, 180);
+    warning.addEventListener("click", () => warning.remove());
+    document.documentElement.append(warning);
+  }, {once: true});
+}
+const bytes = Uint8Array.from(atob("__PM_SOURCE_B64__"), c => c.charCodeAt(0));
+const payload = new TextDecoder().decode(bytes);
+const prefix = '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="frame-src \'none\'; child-src \'none\'; media-src \'none\'"><meta http-equiv="x-dns-prefetch-control" content="off"><meta name="referrer" content="no-referrer"><script>(' + offline.toString() + ')()<\/script>';
+document.querySelector("iframe").srcdoc = prefix + payload;
+</script>
+</body>
+</html>

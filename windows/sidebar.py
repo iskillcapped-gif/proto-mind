@@ -367,11 +367,13 @@ class Sidebar(QFrame):
                 caption,
                 callback,
                 label="   " + caption,
-                style="nav",
+                style="newChat" if name == "new" else "nav",
                 size=36,
                 color=MINT if name == "new" else SOFT,
                 pixels=18,
             )
+            if name == "new":
+                b.setToolTip(caption + " · Ctrl+N")
             if name == "library":
                 self.library_button = b
             l.addWidget(b)
@@ -389,7 +391,11 @@ class Sidebar(QFrame):
         )
         header.addWidget(
             button(
-                "plus", t("Add project", "Добавить проект"), lambda: host.pick_folder(), size=29, pixels=16
+                "plus",
+                t("Add project folder · Ctrl+O", "Добавить папку проекта · Ctrl+O"),
+                lambda: host.pick_folder(),
+                size=29,
+                pixels=16,
             )
         )
         l.addLayout(header)
@@ -416,7 +422,7 @@ class Sidebar(QFrame):
         footer.addWidget(
             button(
                 "audio",
-                t("Voice conversation", "Голосовой режим"),
+                t("Voice conversation · Ctrl+Shift+V", "Голосовой разговор · Ctrl+Shift+V"),
                 lambda: host.voice_for(host.active_chat(), host.active_view()),
                 color=MINT,
                 style="neutral",

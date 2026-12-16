@@ -176,7 +176,13 @@ struct NativeChecks {
             print("Native desktop checks: \(passed) OK")
             return
         }
+        if CommandLine.arguments.contains("--inline-only") {
+            try await inlineAppChecks()
+            print("Native interactive checks: \(passed) OK")
+            return
+        }
         if CommandLine.arguments.contains("--interface-only") {
+            try await inlineAppChecks()
             try await composerInteraction()
             try modelSelection(root: root)
             try await sidebarProjectOrdering(root: root)
@@ -350,6 +356,7 @@ struct NativeChecks {
         try await workspacePresentations(root: root)
         try responseAttentionContracts(root: root)
         try chatPresentation(root: root)
+        try await inlineAppChecks()
         try await liveWorkRendering(root: root)
         try await attachmentPictures(root: root.appendingPathComponent("attachment-pictures"))
         try await imageZoom()

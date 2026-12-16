@@ -31,7 +31,22 @@ from windows.design import (
     text,
     warn,
 )
+from windows.hints import describe
 from windows.language import t
+
+
+def side_action(index, shown):
+    if index == 1:
+        return (
+            t("Hide top window", "Скрыть верхнее окно")
+            if shown
+            else t("Show top window", "Показать верхнее окно")
+        )
+    return (
+        t("Hide bottom window", "Скрыть нижнее окно")
+        if shown
+        else t("Show bottom window", "Показать нижнее окно")
+    )
 
 
 def fit_rect(rect, default, *, framed=False):
@@ -126,7 +141,10 @@ class Pane(QFrame):
             h.addWidget(self.kind)
         else:
             self.sidebar_toggle = button(
-                "sidebar", t("Sidebar", "Боковая панель"), host.toggle_sidebar, pixels=19
+                "sidebar",
+                t("Show or hide the sidebar", "Показать или скрыть боковую панель"),
+                host.toggle_sidebar,
+                pixels=19,
             )
             h.addWidget(self.sidebar_toggle)
             h.addSpacing(4)
@@ -146,19 +164,31 @@ class Pane(QFrame):
             )
             self.reset = button(
                 "refresh",
-                t("Restore position", "Вернуть на место"),
+                t("Dock at the top", "Вернуть окно наверх")
+                if index == 1
+                else t("Dock at the bottom", "Вернуть окно вниз"),
                 lambda: host.dock(self),
                 size=29,
                 pixels=15,
             )
             self.float_button = button(
-                "detach", t("Detach", "Отделить"), lambda: host.undock(self), size=29, pixels=15
+                "detach",
+                t("Detach this window", "Отделить окно"),
+                lambda: host.undock(self),
+                size=29,
+                pixels=15,
             )
             h.addWidget(self.float_button)
             h.addWidget(self.expand_button)
             h.addWidget(self.reset)
             h.addWidget(
-                button("close", t("Hide", "Скрыть"), lambda: host.show_side(index, False), size=29, pixels=16)
+                button(
+                    "close",
+                    side_action(index, True),
+                    lambda: host.show_side(index, False),
+                    size=29,
+                    pixels=16,
+                )
             )
         else:
             self.update_button = button(
@@ -183,22 +213,28 @@ class Pane(QFrame):
                 )
             )
             self.switches = []
+            group, switches = panel("panelSwitches", row=True, margin=2, gap=1)
+            group.setFixedHeight(36)
+            h.addWidget(group)
             for i in (1, 2):
-                name = t("Side window ", "Боковое окно ") + str(i) + f"  ·  Ctrl+{i + 1}"
-                b = button("side" + str(i), name, lambda i=i: host.show_side(i), size=33, pixels=19)
+                name = side_action(i, False) + f" · Ctrl+{i + 1}"
+                b = button("side" + str(i), name, lambda i=i: host.show_side(i), size=30, pixels=19)
+                b.setCheckable(True)
                 self.switches.append(b)
-                h.addWidget(b)
-            h.addSpacing(7)
-            h.addWidget(
-                button(
-                    "cube",
-                    t("Cube · Ctrl+Shift+Space", "Куб · Ctrl+Shift+Пробел"),
-                    host.toggle_cube,
-                    color=MINT,
-                    size=34,
-                    pixels=20,
-                )
+                switches.addWidget(b)
+            h.addSpacing(5)
+            self.cube_button = button(
+                "cube",
+                "",
+                host.toggle_cube,
+                label=t(" Cube", " Куб"),
+                style="cubeButton",
+                color=MINT,
+                size=34,
+                pixels=19,
             )
+            h.addWidget(self.cube_button)
+            self.update_cube()
         self.stack = QStackedWidget()
         root.addWidget(self.stack, 1)
         self.chat = ChatView(host, key)
@@ -226,11 +262,27 @@ class Pane(QFrame):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if not self.index:
+            self.update_cube()
             compact = event.size().width() < 490
             if compact != (not self.update_button.text()):
                 self.update_button.setText("" if compact else t(" Update", " Обновить"))
                 self.update_button.setStyleSheet("QPushButton#primary {padding:0}" if compact else "")
                 self.update_button.setFixedWidth(31 if compact else self.update_button.sizeHint().width())
+
+    def update_cube(self):
+        active = getattr(self.host, "cube", None) and self.host.cube.enabled_mode
+        title = t(" Window", " Окно") if active else t(" Cube", " Куб")
+        hint = (
+            t("Return to normal window", "Вернуться в обычное окно")
+            if active
+            else t("Switch to cube mode", "Свернуть в куб")
+        )
+        b = self.cube_button
+        describe(b, hint + t(" · Ctrl+Shift+Space", " · Ctrl+Shift+Пробел"))
+        b.setIcon(icon("window" if active else "cube", MINT, 19))
+        compact = self.width() < 415
+        b.setText("" if compact else title)
+        b.setFixedWidth(34 if compact else 42 + b.fontMetrics().horizontalAdvance(title))
 
     @property
     def current(self):
@@ -279,10 +331,20 @@ class Pane(QFrame):
             self.kind.setIcon(icon(tools().get(kind, ("file", ""))[0], MINT))
             self.expand_button.setIcon(icon("shrink" if self.full else "expand"))
             self.corner.setIcon(icon("shrink" if self.full else "expand", MINT))
+            label = (
+                t("Return to small window", "Вернуть маленькое окно")
+                if self.full
+                else t("Expand window", "Развернуть окно")
+            )
+            describe(self.expand_button, label)
+            describe(self.corner, label)
             self.float_button.setVisible(not self.detached)
         elif getattr(self.host, "panes", None) and len(self.host.panes) == 3:
             for i, b in enumerate(self.switches, 1):
-                b.setIcon(icon("side" + str(i), MINT if self.host.panes[i].shown else SOFT, 19))
+                shown = self.host.panes[i].shown
+                b.setChecked(shown)
+                b.setIcon(icon("side" + str(i), MINT if shown else SOFT, 19))
+                describe(b, side_action(i, shown) + f" · Ctrl+{i + 1}")
 
     def show_page(self, page):
         for other in self.pages.values():

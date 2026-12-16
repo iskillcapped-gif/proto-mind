@@ -240,12 +240,18 @@ private struct WorkspaceAnswerView: View {
                 Button(L10n.pick("К диалогу", "Go to conversation")) { model.select(answer.conversationID) }
             }.buttonStyle(.nativeHover).foregroundStyle(.secondary).padding(12).workspacePanelHeader()
             Divider().workspacePanelHeader()
-            ScrollView {
-                MessageMarkdownView(text: answer.text, copy: model.copy, openLink: { url in
-                    model.openWorkspaceLink(url, in: panel, conversationID: answer.conversationID)
-                }).padding(24).frame(maxWidth: .infinity, alignment: .leading)
-                Color.clear.frame(height: 16)
-                    .background(ResponseReadMarker(app: model, conversationID: answer.conversationID, messageID: answer.messageID))
+            GeometryReader { bounds in
+                ScrollViewReader { scroll in
+                    ScrollView {
+                        MessageMarkdownView(text: answer.text, copy: model.copy, openLink: { url in
+                            model.openWorkspaceLink(url, in: panel, conversationID: answer.conversationID)
+                        }, previewMode: answer.allowsInteractive ? .answer : .disabled)
+                        .environment(\.inlineAppViewport, InlineAppViewport(height: bounds.size.height, scroll: scroll))
+                        .id(answer.messageID).padding(24).frame(maxWidth: .infinity, alignment: .leading)
+                        Color.clear.frame(height: 16)
+                            .background(ResponseReadMarker(app: model, conversationID: answer.conversationID, messageID: answer.messageID))
+                    }
+                }
             }
         }.responseExportFeedback(responseExport)
     }

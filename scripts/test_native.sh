@@ -8,6 +8,7 @@ source "${PROJECT_DIR}/scripts/swift_common.sh"
 PYTHON_BIN="$(select_proto_mind_python "${PROJECT_DIR}")"
 TEMP_DIR="$(mktemp -d -t proto-mind-native-tests)"
 trap 'rm -rf -- "$TEMP_DIR"' EXIT
+cp proto_mind/inline_app.html proto_mind/interactive_demo.html "$TEMP_DIR/"
 
 swift build "${PROTO_MIND_SWIFT_BUILD_ARGS[@]}"
 PDF_HELPER="$(swift build "${PROTO_MIND_SWIFT_BUILD_ARGS[@]}" --show-bin-path)/ProtoMindPDF"

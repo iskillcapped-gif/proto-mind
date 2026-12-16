@@ -5,6 +5,8 @@ import subprocess
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
 from uuid import uuid4
 
 from proto_mind.native_bridge import NativeBackend
@@ -55,6 +57,45 @@ class CoreTests(unittest.TestCase):
         finally:
             files.close(fd)
             files.close(other)
+
+    def test_windows_private_file_compares_handle_times_through_reopen(self):
+        from proto_mind import native_private_backup as backup
+
+        path = self.folder / "session.json"
+        path.write_bytes(b"fixture")
+
+        class Handles:
+            name = "nt"
+
+            def __getattr__(self, key):
+                return getattr(files, key)
+
+            def fstat(self, fd):
+                info = files.fstat(fd)
+                # A Windows path lookup can return a different ctime than a
+                # handle for the same unchanged file. Preserve all six fields.
+                return SimpleNamespace(
+                    st_dev=info.st_dev,
+                    st_ino=info.st_ino,
+                    st_mode=info.st_mode,
+                    st_size=info.st_size,
+                    st_mtime_ns=info.st_mtime_ns,
+                    st_ctime_ns=next(self.times),
+                )
+
+        handles = Handles()
+        with patch.object(backup, "os", handles):
+            handles.times = iter((10, 10, 10))
+            self.assertEqual(backup.read_file(path), b"fixture")
+            for times in ((10, 11, 10), (10, 10, 11)):
+                handles.times = iter(times)
+                with self.subTest(times=times), self.assertRaisesRegex(ValueError, "изменился"):
+                    backup.read_file(path)
+
+    def test_claude_session_survives_reopen_until_relogin(self):
+        from windows.selfcheck import check_claude_session
+
+        check_claude_session(self.state)
 
     @unittest.skipUnless(os.name == "nt", "Windows only")
     def test_reparse_and_streams(self):

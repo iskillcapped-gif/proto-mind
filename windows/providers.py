@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+from collections import Counter
 from dataclasses import asdict
 from datetime import datetime
 from uuid import uuid4
@@ -14,6 +15,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QProgressBar,
     QWidget,
 )
@@ -26,12 +28,14 @@ from windows.design import (
     SOFT,
     TEXT,
     Sheet,
+    action,
     ask,
     box,
     button,
     clear,
     line,
     panel,
+    pop,
     scroll,
     text,
     warn,
@@ -40,9 +44,39 @@ from windows.language import effort_name, t
 from windows.storage import Model
 
 
-def choices(store):
+def _label_key(label):
+    return " ".join(label.split()).casefold()
+
+
+def account_labels(store):
+    """Number legacy duplicates in creation order, including profiles currently hidden."""
+    accounts = store.get("accounts", {})
+    counts = Counter(_label_key(label) for label in accounts.values())
+    reserved = set(counts) | {"primary", "основной"}
+    numbers = Counter()
+    labels = {}
+    for key, label in accounts.items():
+        name = _label_key(label)
+        if counts[name] > 1 or name in ("primary", "основной"):
+            while True:
+                numbers[name] += 1
+                candidate = f"{label} ({numbers[name]})"
+                if _label_key(candidate) not in reserved:
+                    label = candidate
+                    break
+        labels[key] = label
+    return labels
+
+
+def choices(store, *, active=""):
     rows = [(t("ChatGPT · Primary", "ChatGPT · Основной"), ("codex", "", ""))]
-    rows += [("ChatGPT · " + v, ("codex", k, "")) for k, v in store.get("accounts", {}).items()]
+    hidden = set(store.get("hidden_accounts", []))
+    for key, label in account_labels(store).items():
+        if key in hidden:
+            if key != active:
+                continue
+            label += t(" · Hidden", " · Скрыт")
+        rows.append(("ChatGPT · " + label, ("codex", key, "")))
     rows += [(t("Claude · Subscription", "Claude · Подписка"), ("claude", "", ""))]
     rows += [(v["name"] + " · API", ("api", "", k)) for k, v in store.get("api_connections", {}).items()]
     rows += [
@@ -61,10 +95,10 @@ def source_model(combo):
     return Model(provider, account=account, connection=conn)
 
 
-def fill_sources(combo, store, model):
+def fill_sources(combo, store, model, *, active=""):
     combo.blockSignals(True)
     combo.clear()
-    for title, key in choices(store):
+    for title, key in choices(store, active=active):
         combo.addItem(title, key)
         if source(model) == key:
             combo.setCurrentIndex(combo.count() - 1)
@@ -96,7 +130,7 @@ class Picker(Sheet):
         self.old = self.store.chat(key).model
         self.seq = 0
         self.origin = QComboBox()
-        fill_sources(self.origin, self.store, initial or self.old)
+        self.fill(initial or self.old)
         self.body.addWidget(self.origin)
         self.origin.currentIndexChanged.connect(self.load)
         self.notice = text("", 13, SOFT, wrap=True)
@@ -131,10 +165,16 @@ class Picker(Sheet):
     def selected_source(self):
         return source_model(self.origin)
 
+    def fill(self, selected):
+        # Closing nested settings must never silently switch to Primary.
+        if selected.account != self.old.account and selected.account in self.store.get("hidden_accounts", []):
+            selected = self.old
+        fill_sources(self.origin, self.store, selected, active=self.old.account)
+
     def reload(self, selected=None):
         if not isValid(self):
             return
-        fill_sources(self.origin, self.store, selected or self.selected_source())
+        self.fill(selected or self.selected_source())
         self.load()
 
     def load(self):
@@ -145,6 +185,10 @@ class Picker(Sheet):
         self.acceptButton.setEnabled(False)
         self.effort.hide()
         provider, account, conn = self.origin.currentData()
+        hidden = account in self.store.get("hidden_accounts", [])
+        self.default.setEnabled(not hidden)
+        if hidden:
+            self.default.setChecked(False)
         self.notice.setText(t("Reading available models…", "Загружаю список моделей…"))
 
         def ready(data, error):
@@ -225,17 +269,23 @@ class Picker(Sheet):
             return
         provider, account, conn = self.origin.currentData()
         model = Model(provider, self.rows[i][0], self.effort.currentData() or "", account, conn)
+        switching = source(self.old) != source(model) and self.store.chat(self.key).has_messages
+        if switching and not ask(
+            self,
+            t("Switch connections?", "Переключить подключение?"),
+            t(
+                "Future messages may include earlier messages and project context. Full access switches off.",
+                "Новое подключение может получить историю чата и контекст проекта. Полный доступ отключится.",
+            ),
+        ):
+            return
+        if account in self.store.get("hidden_accounts", []) and (
+            account != self.old.account or self.default.isChecked()
+        ):
+            warn(self, t("Restore this profile in Settings first.", "Сначала верните профиль в настройках."))
+            self.reload()
+            return
         if model != self.old:
-            if self.store.chat(self.key).has_messages and source(self.old) != source(model):
-                if not ask(
-                    self,
-                    t("Switch connections?", "Переключить подключение?"),
-                    t(
-                        "Future messages may include earlier messages and project context. Full access switches off.",
-                        "Новое подключение может получить историю чата и контекст проекта. Полный доступ отключится.",
-                    ),
-                ):
-                    return
             self.store.update(self.key, model=model)
         if self.default.isChecked():
             self.store.set("default_model", asdict(model))
@@ -358,7 +408,7 @@ class Limits(Sheet):
         super().__init__(parent, t("Usage and limits", "Использование и лимиты"), 470, 500)
         self.host = host
         self.combo = QComboBox()
-        for title, key in choices(host.store):
+        for title, key in choices(host.store, active=model.account):
             if key[0] not in ("codex", "claude"):
                 continue
             self.combo.addItem(title, key)
@@ -548,7 +598,13 @@ class Connections(QWidget):
             )
         )
         self.form.addWidget(line())
-        self.form.addWidget(text(t("Account or source", "Аккаунт или источник"), 15, TEXT, True))
+        heading = box(row=True, gap=6)
+        heading.addWidget(text(t("Account or source", "Аккаунт или источник"), 15, TEXT, True))
+        heading.addStretch()
+        title = t("Remove from list", "Убрать из списка")
+        self.hide_profile = button("archive", title, self.hide_account, label=" " + title, style="subtle")
+        heading.addWidget(self.hide_profile)
+        self.form.addLayout(heading)
         self.form.addWidget(self.source)
         self.info = text("", 14, SOFT, wrap=True)
         self.form.addWidget(self.info)
@@ -565,6 +621,9 @@ class Connections(QWidget):
         )
         self.form.addWidget(self.use_source)
         self.form.addSpacing(4)
+        title = t("Restore profile", "Вернуть профиль")
+        self.restore_profile = button("refresh", title, self.restore_menu, label="  " + title, style="nav")
+        self.form.addWidget(self.restore_profile)
         for title, fn in [
             (t("Add a ChatGPT account", "Добавить аккаунт ChatGPT"), self.add_account),
             (t("Connect an API", "Подключить API"), self.add_api),
@@ -595,9 +654,76 @@ class Connections(QWidget):
         if not ok or not value.strip():
             return
         rows = self.store.get("accounts", {})
+        label = " ".join(value.split())[:48].strip()
+        taken = {_label_key(name) for name in (*rows.values(), *account_labels(self.store).values())}
+        if _label_key(label) in taken | {"primary", "основной"}:
+            warn(
+                self,
+                t(
+                    "That name is taken. Choose another name or restore the hidden profile.",
+                    "Это имя уже занято. Выберите другое имя или верните скрытый профиль.",
+                ),
+            )
+            return
         account = str(uuid4())
-        rows[account] = value.strip()[:48]
+        rows[account] = label
         self.store.set("accounts", rows)
+        self.repopulate(Model("codex", account=account))
+
+    def can_hide(self, account):
+        if not account or account not in self.store.get("accounts", {}):
+            return False
+        if account in self.store.get("hidden_accounts", []):
+            return False
+        if account == self.store.get("default_model", {}).get("account"):
+            warn(
+                self,
+                t(
+                    "Choose another account for new chats in the model picker first.",
+                    "Сначала в меню модели выберите другой аккаунт и отметьте «Выбирать в новых чатах».",
+                ),
+            )
+            return False
+        if any(run.chat.model.account == account for run in self.tasks.running.values()):
+            warn(self, t("This profile is running a task.", "Дождитесь завершения задачи в этом профиле."))
+            return False
+        return True
+
+    def hide_account(self):
+        account = source_model(self.source).account
+        if not self.can_hide(account):
+            return
+        title = self.source.currentText()
+        if not ask(
+            self,
+            t(f"Remove “{title}” from the list?", f"Убрать «{title}» из списка?"),
+            t(
+                "You will stay signed in. Existing chats will keep using this account. "
+                "Choose Restore profile here to show it again.",
+                "Вход в аккаунт сохранится. Прежние чаты продолжат с ним работать. "
+                "Чтобы снова показать его в списке, нажмите «Вернуть профиль».",
+            ),
+            t("Remove from list", "Убрать из списка"),
+        ):
+            return
+        if source_model(self.source).account != account or not self.can_hide(account):
+            return
+        self.store.set("hidden_accounts", [*self.store.get("hidden_accounts", []), account])
+        self.repopulate()
+
+    def restore_menu(self):
+        menu = QMenu(self)
+        labels = account_labels(self.store)
+        for key in self.store.get("hidden_accounts", []):
+            if key in labels:
+                action(menu, "account", "ChatGPT · " + labels[key], lambda k=key: self.restore_account(k))
+        pop(self.restore_profile, menu)
+
+    def restore_account(self, account):
+        hidden = self.store.get("hidden_accounts", [])
+        if account not in hidden or account not in self.store.get("accounts", {}):
+            return
+        self.store.set("hidden_accounts", [key for key in hidden if key != account])
         self.repopulate(Model("codex", account=account))
 
     def add_api(self):
@@ -607,12 +733,19 @@ class Connections(QWidget):
         NewAPI(self, self.host, added).show()
 
     def repopulate(self, model=None):
-        fill_sources(self.source, self.store, model or Model())
+        model = model or Model()
+        fill_sources(self.source, self.store, model, active=model.account)
         self.reload()
 
     def reload(self):
         self.seq += 1
         self.ticks = 0
+        account = source_model(self.source).account
+        hidden = set(self.store.get("hidden_accounts", []))
+        self.hide_profile.setVisible(bool(account) and account not in hidden)
+        count = len(hidden.intersection(self.store.get("accounts", {})))
+        self.restore_profile.setVisible(bool(count))
+        self.restore_profile.setText("  " + t("Restore profile", "Вернуть профиль") + f" ({count})")
         self.check(self.seq)
 
     def add_button(self, name, title, cb):
@@ -747,6 +880,7 @@ class Connections(QWidget):
         self.host.clear_usage()
         self.host.provider_changing(provider, account)
         self.use_source.hide()
+        self.hide_profile.hide()
         clear(self.actions)
         self.info.setText(t("Connecting…", "Подключаюсь…"))
         op = "logout" if logged else "login"

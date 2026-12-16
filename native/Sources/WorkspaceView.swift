@@ -320,6 +320,7 @@ struct ChatView: View {
     @State private var followOutput = true
     @State private var renderedMessageLimit = TranscriptRenderingPolicy.initialMessageLimit
     @State private var historyWindow: Range<Int>?
+    @State private var exampleID: UUID?
 
     private var renderedMessages: ArraySlice<ChatMessage> {
         let range = historyWindow ?? TranscriptRenderingPolicy.renderedRange(
@@ -348,7 +349,7 @@ struct ChatView: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         VStack(spacing: 0) {
-                            if messages.isEmpty { welcome.padding(.top, desktopGlass ? 12 : min(54, max(15, viewport.size.height * 0.07))).padding(.bottom, 24) }
+                            if messages.isEmpty && exampleID == nil { welcome.padding(.top, desktopGlass ? 12 : min(54, max(15, viewport.size.height * 0.07))).padding(.bottom, 24) }
                             // Variable-height selectable rows can enter a retained layout loop
                             // in macOS SwiftUI's lazy stack after a long-lived window resumes.
                             VStack(alignment: .leading, spacing: 34) {
@@ -398,7 +399,11 @@ struct ChatView: View {
                                         if followOutput { scrollToLatest(proxy) }
                                     }
                                 }
+                                if let exampleID {
+                                    inlineExample.id(exampleID)
+                                }
                             }.environment(\.updateSearchQuery, findHighlights?.query ?? "")
+                                .environment(\.inlineAppViewport, InlineAppViewport(height: viewport.size.height, scroll: proxy))
                                 .frame(maxWidth: NativeTheme.columnWidth)
                                 .padding(.horizontal, inset).padding(.vertical, 30)
                                 .frame(maxWidth: .infinity)
@@ -415,7 +420,16 @@ struct ChatView: View {
                             if #unavailable(macOS 15), followOutput != next { followOutput = next }
                         }
                         .onAppear { navigate(using: proxy) }
+                        .onChange(of: exampleID) { _, target in
+                            guard let target else { return }
+                            Task { @MainActor in
+                                await Task.yield()
+                                if target == exampleID { proxy.scrollTo(target, anchor: .center) }
+                            }
+                        }
+                        .onChange(of: messages.last?.id) { _, _ in exampleID = nil }
                         .onChange(of: id) { _, _ in
+                            exampleID = nil
                             renderedMessageLimit = TranscriptRenderingPolicy.initialMessageLimit
                             historyWindow = nil
                             followOutput = true
@@ -477,11 +491,20 @@ struct ChatView: View {
                     Button(L10n.pick("Продолжить задачу", "Continue task")) { Task { await model.resumeWorkspaceContinuation(id: id) } }
                 }.padding(12).background(NativeTheme.composer, in: RoundedRectangle(cornerRadius: 12)).padding(.horizontal, inset)
             }
-            ComposerView(model: model, conversationID: conversationID, panel: panel).padding(.horizontal, inset).padding(.top, 7).padding(.bottom, desktopGlass ? 18 : 8).background(desktopGlass ? Color.clear : canvas)
+            ComposerView(model: model, conversationID: conversationID, panel: panel, showInteractiveDemo: { exampleID = UUID() })
+                .padding(.horizontal, inset).padding(.top, 7).padding(.bottom, desktopGlass ? 18 : 8).background(desktopGlass ? Color.clear : canvas)
         }
         }.modifier(MainChatAttachmentDrop(model: model, enabled: panel == nil))
         .background(ConversationInteractionRegion(routing: model.conversationRouting, panel: panel,
             enabled: (panel?.visible ?? true) && (presentations?.pages.isEmpty ?? true)))
+    }
+
+    @ViewBuilder private var inlineExample: some View {
+        if let document = InlineDocument.example(language: L10n.language.rawValue) {
+            InlineAppCard(document: document, copy: model.copy, closeExample: { exampleID = nil })
+        } else {
+            Button(L10n.pick("Пример недоступен · Закрыть", "Example unavailable · Close")) { exampleID = nil }
+        }
     }
 
     private func openUpdateImage(_ image: JSONValue) {
@@ -560,7 +583,9 @@ private struct LiveTurnSection: View {
             let tail = TaskUpdatePlacement.streamBoundary(updates, log: live.workLog, streaming: !live.stream.isEmpty)
             WorkTimelineView(log: live.workLog, agentReceipt: live.agentReceipt, toolItems: live.agentItems, live: true,
                              startedAt: startedAt, updates: Array(updates[..<tail]), copyUpdate: copy, openImage: openImage).equatable()
-            if !live.stream.isEmpty { MessageMarkdownView(text: live.stream, copy: copy, openLink: openLink).equatable() }
+            if !live.stream.isEmpty {
+                MessageMarkdownView(text: live.stream, copy: copy, openLink: openLink, previewMode: .streaming).equatable()
+            }
             if tail < updates.count {
                 TaskUpdatesView(updates: Array(updates[tail...]), active: true, copy: copy, openImage: openImage)
             }
@@ -675,7 +700,9 @@ struct MessageView: View {
                                              conversationID: id, message: message)
                     }
                 } else {
-                    MessageMarkdownView(text: message.text, copy: model.copy, openLink: { openLink($0) }, highlight: highlight).equatable()
+                    MessageMarkdownView(text: message.text, copy: model.copy, openLink: { openLink($0) }, highlight: highlight,
+                                        previewMode: message.role == "assistant" && !message.isError ? .answer : .disabled)
+                        .equatable().id(conversationID)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if message.agentRun?["computer_use_cleanup"]["status"].text == "unconfirmed" {

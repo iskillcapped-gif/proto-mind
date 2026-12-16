@@ -67,7 +67,9 @@ def environment():
 
 
 class Bridge(QObject):
-    progress = Signal(dict)
+    # QVariantMap coerces nested Python ints to signed qint64. Windows volume
+    # and file IDs in project receipts can be larger. Keep the decoded frame.
+    progress = Signal(object)
     closed = Signal()
     error = Signal(str)
 

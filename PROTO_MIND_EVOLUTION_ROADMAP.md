@@ -1,5 +1,12 @@
 # Proto-Mind: Current Direction
 
+## Interactive answers and Windows controls — December 16
+
+In **0.82.0**, try **+ → Interactive demo** in either desktop app. Model-generated
+cards wait for **Run**. The source stays in the chat when the preview closes.
+Windows now explains cube and call controls on hover. It also lets you hide
+duplicate ChatGPT profiles without removing their credentials or history.
+
 ## Voice commands — December 16
 
 Development build **0.81.3** adds a per-profile command model to GPT Live 1 on

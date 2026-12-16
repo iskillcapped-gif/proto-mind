@@ -5,6 +5,7 @@ struct ComposerView: View {
     @ObservedObject var model: AppModel
     var conversationID: UUID? = nil
     var panel: WorkspacePanelModel? = nil
+    var showInteractiveDemo: (() -> Void)? = nil
     @Environment(\.workspacePresentations) private var presentations
     private var context: ConversationComposerContext { ConversationComposerContext(app: model, id: conversationID ?? model.selectedID) }
     @Environment(\.desktopGlass) private var desktopGlass
@@ -161,6 +162,13 @@ struct ComposerView: View {
                 let id = context.id
                 attachmentsOpen = false
                 Task { @MainActor in await Task.yield(); model.showMe.open(id) }
+            }
+            if let showInteractiveDemo {
+                ComposerMenuRow(title: L10n.pick("Интерактив", "Interactive demo"), icon: "waveform.path",
+                                detail: L10n.pick("Попробуйте график прямо в чате", "Try a live chart in this chat")) {
+                    attachmentsOpen = false
+                    showInteractiveDemo()
+                }
             }
             Divider().padding(.vertical, 4)
             attachment(L10n.text("Изображение…"), icon: "photo", action: { chooseAttachment(.image) })

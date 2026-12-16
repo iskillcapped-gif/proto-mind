@@ -7,12 +7,40 @@ import time
 import traceback
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from uuid import uuid4
 
 from PySide6.QtCore import QCoreApplication, QEvent, QEventLoop
 
 from windows import VERSION, language
 from windows.shell import Desktop
 from windows.storage import Model, Profile, Store
+
+
+def check_claude_session(state):
+    """Exercise post-login session reads in the packaged runtime, without a real account."""
+    from proto_mind.native_claude_sessions import ClaudeSessionPlan, invalidate_login
+
+    chat = str(uuid4())
+    account = {"email": "fixture@example.invalid", "authMethod": "oauth"}
+
+    def plan(history):
+        return ClaudeSessionPlan(
+            state, chat, account=account, workspace=None, full_access=False, tools=False, history=history
+        )
+
+    invalidate_login(state)
+    first = plan([])
+    leaf = str(uuid4())
+    with first.lease():
+        first.complete(first.session_id, "Synthetic answer", leaf)
+    transcript = state / "claude-profile" / "projects" / "fixture" / (first.session_id + ".jsonl")
+    transcript.parent.mkdir(parents=True, exist_ok=True)
+    transcript.write_text("{}\n", encoding="utf-8")
+    history = [{"role": "assistant", "content": "Synthetic answer"}]
+    reopened = plan(history)
+    assert reopened.resumed and reopened.session_id == first.session_id and reopened.resume_at == leaf
+    invalidate_login(state)
+    assert not plan(history).resumed
 
 
 def run(app, out):
@@ -47,6 +75,7 @@ def run(app, out):
         language.use("en")
         with TemporaryDirectory(prefix="PM Desktop ", ignore_cleanup_errors=True) as folder:
             base = Path(folder).resolve()
+            check_claude_session(base / "Claude session")
             profile = Profile(base / "Offline")
             profile.prepare()
             s = Store(profile)
