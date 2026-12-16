@@ -13,6 +13,63 @@ from proto_mind.private_state_gate import RESTORE_MARKER, generation, require_av
 
 
 class PrivateBackupTests(unittest.TestCase):
+    def test_profile_reset_only_managed_data_and_preserves_projects_and_leases(self):
+        from proto_mind.native_local_profile import reset
+        self.write(self.state / "claude-profile/backups/old.json", {"email":"fixture@example.invalid"})
+        second = self.state / "codex-accounts/11000000-0000-0000-0000-000000000001"
+        self.write(second / "codex-profile/auth.json", {})
+        self.write(second / "codex-empty-workspace/note.md", "user work")
+        self.write(self.state / ".history-protection", "metadata")
+        self.write(self.state / "codex-empty-workspace/user-file.md", "work")
+        self.write(self.state / "unknown/private", "keep")
+        self.write(self.core / "unrelated.txt", "keep")
+        self.write(self.core / "backups/persistent_memory.20810510.json", "private")
+        self.write(self.core / "backups/unrelated.json", "keep")
+        before = (self.state / ".history.lock").stat().st_ino
+        events = []
+        reset(self.root, self.state, digest(read_file(self.state / "conversations.json")),
+              (self.root / "exports",), sign_out=events.append)
+        self.assertEqual(events, [self.state])
+        self.assertEqual(before, (self.state / ".history.lock").stat().st_ino)
+        self.assertEqual(generation(self.core), generation(self.state))
+        self.assertEqual(json.loads(generation(self.core))["direction"], "reset")
+        self.assertFalse((second / "codex-profile/auth.json").exists())
+        self.assertEqual((second / "codex-empty-workspace/note.md").read_text(), "user work")
+        for rel in ["preferences.json", "conversations.json", "codex-profile",
+                    "claude-profile", "integrations.json", "project_memory/note.json",
+                    ".history-protection", "private_backups", "work_sessions/one.json"]:
+            self.assertFalse((self.state / rel).exists(), rel)
+        for rel in ["identity.json", "persistent_memory.json", "backups/persistent_memory.20810510.json"]:
+            self.assertFalse((self.core / rel).exists(), rel)
+        for path in [self.state / "unknown/private", self.state / "codex-empty-workspace/user-file.md",
+                     self.core / "unrelated.txt", self.core / "backups/unrelated.json",
+                     self.root / "exports/report.txt", self.root / "logs/operator.jsonl", self.source]:
+            self.assertTrue(path.exists(), path.name)
+
+    def test_profile_reset_rollback_and_reject_changed_history_or_project(self):
+        from proto_mind.native_local_profile import reset
+        fingerprint = digest(read_file(self.state / "conversations.json"))
+        def snapshot():
+            return {name: (self.manager.path(name).stat().st_ino, read_file(self.manager.path(name)))
+                    for name in self.manager.inventory()}
+        before = snapshot()
+        def fail():
+            raise OSError("simulated failed move")
+        with self.assertRaises(OSError):
+            reset(self.root, self.state, fingerprint, (), sign_out=lambda _: None, fault=fail)
+        self.assertEqual(before, snapshot())
+        self.assertIsNone(generation(self.core))
+        self.assertFalse(list(self.work.rglob(".pm-removing-*")))
+        for link, projects, expected in [(False, (), "wrong"),
+                                         (False, (self.state / "work_sessions/one.json",), fingerprint),
+                                         (True, (), fingerprint)]:
+            if link:
+                (self.state / "claude-profile").symlink_to(self.root / "exports", target_is_directory=True)
+            with self.assertRaises(ValueError):
+                reset(self.root, self.state, expected, projects, sign_out=lambda _: self.fail("premature logout"))
+            self.assertTrue((self.state / "codex-profile/auth.json").exists())
+            self.assertEqual((self.root / "exports/report.txt").read_text(), "private report")
+
     def test_restore_removes_remembered_mac_access_without_changing_original(self):
         raw = encoded({"version": 3, "cloudProcessingAllowed": True, "personaEnabled": True,
                        "rememberedAgentAccess": [{"conversationID": "fixture", "workspace": None}]})

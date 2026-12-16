@@ -12,6 +12,28 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        if self.path == "/slow.txt":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(64 * 65_536))
+            self.end_headers()
+            try:
+                for _ in range(64):
+                    self.wfile.write(b"s" * 65_536)
+                    time.sleep(.08)
+            except OSError:
+                pass  # The browser test cancels this transfer.
+            return
+        if self.path in ("/attachment.md", "/file.md"):
+            body = b"# Local download"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            if self.path.startswith("/attachment"):
+                self.send_header("Content-Disposition", "attachment; filename=review.md")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         body = b"""<!doctype html><meta charset="UTF-8"><title>Northstar Studio</title>
         <style>body{margin:26px;background:#dbefe8;color:#1a4742;font:14px 'Segoe UI',sans-serif}
         h1{font-size:27px;letter-spacing:-1px}input,button{padding:8px;border:1px solid #90afab;

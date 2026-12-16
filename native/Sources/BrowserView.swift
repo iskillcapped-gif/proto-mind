@@ -53,6 +53,7 @@ final class NativeBrowserTab: NSObject, ObservableObject, WKNavigationDelegate, 
     private(set) var startURL: URL?
     var openTab: ((URL) -> Void)?
     weak var sites: BrowserSites?
+    weak var downloads: BrowserDownloads?
     // A page opened from a side conversation follows its owner. An unbound
     // browser tracks the selected project, like the main Files panel.
     var bookmarkChatID: UUID?
@@ -154,14 +155,16 @@ final class NativeBrowserTab: NSObject, ObservableObject, WKNavigationDelegate, 
             decisionHandler(.allow)
             return
         }
+        if navigationAction.shouldPerformDownload {
+            let allowed = !closed && downloads != nil &&
+                BrowserDownloads.accepts(navigationAction.request.url, from: webView.url)
+            decisionHandler(allowed ? .download : .cancel)
+            if !allowed { error = L10n.pick("Эта загрузка недоступна.", "This download is unavailable.") }
+            return
+        }
         guard let url = navigationAction.request.url, NativeBrowserURL.isWebURL(url) else {
             decisionHandler(.cancel)
             error = L10n.text("Этот адрес не открывается во встроенном браузере.")
-            return
-        }
-        guard !navigationAction.shouldPerformDownload else {
-            decisionHandler(.cancel)
-            error = L10n.text("Для скачивания откройте страницу во внешнем браузере.")
             return
         }
         if let messenger, navigationAction.targetFrame?.isMainFrame != false, !messenger.accepts(url) {
@@ -175,15 +178,33 @@ final class NativeBrowserTab: NSObject, ObservableObject, WKNavigationDelegate, 
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
-        if navigationResponse.canShowMIMEType { decisionHandler(.allow) }
-        else {
+        let response = navigationResponse.response
+        let disposition = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")?
+            .split(separator: ";").first?.trimmingCharacters(in: .whitespaces).lowercased()
+        if disposition != "attachment" && navigationResponse.canShowMIMEType { decisionHandler(.allow) }
+        else if !closed, downloads != nil, BrowserDownloads.accepts(response.url, from: webView.url) {
+            decisionHandler(.download)
+        } else {
             error = L10n.text("Этот файл можно скачать во внешнем браузере.")
             decisionHandler(.cancel)
         }
     }
 
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        guard let downloads, !closed else { download.cancel { _ in }; return }
+        downloads.start(download)
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        guard let downloads, !closed else { download.cancel { _ in }; return }
+        downloads.start(download)
+    }
+
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        if (error as NSError).code != NSURLErrorCancelled { self.error = error.localizedDescription }
+        let problem = error as NSError
+        if problem.code != NSURLErrorCancelled && !(problem.domain == "WebKitErrorDomain" && problem.code == 102) {
+            self.error = error.localizedDescription
+        }
     }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         if (error as NSError).code != NSURLErrorCancelled { self.error = error.localizedDescription }
@@ -341,6 +362,7 @@ struct BrowserView: View {
                         .accessibilityLabel(L10n.text("Адрес сайта"))
                 }.panelField(focused: addressFocused).onTapGesture { addressFocused = true }
                     .padding(.horizontal, 3)
+                BrowserDownloadButton(downloads: app.downloads, app: app, panel: sourcePanel, chat: browser.bookmarkChatID)
                 if let scope = bookmarkScope {
                     BookmarkButton(store: app.bookmarks, scope: scope, address: browser.currentURL) {
                         addressFocused = false

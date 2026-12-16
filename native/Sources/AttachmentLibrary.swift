@@ -242,6 +242,7 @@ final class AttachmentLibraryModel: ObservableObject {
     let folder: URL
     private let state: URL
     private var copying: Task<Void, Never>?
+    func waitForCopies() async { await copying?.value }
 
     init(stateDirectory: URL) {
         state = stateDirectory

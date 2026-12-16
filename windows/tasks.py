@@ -303,6 +303,9 @@ class Tasks(QObject):
         delegated_by="",
     ):
         stored = self.store.chat(key)
+        if self.store.get("detached." + key):
+            raise ValueError(t("The previous profile was removed. Choose a model to resume this chat.",
+                               "Профиль удалён. Чтобы продолжить этот чат, выберите модель."))
         if chat_only and one_turn_access:
             raise ValueError("Conflicting access modes.")
         chat = replace(stored, full=one_turn_access) if one_turn_access or chat_only else stored

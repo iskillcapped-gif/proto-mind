@@ -10,15 +10,15 @@ jump in a screen recording and checks the total. Try the same
 [eight-second clip](https://virencore.com/assets/show-me/seat-picker.mp4)
 in **+ → Show Me → Analyze clip**. [Walkthrough and privacy notes](native/SHOW_ME.md).
 
-## Download 0.82.0
+## Download 0.83.0
 
 | Platform | Package | First launch |
 | --- | --- | --- |
-| macOS 14+ · Apple Silicon | [Mac beta · DMG](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.82.0-beta/Proto-Mind-0.82.0-arm64-beta.dmg) | [Mac instructions](INSTALL_MACOS.md) · Ad-hoc signed, without Apple notarization |
-| Windows x64 | [Windows preview · EXE](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.82.0-beta/Proto-Mind-0.82.0-Windows-x64-Setup.exe) | [Windows instructions](windows/README.md) · [Первый запуск](windows/START_RU.md) · Unsigned |
+| macOS 14+ · Apple Silicon | [Mac beta · DMG](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.83.0-beta/Proto-Mind-0.83.0-arm64-beta.dmg) | [Mac instructions](INSTALL_MACOS.md) · Ad-hoc signed, without Apple notarization |
+| Windows x64 | [Windows preview · EXE](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.83.0-beta/Proto-Mind-0.83.0-Windows-x64-Setup.exe) | [Windows instructions](windows/README.md) · [Первый запуск](windows/START_RU.md) · Unsigned |
 
-[Checksums for both installers](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.82.0-beta/SHA256SUMS)
-· [Release notes](https://github.com/iskillcapped-gif/proto-mind/releases/tag/v0.82.0-beta)
+[Checksums for both installers](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.83.0-beta/SHA256SUMS)
+· [Release notes](https://github.com/iskillcapped-gif/proto-mind/releases/tag/v0.83.0-beta)
 · [Send private feedback](https://virencore.com/feedback/) · [Оставить отзыв](https://virencore.com/ru/feedback/)
 
 Both packages include their own runtimes and use per-user profiles. The Windows
@@ -26,6 +26,20 @@ preview works directly on your PC. Its automated checks run on Windows Server
 x64. Physical microphone and speaker testing on a personal PC is still pending.
 The [portable Mac installation](native/Distribution/README.md) keeps the
 development profile separate.
+
+## Downloads and local data in 0.83.0
+
+On Mac and Windows, open **Downloads** in a
+browser, Telegram Web or WhatsApp Web tab. Confirm a new filename, follow
+progress and choose a destination chat to prepare a draft. Review it before
+sending. Clearing the list leaves the downloaded files on disk.
+
+Open **Settings → Data and backups** on Mac or **Settings → Privacy → Data
+center** on Windows to see local storage, remove a local ChatGPT or Claude
+profile, review cleanup options, enable history encryption or reset PM.
+Keep the chats offline or explicitly delete the conversations attached to a
+profile. A guest window uses a temporary PM profile with your OS permissions.
+See [what each control affects](LOCAL_DATA.md) before removing local data.
 
 ## Interactive answers
 
@@ -64,7 +78,7 @@ For current development guidance, see [`AGENTS.md`](AGENTS.md). The [current pri
 
 ## Native macOS Direction
 
-The current development workspace is **Native 0.82.0 / PM Remote 0.2.0 Preview**, built with SwiftUI/AppKit over the existing Python cognitive core. Models can work with PM projects, conversations, browser pages, documents and explicitly connected services. This development line is separate from the earlier submitted Build Week baseline.
+The current development workspace is **Native 0.83.0 / PM Remote 0.2.0 Preview**, built with SwiftUI/AppKit over the existing Python cognitive core. Models can work with PM projects, conversations, browser pages, documents and explicitly connected services. This development line is separate from the earlier submitted Build Week baseline.
 
 **[Project memory and experience](native/LEARNING.md)** in 0.81.0 lets you
 choose **Review first** or **Automatic** under Settings → Memory. A new chat
@@ -204,7 +218,7 @@ it for the selected model.
 
 **Multiple ChatGPT accounts:** **Settings → Models → ChatGPT accounts** adds named subscription logins through the official Codex browser sign-in. The account menu inside each chat's model selector chooses its login, including either companion window. Work and personal chats can run simultaneously with separate credentials, model catalogs, provider sessions and usage displays. Account selection survives restart; the original main login remains unchanged. An active chat's account cannot be replaced or logged out. Switching an idle chat preserves its local messages, starts a fresh provider session with recent chat context, and clears model/Mac-access choices. These are provider connections within one PM installation: PM memory and local history remain shared. Credentials and provider rollouts stay outside private backups.
 
-**Messengers:** choose **Messengers → Telegram / WhatsApp** in a panel's add-tab menu, or open them from **Settings → Connections**. Their web sessions persist separately by service and PM profile on this Mac; ordinary browser tabs stay ephemeral. Select message text before choosing **Use in a task**: PM does not automatically read the entire chat. File uploads use a picker attached to the originating window. Calls and system notifications are not supported; use an external browser for downloads. Resetting sign-in closes that service's tabs across all panels and clears its local web data, without deleting messages from the service.
+**Messengers** — choose **Messengers → Telegram / WhatsApp** in a panel's add-tab menu, or open them from **Settings → Connections**. Each service keeps a separate session per Mac profile. Ordinary browser tabs use temporary website storage. Select message text before choosing **Use in a task**. File uploads use a picker attached to the originating window. In 0.83.0, you can also save incoming files through **Downloads**. Calls and system notifications remain unavailable. Resetting sign-in closes that service's tabs across all panels and clears its local web data. Messages on the service stay intact.
 
 **Tasks from your phone:** **Settings → Connections → Telegram bot** accepts a separate BotFather token into macOS Keychain. Enable the connection, open the pairing link and approve the exact Telegram account on the Mac. Share the PM chats it may use. `/tasks`, `/use 1`, `/new title`, `/status` and `/stop` select and manage them; ordinary text starts work or queues a live correction. Saved answers return to the paired private chat. Remote input preserves Mac drafts, and new remote chats do not inherit Full Mac access. Groups, forwarded/edited messages, other senders and messages queued before connecting are ignored. PM must be open and the Mac awake; enable the connection again after restarting PM or a connection failure. No cloud bot server is required. Bot messages and replies pass through Telegram; this is separate from connecting Telegram Web.
 

@@ -42,6 +42,7 @@ final class BridgeClient: ObservableObject {
     let codexAccountID: UUID?
     var onEvent: ((JSONValue) -> Void)?
     private var process: Process?
+    var bridgeIsRunning: Bool { process?.isRunning == true }
     private var input: BridgeWriter?
     private(set) var lastActivity = Date()
     var idle: Bool { pending.isEmpty && !turnOutstanding }
@@ -116,6 +117,11 @@ final class BridgeClient: ObservableObject {
         if let helper = configuration.pdfHelper { process.arguments?.append(contentsOf: ["--pdf-helper", helper.path]) }
         process.currentDirectoryURL = configuration.codeRoot
         var environment = ProcessInfo.processInfo.environment
+        if configuration.isGuest {
+            environment = environment.filter {
+                ["HOME", "USER", "LANG", "LC_ALL", "LOGNAME", "SHELL", "TMPDIR", "PATH"].contains($0.key)
+            }
+        }
         environment["PYTHONPATH"] = configuration.codeRoot.path
         environment["PYTHONNOUSERSITE"] = "1"
         environment.removeValue(forKey: "PYTHONHOME")
@@ -133,8 +139,9 @@ final class BridgeClient: ObservableObject {
         process.standardError = FileHandle.nullDevice
         stdout.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
+            if data.isEmpty { handle.readabilityHandler = nil; return }
             Task { @MainActor in
-                guard let self, self.generation == generation else { return }
+                guard let self, self.generation == generation, !self.shuttingDown else { return }
                 self.receive(data)
             }
         }
@@ -152,6 +159,10 @@ final class BridgeClient: ObservableObject {
     }
 
     func request(_ method: String, _ params: [String: JSONValue] = [:], id: String = UUID().uuidString, onID: ((String) -> Void)? = nil) async throws -> JSONValue {
+        if configuration.isGuest && ["workspace_worktree", "show_me_worktree"].contains(method) {
+            throw NativeError.message(L10n.pick("Откройте обычное окно для создания постоянной копии Git.",
+                                               "Use a regular window to create a persistent Git checkout."))
+        }
         try start()
         lastActivity = Date()
         let connection = generation
@@ -221,7 +232,9 @@ final class BridgeClient: ObservableObject {
 
     func shutdown() {
         shuttingDown = true
-        output?.readabilityHandler = nil
+        // Keep draining stdout until EOF, without forwarding events. The bridge joins its
+        // workers on stdin EOF and a final bootstrap reply can exceed the pipe capacity.
+        if !bridgeIsRunning { output?.readabilityHandler = nil }
         input?.close()
         input = nil
         // EOF interrupts model turns, lets core writes finish, and closes Codex.

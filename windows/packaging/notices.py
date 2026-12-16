@@ -7,6 +7,10 @@ from importlib.metadata import distributions
 from pathlib import Path
 
 EXTRA_NOTICES = {
+    "SQLCipher-LICENSE.md": (
+        "https://raw.githubusercontent.com/sqlcipher/sqlcipher/v4.20.0/LICENSE.md",
+        "2a2826f6acf46fa650730cf42cbb22a642be33a7ef119c9c4f4bf6daf3bef48e",
+    ),
     "LGPL-2.1.txt": (
         "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n9.1/COPYING.LGPLv2.1",
         "246041b6ecf9bc32d718a62c57877c78b5eb397b6467e74ed7ae2626ab189c30",
@@ -42,6 +46,9 @@ The application source license is in LICENSE. Third-party components retain
 their own terms. The libraries are dynamically loaded and replaceable.
 To rebuild, use the instructions in windows/TESTING.md in the source tree.
 https://github.com/iskillcapped-gif/proto-mind/releases
+
+SQLCipher Community 4.20.0    notices/SQLCipher-LICENSE.md
+https://github.com/sqlcipher/sqlcipher
 
 Python 3.13.17    runtime/LICENSE.txt
 https://www.python.org/downloads/release/python-31317/

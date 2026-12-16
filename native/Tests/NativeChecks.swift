@@ -83,7 +83,7 @@ struct NativeChecks {
             return
         }
         if CommandLine.arguments.contains("--history-only") {
-            try chatStorage(root: root)
+            try chatStorage(root: root); try historyProtection(root: root); try await localData(root: root)
             print("Native history checks: \(passed) OK")
             return
         }
@@ -318,8 +318,11 @@ struct NativeChecks {
         try personaActivationContracts(root: root)
         try instructionReceiptContracts()
         try turnLineageContracts(root: root)
-        try chatStorage(root: root)
+        try chatStorage(root: root); try historyProtection(root: root); try await localData(root: root)
         try await conversationHistoryContracts(root: root)
+        if let fixture = LaunchConfiguration.argument("--fixture"), let python = LaunchConfiguration.argument("--python") {
+            try await localDataLifecycle(root: root, fixture: URL(fileURLWithPath: fixture), python: URL(fileURLWithPath: python))
+        }
         try sessionSpineDurabilityContracts(root: root)
         if let fixture = LaunchConfiguration.argument("--session-spine-fixture"),
            let state = LaunchConfiguration.argument("--session-spine-state"),

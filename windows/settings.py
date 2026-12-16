@@ -297,16 +297,19 @@ class Settings(Sheet):
 
     def privacy(self):
         w, l = self.base()
-        self.section(
-            l,
-            t("Local data", "Локальные данные"),
-            t(
-                "Your chat history, drafts and project paths are stored on this computer. API keys are protected with Windows DPAPI. "
-                "Chats are not encrypted by Proto-Mind.",
-                "История чатов, черновики и пути проектов хранятся на компьютере. Ключи API защищены Windows DPAPI. "
-                "ПМ не шифрует историю чатов.",
-            ),
-        )
+        from windows.data_center import DataCenter, guest
+        from windows.history_cipher import DB, encrypted
+
+        protected = encrypted(self.store.profile.root / DB)
+        self.section(l, t("Local data", "Локальные данные"),
+                     t("History encrypted · Windows DPAPI protects the key.", "История зашифрована · Ключ защищён Windows DPAPI.")
+                     if protected else t("Local history is stored unencrypted. Windows DPAPI protects API keys.",
+                                         "Локальная история хранится без шифрования. Ключи API защищены Windows DPAPI."))
+        if not self.store.profile.guest:
+            self.link(l, "shield", t("Data center…", "Управление данными…"), lambda: DataCenter(self, self.host).show())
+            self.link(l, "account", t("Open a guest window", "Открыть гостевое окно"), lambda: guest(self))
+        l.addWidget(text(t("Guest windows use a temporary PM profile under your Windows user. It is cleared on normal exit. Downloads, changes to files and activity at providers remain.",
+                           "Гостевое окно использует ваши права Windows. Временный профиль ПМ очищается при штатном выходе. Загрузки, изменения файлов и данные у провайдеров останутся."), 13, SOFT, wrap=True))
         self.link(
             l,
             "folder",
@@ -348,6 +351,7 @@ class Settings(Sheet):
         )
         l.addWidget(line())
         self.section(l, t("Browser", "Браузер"))
+        self.link(l, "download", t("Downloads", "Загрузки"), lambda: self.host.downloads.show(self, self.chat_key))
         self.toggle(
             l,
             "history_suggestions",

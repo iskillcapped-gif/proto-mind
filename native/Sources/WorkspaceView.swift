@@ -344,7 +344,16 @@ struct ChatView: View {
         GeometryReader { container in
             let inset: CGFloat = container.size.width < 600 ? 16 : (desktopGlass ? 24 : NativeTheme.conversationInset)
         VStack(spacing: 0) {
-            if panel == nil { WorkSessionNoticeBanner(model: model) }
+            if panel == nil {
+                if model.serviceClient.configuration.isGuest {
+                    HStack(spacing: 10) {
+                        Label(L10n.pick("Гость · до выхода", "Guest · temporary"), systemImage: "person.crop.circle.dashed")
+                        Spacer()
+                        Button(L10n.pick("Завершить сеанс", "End session")) { NSApp.terminate(nil) }
+                    }.font(.callout).padding(.horizontal, 18).padding(.vertical, 7).background(Color.teal.opacity(0.12))
+                }
+                WorkSessionNoticeBanner(model: model)
+            }
             GeometryReader { viewport in
                 ScrollViewReader { proxy in
                     ScrollView {

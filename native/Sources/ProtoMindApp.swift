@@ -4,11 +4,41 @@ import SwiftUI
 @MainActor
 final class NativeAppDelegate: NSObject, NSApplicationDelegate {
     weak var model: AppModel?
+    var guestDirectory: URL?
+    private var completingExit = false
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        guestDirectory != nil
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        // A hidden launch can finish before SwiftUI creates its first window or starts the model.
+        // In that case only the freshly allocated empty directory exists. Never recurse here.
+        if let guestDirectory { _ = rmdir(guestDirectory.path) }
+    }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard model?.canTerminateWorkspace() != false else { return .terminateCancel }
-        model?.shutdown()
-        return .terminateNow
+        if completingExit { return .terminateLater }
+        guard let model else { return .terminateNow }
+        guard model.canTerminateWorkspace() else { model.localRestart = nil; return .terminateCancel }
+        guard model.localRestart != nil || model.serviceClient.configuration.isGuest else {
+            model.shutdown()
+            return .terminateNow
+        }
+        completingExit = true
+        Task {
+            do { try await model.finishLocalExit() }
+            catch {
+                let panel = NSAlert()
+                panel.messageText = L10n.pick("Не все данные удалось очистить", "Some data could not be cleared")
+                panel.informativeText = error.localizedDescription
+                panel.runModal()
+            }
+            do { try await model.reopenAfterMaintenance() }
+            catch { NSAlert(error: error).runModal() }
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -30,6 +60,7 @@ struct ProtoMindApp: App {
         let configuration = LaunchConfiguration.load()
         L10n.language = InterfaceLanguage.saved(configuration)
         _model = StateObject(wrappedValue: AppModel(configuration: configuration))
+        delegate.guestDirectory = configuration.guestRoot
     }
 
     var body: some Scene {
@@ -55,6 +86,13 @@ struct ProtoMindApp: App {
             CommandGroup(replacing: .newItem) {
                 Button(L10n.text("Новый чат")) { model.newConversation() }
                     .keyboardShortcut("n").disabled(!model.canNavigateConversations)
+                if model.serviceClient.configuration.isGuest {
+                    Button(L10n.pick("Завершить гостевой сеанс", "End guest session")) { NSApp.terminate(nil) }
+                } else {
+                    Button(L10n.pick("Гостевое окно…", "Guest window…")) {
+                        Task { do { try await model.startGuestWindow() } catch { model.report(error) } }
+                    }
+                }
             }
             CommandGroup(after: .pasteboard) {
                 Divider()

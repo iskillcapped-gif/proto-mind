@@ -1,4 +1,5 @@
 # Windows x64, CPython 3.13. PyPI release wheel SHA-256 only.
+sqlcipher3==0.6.5 --hash=sha256:c3b5f2afc45a64d987dde007c8ef7d21f47014dcf85633c29cccdd764cdedec3
 PySide6_WebEngine==6.12.1.140 --hash=sha256:53e48784eb270d75e2f6551bcb7285a9774f2a645c75d9be1f001d45caea65b6
 PySide6_Pdf==6.12.1.140 --hash=sha256:e52e2bdac52639e09ad5067ef7b1e91f3a1dc992107658e1f500ff2b35bd4f75
 PySide6_Addons==6.12.1 --hash=sha256:14c5264550e47d0a0647cee989bb1568021c37c8cec976c39a492a14e9ca2bb7

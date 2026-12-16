@@ -91,6 +91,23 @@ def run(app, out):
                 pump(0.05)
                 if name in ("providers", "voice", "windows"):
                     snap(settings, name)
+                if name == "privacy":
+                    from windows.data_center import DataCenter, Review
+                    center = DataCenter(settings, window)
+                    center.show()
+                    pump(10, lambda: center.items.count() > 0)
+                    snap(center, "data-center")
+                    for kind in ("reset", "encrypt", "copies", "web", "profile"):
+                        review = Review(center, window, kind, "codex" if kind == "profile" else "")
+                        review.show()
+                        pump(0.05)
+                        if kind == "reset":
+                            assert not review.acceptButton.isEnabled()
+                            review.confirm.setText("RESET")
+                            assert review.acceptButton.isEnabled()
+                        review.reject()
+                    center.reject()
+                    pump()
                 if name == "voice":
                     preferences = settings.created["voice"].widget()
                     if os.name == "nt" and os.environ.get("PM_TEST_CAPTURE") == "1":
@@ -328,6 +345,61 @@ def run(app, out):
                     browser = pane.new_page("browser", url=url, private=True)
                     pump(20, lambda: browser.engine.title() == "Northstar Studio" and not browser.loading)
                     snap(window, "browser")
+                    from unittest.mock import patch
+                    from windows.downloads import DownloadSheet
+                    for case in ("file", "blob", "attachment", "cancel"):
+                        dest = base / (case + ".md")
+                        with patch("windows.downloads.QFileDialog.getSaveFileName",
+                                   return_value=("" if case == "cancel" else str(dest), "")) as choose:
+                            browser.engine.runJavaScript("""(() => {
+                                const a = document.createElement('a');
+                                a.href = 'CASE' === 'blob' ? URL.createObjectURL(new Blob(['# Local download']))
+                                    : ('CASE' === 'attachment' ? '/attachment.md' : '/file.md');
+                                if ('CASE' !== 'attachment') a.download = 'review.md';
+                                document.body.appendChild(a); a.click(); a.remove();
+                            })()""".replace("CASE", case))
+                            pump(12, lambda: choose.called and not window.downloads.running)
+                            assert choose.call_count == 1
+                            if case == "cancel":
+                                assert not dest.exists()
+                            else:
+                                assert dest.read_bytes() == b"# Local download"
+                                assert window.downloads.rows[0]["status"] == "done"
+                    assert not s.get("downloads")
+                    slow = base / "slow.txt"
+                    with patch("windows.downloads.QFileDialog.getSaveFileName", return_value=(str(slow), "")):
+                        browser.engine.runJavaScript("""(() => {
+                            const a = document.createElement('a');
+                            a.href = '/slow.txt'; a.download = 'slow.txt';
+                            document.body.appendChild(a); a.click(); a.remove();
+                        })()""")
+                        pump(12, lambda: any(it.receivedBytes() > 0 for it in window.downloads.running.values()))
+                        transfer = next(iter(window.downloads.running))
+                        window.downloads.cancel(transfer)
+                        pump(8, lambda: not window.downloads.running)
+                        assert window.downloads.rows[0]["status"] == "cancelled"
+                        assert not slow.exists()
+                    downloads = DownloadSheet(window.downloads, window, keys[0])
+                    downloads.show()
+                    snap(downloads, "downloads")
+                    original = [s.chat(k) for k in keys]
+                    sent = [len(s.messages(k)) for k in keys]
+                    s.update(keys[0], draft="Keep this")
+                    assert downloads.recipient.currentData() == keys[0]
+                    downloads.use(base / "blob.md", "chat")
+                    assert s.chat(keys[0]).draft == "Keep this\n\n«blob.md»\n# Local download"
+                    assert s.chat(keys[1]).draft == original[1].draft
+                    downloads.recipient.setCurrentIndex(downloads.recipient.findData(keys[1]))
+                    downloads.use(base / "file.md", "chat")
+                    assert s.chat(keys[1]).draft.endswith("«file.md»\n# Local download")
+                    assert [len(s.messages(k)) for k in keys] == sent
+                    for chat in original:
+                        assert s.chat(chat.id).workspace == chat.workspace
+                        s.update(chat.id, draft=chat.draft)
+                        window.chat_changed(chat.id)
+                    downloads.reject()
+                    window.downloads.clear()
+                    assert (base / "file.md").exists()
                     browser.bookmark()
                     assert not browser.bookmarks()
                     pane.remove_page(browser)
@@ -335,6 +407,26 @@ def run(app, out):
                     pump(20, lambda: saved.engine.title() == "Northstar Studio" and not saved.loading)
                     saved.bookmark()
                     assert saved.bookmarks() == [url], saved.bookmarks()
+                    retained = base / "saved.md"
+                    with patch("windows.downloads.QFileDialog.getSaveFileName",
+                               return_value=(str(retained), "")) as choose:
+                        saved.engine.runJavaScript("""(() => {
+                            const a = document.createElement('a');
+                            a.href = '/file.md'; a.download = 'saved.md';
+                            document.body.appendChild(a); a.click(); a.remove();
+                        })()""")
+                        pump(12, lambda: choose.called and not window.downloads.running)
+                    assert retained.read_bytes() == b"# Local download"
+                    rows = s.get("downloads")
+                    assert len(rows) == 1 and rows[0]["path"] == str(retained)
+                    assert "token=exclude" not in str(rows) and "url" not in rows[0]
+                    saved.download_button.click()
+                    pump()
+                    shelf = next(w for w in saved.findChildren(DownloadSheet) if w.isVisible())
+                    assert shelf.recipient.currentData() == keys[0]
+                    shelf.reject()
+                    window.downloads.clear()
+                    assert retained.exists() and not s.get("downloads")
                     unrelated = pane.new_page("browser", key=keys[1])
                     assert not unrelated.bookmarks() and not unrelated.suggestions.stringList()
                     pane.remove_page(unrelated)
@@ -411,7 +503,20 @@ def run(app, out):
             window.dock(pane)
             pump()
             assert not pane.isWindow() and pane.isVisible()
-            window.close()
+            if sys.platform == "win32" or os.environ.get("PM_TEST_WEB") == "1":
+                from windows.__main__ import maintenance
+                from windows.data_center import Review
+                assert (profile.root / "web").exists()
+                review = Review(window, window, "web")
+                review.show()
+                pump()
+                review.acceptButton.click()
+                pump(5, lambda: window.maintenance is not None and window.closing)
+                maintenance(window, s)
+                assert not (profile.root / "web").exists()
+                assert (base / "saved.md").read_bytes() == b"# Local download"
+            else:
+                window.close()
             s.close()
             pump()
             s = Store(profile)
@@ -515,9 +620,45 @@ def run(app, out):
             assert len(fresh.messages(current)) == 4 and not flow.queue(current)
             assert all(row["status"] == "complete" for row in fresh.messages(current))
             assert not errors, errors
-            russian.close()
-            pump()
-            fresh.close()
+            # Exercise the real confirmation -> close -> flush -> maintenance flow, without
+            # launching a desktop pointed at the operator's default profile.
+            from windows.__main__ import maintenance
+            from windows.history_cipher import DB, encrypted
+            from windows.data_center import Review
+            outside = base / "Saved outside PM.txt"
+            outside.write_text("untouched")
+            actions = ["reset"]
+            if os.name == "nt":
+                # Real Windows DPAPI and the installed sqlite driver, not a fixture vault.
+                actions.insert(0, "encrypt")
+            for kind in actions:
+                review = Review(russian, russian, kind)
+                review.show()
+                pump()
+                if kind == "reset":
+                    assert review.plan.listed == 1 and review.plan.messages == 4
+                    assert not review.acceptButton.isEnabled()
+                    review.confirm.setText("RESET")
+                    snap(review, "reset-ru")
+                assert review.acceptButton.isEnabled()
+                review.acceptButton.click()
+                pump(5, lambda: russian.maintenance is not None and russian.closing)
+                maintenance(russian, fresh)
+                fresh.close()
+                clean.prepare()
+                fresh = Store(clean)
+                if kind == "encrypt":
+                    assert encrypted(clean.root / DB)
+                    assert len(fresh.messages(current)) == 4
+                    russian = Desktop(fresh, testing=True)
+                    russian.start()
+                    pump()
+                else:
+                    assert not encrypted(clean.root / DB) and not fresh.chats()
+                    assert not fresh.get("consent", False)
+                    assert outside.read_text() == "untouched"
+                    fresh.close()
+            assert not errors, errors
         (out / "check.json").write_text(json.dumps(dict(version=VERSION, plugin=app.platformName(), ok=True)))
         return 0
     except BaseException:

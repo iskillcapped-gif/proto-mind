@@ -4,6 +4,15 @@ Decision date: 2026-08-31. This is post-contest work for the operator's personal
 
 For the current priority map, see [Current Direction](PROTO_MIND_EVOLUTION_ROADMAP.md). This file preserves release contracts and historical evidence; a limitation or proposal in an older section is scoped to that release.
 
+## Downloads and local data — Native 0.83.0 (156)
+
+WebKit and Windows WebEngine share the same user workflow for saving files
+and choosing a chat draft. The data settings distinguish hiding a profile,
+signing out, removing a local login, clearing selected groups and resetting
+the profile. The guest session has a disposable profile. History encryption
+is optional and defaults to off. See [local data](LOCAL_DATA.md) for the
+differences in coverage and recovery between the two desktops.
+
 ## Interactive answers — Native 0.82.0 (155)
 
 The plus menu opens a local interactive example in each chat window.

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import shutil
-import sqlite3
 import stat
 import tempfile
 from contextlib import closing
@@ -217,9 +216,8 @@ def export_archive(profile, dest):
         objects.mkdir()
         entries = []
         total = 0
-        uri = (profile.root / "workspace.sqlite3").resolve().as_uri() + "?mode=ro"
-        with closing(sqlite3.connect(uri, uri=True)) as db:
-            db.row_factory = sqlite3.Row
+        from windows.history_cipher import open_db
+        with closing(open_db(profile.root / "workspace.sqlite3", readonly=True)) as db:
             db.execute("BEGIN")
             if db.execute("SELECT 1 FROM turns WHERE status='running'").fetchone():
                 raise ValueError("Please wait until all tasks have stopped.")

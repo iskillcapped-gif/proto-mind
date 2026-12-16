@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sqlite3
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer
@@ -15,7 +14,8 @@ from windows.language import t
 
 def hits(path, key, term):
     query = term.casefold()
-    db = sqlite3.connect(Path(path).as_uri() + "?mode=ro", uri=True, timeout=2)
+    from windows.history_cipher import open_db
+    db = open_db(Path(path), readonly=True)
     try:
         return [
             n

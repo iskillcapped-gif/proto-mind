@@ -1,5 +1,13 @@
 # Proto-Mind: Current Direction
 
+## Downloads and local data — December 16
+
+In **0.83.0** on Mac and Windows, save a file from a browser or messenger
+and add it to a selected chat draft. Review the local space estimate, clear
+selected data, remove a local login, open a guest session or turn on history
+encryption. [Local data and recovery](LOCAL_DATA.md) describes what each
+operation affects and what survives a reset.
+
 ## Interactive answers and Windows controls — December 16
 
 In **0.82.0**, try **+ → Interactive demo** in either desktop app. Model-generated

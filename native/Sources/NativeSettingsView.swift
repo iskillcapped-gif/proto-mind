@@ -39,7 +39,7 @@ enum NativeSettingsSection: String, CaseIterable, Identifiable {
         case .learning: return L10n.pick("Что ПМ запоминает и как использует прошлый опыт.", "Choose how PM learns and uses experience.")
         case .persona: return L10n.text("Характер общения и использование памяти.")
         case .services: return L10n.text("Сервисы, которыми вы пользуетесь в работе.")
-        case .data: return L10n.text("Ваши диалоги и способы их восстановить.")
+        case .data: return L10n.pick("История, профили, очистка и восстановление.", "History, profiles, cleanup and recovery.")
         case .advanced: return L10n.text("Доступ, сессии и технические сведения.")
         }
     }
@@ -328,6 +328,7 @@ struct NativeSettingsView: View {
 
     private var dataSettings: some View {
         Group {
+            LocalDataSettings(app: model)
             Section {
                 SettingsRow(title: L10n.pick("Полная копия данных", "Full data copy"),
                             detail: L10n.text("Диалоги, память, журнал работы и настройки — в одной копии с проверкой файлов и восстановлением."),

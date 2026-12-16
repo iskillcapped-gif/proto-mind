@@ -350,8 +350,22 @@ struct LaunchConfiguration {
     var sourceRoot: URL? = nil
     var codexExecutable: URL? = nil
     var isPortable = false
+    fileprivate(set) var guestRoot: URL? = nil
+    var isGuest: Bool { guestRoot != nil }
 
     var codeRoot: URL { sourceRoot ?? projectRoot }
+
+    /// The parent cannot point a guest at an existing profile.
+    func temporaryGuest() throws -> LaunchConfiguration {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.resolvingSymlinksInPath()
+            .appendingPathComponent("ProtoMind-Guest-" + UUID().uuidString, isDirectory: true)
+        try manager.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        return LaunchConfiguration(projectRoot: root.appendingPathComponent("core", isDirectory: true),
+            python: python, stateDirectory: root.appendingPathComponent("native", isDirectory: true),
+            pdfHelper: pdfHelper, sourceRoot: codeRoot, codexExecutable: codexExecutable,
+            isPortable: true, guestRoot: root)
+    }
 
     static func argument(_ name: String) -> String? {
         guard let index = CommandLine.arguments.firstIndex(of: name), index + 1 < CommandLine.arguments.count else { return nil }
@@ -362,12 +376,19 @@ struct LaunchConfiguration {
         let bundled = Bundle.main.url(forResource: "native-config", withExtension: "json")
             .flatMap { try? Data(contentsOf: $0) }
             .flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
-        return resolve(arguments: CommandLine.arguments, environment: ProcessInfo.processInfo.environment,
+        let main = resolve(arguments: CommandLine.arguments, environment: ProcessInfo.processInfo.environment,
                        bundled: bundled, resources: Bundle.main.resourceURL,
                        home: FileManager.default.homeDirectoryForCurrentUser,
                        currentDirectory: FileManager.default.currentDirectoryPath,
                        pdfHelper: Bundle.main.url(forAuxiliaryExecutable: "ProtoMindPDF"),
                        bundleIdentifier: Bundle.main.bundleIdentifier)
+        guard CommandLine.arguments.contains("--guest") else { return main }
+        do { return try main.temporaryGuest() }
+        catch {
+            // Never fall back to the personal account on a failed guest launch.
+            FileHandle.standardError.write(Data("Proto-Mind could not create a temporary profile.\n".utf8))
+            exit(1)
+        }
     }
 
     static func resolve(arguments: [String], environment env: [String: String], bundled: [String: String],

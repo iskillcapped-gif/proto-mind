@@ -149,6 +149,18 @@ with tempfile.TemporaryDirectory(prefix="PM Проверка ") as temp:
     folder = Path(temp)
     profile = Profile(folder / "local")
     profile.prepare()
+    from windows.history_cipher import convert_database
+    from windows.storage import Store
+    test = Store(profile)
+    key = test.create()
+    test.update(key, draft="Private · Пример 321")
+    test.close()
+    for enable in (True, False):
+        convert_database(profile.root, enable)
+        test = Store(profile)
+        assert test.chat(key).draft == "Private · Пример 321"
+        test.close()
+    print("Embedded SQLCipher and Windows DPAPI round trip OK")
     os.environ["PROTO_MIND_CODEX_EXECUTABLE"] = str(ROOT / "codex/bin/codex.exe")
     print(
         subprocess.check_output(

@@ -1,6 +1,6 @@
 # Proto-Mind for Windows
 
-**0.82.0 · Windows x64 preview** · [Первый запуск на русском](START_RU.md)
+**0.83.0 · Windows x64 preview** · [Первый запуск на русском](START_RU.md)
 
 The Windows desktop runs locally on the PC. It shares the Python engine and
 provider protocols with macOS. The Qt interface, floating cube, audio devices,
@@ -26,6 +26,9 @@ chats intact. **Restore profile** shows it again. Older duplicate names are
 numbered in creation order. If this is the default account, set a different
 one for new chats first.
 
+To remove a local sign-in and its files, open **Settings → Privacy → Data center**.
+[Review what happens to saved chats, keys and backups](../LOCAL_DATA.md).
+
 Use [project learning](../native/LEARNING.md).
 In Settings → Memory, choose Review first or Automatic. Use the profile switches
 for capture, recall and skill matching. Search and rate entries in the current
@@ -47,8 +50,8 @@ available. The preview does not grant screen access or save images in chat histo
 
 ## Install the preview
 
-Download the [Windows x64 installer](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.82.0-beta/Proto-Mind-0.82.0-Windows-x64-Setup.exe)
-and [SHA256SUMS](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.82.0-beta/SHA256SUMS).
+Download the [Windows x64 installer](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.83.0-beta/Proto-Mind-0.83.0-Windows-x64-Setup.exe)
+and [SHA256SUMS](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.83.0-beta/SHA256SUMS).
 This preview has no publisher signature. It has been tested on
 a hosted Windows Server x64 desktop. A Windows 11 PC with real audio devices
 is the recommended next testing environment. No ARM64 build has been tested.
@@ -57,7 +60,7 @@ is the recommended next testing environment. No ARM64 build has been tested.
    Compare against a checksum obtained through a trusted channel before running.
 
    ```powershell
-   $setup = 'Proto-Mind-0.82.0-Windows-x64-Setup.exe'
+   $setup = 'Proto-Mind-0.83.0-Windows-x64-Setup.exe'
    $rows = @(Get-Content -LiteralPath .\SHA256SUMS | Where-Object {
        $_ -match ('^[0-9a-f]{64}\s+\*?' + [regex]::Escape($setup) + '$')
    })
@@ -100,7 +103,7 @@ is the recommended next testing environment. No ARM64 build has been tested.
   The system tray menu also has **Switch cube mode**. Hover for a preview, click to
   keep the workspace open. Background tasks continue when the workspace is
   hidden. Closing the app is different. Check open tasks before quitting.
-  In 0.82.0, hover over the floating buttons to see what each click will do.
+  Hover over the floating buttons to see what each click will do.
   When a conversation is folded, the microphone hint follows the mute state.
 - **Ctrl+Shift+V** starts a conversation. The microphone in a composer does
   dictation. In **Settings → Voice** select a local voice or GPT Live.
@@ -135,9 +138,25 @@ live under `%LOCALAPPDATA%\Programs\VIRENCORE\Proto-Mind`. Reopening the same
 profile activates the existing window. Keep profiles on a local user drive.
 
 - Chat transcripts, drafts, project paths and browser data are personal files.
-  PM does not encrypt the chat database. API keys saved through the Windows
+  PM stores the chat database in plain SQLite by default. API keys saved through the Windows
   credentials adapter use user-scoped DPAPI. Subscription CLIs manage their
   own sign-in state. Keep all profile folders out of support reports.
+- Starting with **0.83.0**, open **Settings → Privacy → Data center** to review
+  local storage and remove a main, extra or hidden ChatGPT profile or the local
+  Claude profile. Check the chat count before confirming. Kept chats go offline
+  until you select a model. Deleting chats removes their full transcripts.
+  Separate memory records, private backups and exports may contain earlier data.
+  For a fresh start, review the reset screen and type **RESET**.
+  Save important work outside PM before resetting.
+- **Encrypt chat history** uses SQLCipher for the workspace database and
+  protects its key with this Windows user's DPAPI. Leave the key files in
+  place. Exports, project files, memory and CLI logs have separate storage.
+  PM checks the migrated database before replacing the original.
+  **Open a guest window** starts a separate temporary profile with your
+  Windows permissions. Downloads, file edits and provider activity survive exit.
+- Open **Downloads** in a browser or messenger tab. Choose a new filename,
+  then open or reveal the file, or choose the draft to receive it. Check
+  the draft before sending. Clearing this list leaves the saved files in place.
 - **Settings → Privacy** exports a conversation archive and imports selected
   chats from a compatible Mac or Windows export. Imported conversations get
   new IDs. Review text and drafts before moving them. Files, memory databases,

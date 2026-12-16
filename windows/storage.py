@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import sqlite3
 import tempfile
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
@@ -35,6 +34,7 @@ def atomic_write(path: Path, content: bytes):
 @dataclass(frozen=True)
 class Profile:
     root: Path
+    guest: bool = False
 
     @classmethod
     def default(cls):
@@ -106,8 +106,8 @@ class Store:
     def __init__(self, profile: Profile):
         self.profile = profile
         self._generation = {}
-        self.db = sqlite3.connect(profile.root / "workspace.sqlite3", timeout=3)
-        self.db.row_factory = sqlite3.Row
+        from windows.history_cipher import open_db
+        self.db = open_db(profile.root / "workspace.sqlite3")
         self.db.execute("PRAGMA foreign_keys=ON")
         self.db.execute("PRAGMA synchronous=FULL")
         self.db.execute("PRAGMA journal_mode=WAL")
@@ -337,6 +337,8 @@ class Store:
             sets = ", ".join(f"{name}=?" for name in fields)
             if self.db.execute(f"UPDATE chats SET {sets} WHERE id=?", (*fields.values(), key)).rowcount != 1:
                 raise KeyError("Unknown conversation")
+            if "model" in fields:
+                self.db.execute("DELETE FROM prefs WHERE key=?", ("detached." + key,))
             if fields.keys() & {"model", "full", "archived"}:
                 self._unshare({key})
         if fields.keys() & {"model", "full", "archived"}:

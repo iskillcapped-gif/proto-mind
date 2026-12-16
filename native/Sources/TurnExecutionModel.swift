@@ -83,6 +83,11 @@ extension AppModel {
         let launch = state.takePreparation()
         let conversationID = state.conversationID
         guard let index = conversations.firstIndex(where: { $0.id == conversationID }) else { state.running = false; return }
+        if conversations[index].provider == "detached" {
+            state.running = false
+            report(NativeError.message(L10n.pick("Выберите модель для этого чата.", "Choose a model for this chat.")))
+            return
+        }
         if conversations[index].provider == "claude", claudeAuthenticating {
             state.running = false
             report(NativeError.message(L10n.pick("Завершите вход в Claude перед запуском задачи.", "Finish signing in to Claude before starting a task.")))

@@ -59,6 +59,7 @@ extension AppModel {
 }
 
 struct ClaudeConnectionSettings: View {
+    @State private var removal: LocalAction?
     @ObservedObject var app: AppModel
     @ObservedObject var account: ClaudeAccountModel
     @Environment(\.workspacePresentations) private var presentations
@@ -90,6 +91,13 @@ struct ClaudeConnectionSettings: View {
                     Button(L10n.pick("Войти в Claude", "Sign in to Claude")) { Task { await app.authenticateClaude("login") } }.buttonStyle(.borderedProminent)
                 }
             }.disabled(app.operationBusy || app.claudeTasksRunning || app.claudeAuthenticating || account.refreshing)
+            if !app.serviceClient.configuration.isGuest {
+                Button(L10n.pick("Удалить профиль с Mac…", "Remove profile from Mac…"), role: .destructive) {
+                    removal = .login(.claude, "Claude")
+                }
+                .disabled(app.claudeTasksRunning || app.claudeAuthenticating || account.refreshing)
+                .workspaceSheet(item: $removal) { action in LocalDataReview(app: app, action: action) }
+            }
             if let terminal = app.claudeAuthenticationTerminal {
                 WorkspaceTerminalView(terminal: terminal).frame(height: 270).clipShape(RoundedRectangle(cornerRadius: 10))
                 HStack { Spacer(); Button(L10n.pick("Закрыть вход", "Close sign-in")) { app.closeClaudeAuthentication() } }

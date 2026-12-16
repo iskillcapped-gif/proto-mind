@@ -547,6 +547,9 @@ class Repair(Sheet):
     def create(self):
         if self.busy or not self.base:
             return
+        if self.host.store.profile.guest:
+            return warn(self, t("Use a persistent profile to create a Git checkout.",
+                                "Для создания рабочей копии Git откройте постоянный профиль."))
         if not self.preview.valid():
             return warn(
                 self,
@@ -788,7 +791,7 @@ class Media:
         self.tasks.completed.connect(self.finish_media)
         self.tasks.changed.connect(self.check_media)
 
-    def media(self, key, parent):
+    def media(self, key, parent, *, path=None):
         if key in self.tasks.running:
             return self.toast(
                 t("Finish the current task first.", "Сначала завершите текущую задачу."), parent
@@ -797,7 +800,10 @@ class Media:
             self.toast(t("Select Codex for Show Me.", "Для «Покажи мне» выберите Codex."), parent)
             return self.model_picker(key, parent)
         if self.ready(key, parent):
-            MediaPreview(self, key, parent).show()
+            dialog = MediaPreview(self, key, parent)
+            dialog.show()
+            if path is not None:
+                dialog.probe(path)
 
     def track_media(self, key):
         run = self.tasks.running[key]

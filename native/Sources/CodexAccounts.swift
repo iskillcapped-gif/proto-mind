@@ -91,6 +91,16 @@ final class CodexAccounts: ObservableObject {
         defaults.set(data, forKey: key)
     }
     func clearUsage() { items.forEach { $0.usage.clear() } }
+    func removeLocalLabel(_ id: UUID?) {
+        guard let index = items.firstIndex(where: { $0.accountID == id }) else { return }
+        if id == nil {
+            items[index].name = L10n.pick("Основной", "Main")
+        } else {
+            observations.remove(at: index).cancel()
+            items.remove(at: index)
+        }
+        save()
+    }
     func shutdown() { items.forEach { $0.client.shutdown() } }
 }
 
@@ -108,6 +118,9 @@ extension AppModel {
             && !connection.usage.resetting && !accountHasRunningTasks(connection.accountID)
     }
     func requireConversationAccount(_ conversation: Conversation) throws {
+        guard conversation.provider != "detached" else {
+            throw NativeError.message(L10n.pick("Профиль удалён. Выберите модель для продолжения.", "Profile removed. Choose a model to continue."))
+        }
         guard conversation.provider == "codex" else { return }
         let connection = codexAccounts.connection(conversation.codexAccountID)
         guard !connection.connecting, !connection.loginPending, !connection.usage.resetting else {

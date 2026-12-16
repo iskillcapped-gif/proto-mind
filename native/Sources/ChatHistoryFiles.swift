@@ -53,7 +53,7 @@ enum ChatHistoryFiles {
         guard fsync(fd) == 0 else { throw failure(L10n.text("Не удалось сохранить файл истории")) }
         if replace {
             // Refuse a symlink or a non-file at the commit point.
-            _ = try read(url, limit: ChatHistoryFormat.legacyLimit)
+            _ = try read(url, limit: ChatHistoryFormat.legacyLimit + 64)
             guard rename(temporary.path, url.path) == 0 else { throw failure(L10n.text("Не удалось обновить историю")) }
         } else if link(temporary.path, url.path) != 0 {
             guard errno == EEXIST, try read(url, limit: max(ChatHistoryFormat.fileLimit, data.count + 1)) == data else { throw ChatHistoryFormat.invalid() }

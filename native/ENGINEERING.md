@@ -29,6 +29,34 @@ destinations in `WorkspaceView` are transient and show a bounded neighbourhood o
 `native_history_routes.py` groups journal and Spine RPCs. `native_chat_history.py` reads v6 dialog
 evidence without writing to history.
 
+### Local profile maintenance and protected history
+
+`LocalDataSettings` and `LocalDataReview` preview the effects of every action.
+`LocalDataActions` rechecks the preview, pending tasks and transfer state.
+For account removal or reset the app waits for its writers to stop.
+`LocalHistoryMaintenance` updates current chats and their local checkpoints
+under the history lock. `LocalDataLifecycle` invokes
+`proto_mind.native_local_profile` as an exit helper. It has no model RPC.
+Keep the helper in the portable build inputs. Never recurse through a custom
+profile root when clearing the app's stores.
+
+`HistoryProtection` seals each conversation object and checkpoint with its
+filename as authenticated data. The v6 index still refers to the plaintext
+hash. `protectedReadback` links a local, verified read to the on-disk bytes
+for Session Spine. Keep exports explicitly readable. Before replacing any
+body, persist the authenticated conversion direction and recheck the current
+manifest. Resume an interrupted conversion under the same lock.
+
+`BrowserDownloads` handles WKDownload events for ordinary and messenger
+tabs. Keep inline cards separate. A confirmed transfer writes to a private
+directory next to the selected file, then publishes with an exclusive rename.
+The history stores the local path and status. The receiving chat is explicit.
+
+For offline coverage run `MessengerChecks`, `LocalDataChecks` and
+`HistoryProtectionChecks` via the Native suite. The Windows counterparts
+are in `windows/tests/test_privacy.py` and `windows/selfcheck.py`. All
+destructive checks use temporary profiles.
+
 ### Memory and workspace identity
 
 Core memory readers and previews are side-effect free. For a read/change/save operation, hold

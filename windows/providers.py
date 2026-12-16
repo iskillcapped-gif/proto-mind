@@ -285,7 +285,7 @@ class Picker(Sheet):
             warn(self, t("Restore this profile in Settings first.", "Сначала верните профиль в настройках."))
             self.reload()
             return
-        if model != self.old:
+        if model != self.old or self.store.get("detached." + self.key):
             self.store.update(self.key, model=model)
         if self.default.isChecked():
             self.store.set("default_model", asdict(model))
@@ -624,6 +624,9 @@ class Connections(QWidget):
         title = t("Restore profile", "Вернуть профиль")
         self.restore_profile = button("refresh", title, self.restore_menu, label="  " + title, style="nav")
         self.form.addWidget(self.restore_profile)
+        title = t("Delete local profile…", "Удалить локальный профиль…")
+        self.delete_profile = button("trash", title, self.review_deletion, label="  " + title, style="nav")
+        self.form.addWidget(self.delete_profile)
         for title, fn in [
             (t("Add a ChatGPT account", "Добавить аккаунт ChatGPT"), self.add_account),
             (t("Connect an API", "Подключить API"), self.add_api),
@@ -732,6 +735,12 @@ class Connections(QWidget):
 
         NewAPI(self, self.host, added).show()
 
+    def review_deletion(self):
+        from windows.data_center import Review
+
+        model = source_model(self.source)
+        Review(self, self.host, "profile", model.provider, model.account).show()
+
     def repopulate(self, model=None):
         model = model or Model()
         fill_sources(self.source, self.store, model, active=model.account)
@@ -743,6 +752,7 @@ class Connections(QWidget):
         account = source_model(self.source).account
         hidden = set(self.store.get("hidden_accounts", []))
         self.hide_profile.setVisible(bool(account) and account not in hidden)
+        self.delete_profile.setVisible(not self.store.profile.guest and source_model(self.source).provider in ("codex", "claude"))
         count = len(hidden.intersection(self.store.get("accounts", {})))
         self.restore_profile.setVisible(bool(count))
         self.restore_profile.setText("  " + t("Restore profile", "Вернуть профиль") + f" ({count})")

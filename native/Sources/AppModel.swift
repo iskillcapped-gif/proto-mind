@@ -84,6 +84,7 @@ final class AppModel: ObservableObject {
     /// Copies of the pictures and files sent to chats, kept until the operator deletes them.
     let attachmentLibrary: AttachmentLibraryModel
     let browserSites = BrowserSites()
+    let downloads: BrowserDownloads
     let bookmarks: ProjectBookmarks
     let appUpdate: AppUpdateMonitor
     let computerUse = ComputerUseController()
@@ -147,7 +148,7 @@ final class AppModel: ObservableObject {
     @Published var error: String?
     @Published var historyPersistence = HistoryPersistenceState()
     @Published var showHistoryBackups = false
-    private let learningDefaults: UserDefaults
+    let learningDefaults: UserDefaults
     private let learningKey: String
     @Published var learningMode: LearningMode {
         didSet {
@@ -265,6 +266,7 @@ final class AppModel: ObservableObject {
     @Published var learningReferenceQuery = "" { didSet { invalidateLearningConfirmation() } }
     @Published var learningReason = "" { didSet { invalidateLearningConfirmation() } }
     let serviceClient: BridgeClient
+    var localRestart: LocalRestart?
     var client: BridgeClient { selectedExecution?.client ?? serviceClient }
     let store: ChatStore
     let preferences: PreferenceStore
@@ -296,12 +298,14 @@ final class AppModel: ObservableObject {
         learningMode = LearningMode(rawValue: uiDefaults.string(forKey: modeKey) ?? "") ?? .review
         appUpdate = AppUpdateMonitor(stateDirectory: configuration.stateDirectory, defaults: uiDefaults, automaticDefault: configuration.isPortable)
         bookmarks = ProjectBookmarks(directory: configuration.stateDirectory, defaults: uiDefaults)
+        downloads = BrowserDownloads(directory: configuration.stateDirectory,
+                                     memory: configuration.projectRoot.appendingPathComponent("proto_mind/data"), defaults: uiDefaults)
         projectLayouts = ProjectLayouts(directory: configuration.stateDirectory, defaults: uiDefaults)
         projectWindows = ProjectWindowMemory(directory: configuration.stateDirectory, defaults: uiDefaults)
         workspacePanels = WorkspacePanels(stateDirectory: configuration.stateDirectory, defaults: uiDefaults)
         apiConnections = ModelAPIConnections(stateDirectory: configuration.stateDirectory, defaults: uiDefaults)
         workspaceServices = WorkspaceServices(configuration: configuration, defaults: uiDefaults)
-        messengers = MessengerConnections(profile: configuration.stateDirectory)
+        messengers = MessengerConnections(profile: configuration.stateDirectory, temporary: configuration.isGuest)
         self.telegram = telegram ?? TelegramRemoteModel(profile: configuration.stateDirectory)
         self.mobile = MobileRemoteModel(profile: configuration.stateDirectory)
         self.desktop = desktop ?? DesktopPresentation(stateDirectory: configuration.stateDirectory, defaults: uiDefaults)
@@ -319,6 +323,7 @@ final class AppModel: ObservableObject {
         preferences = PreferenceStore(directory: configuration.stateDirectory)
         do {
             try PrivateStateAccess.requireAvailable(configuration.projectRoot.appendingPathComponent("proto_mind/data"))
+            try store.resumeProtectionIfNeeded()
             let archive = try store.load()
             conversations = archive.conversations
             selectedID = conversations.first { $0.id == archive.selectedID }?.id ?? conversations.first?.id
@@ -353,6 +358,7 @@ final class AppModel: ObservableObject {
         }
         for panel in [workspacePanels.upper, workspacePanels.lower] + self.desktop.companions.surfaces.map(\.panel) {
             panel.browserSites = browserSites
+            panel.browserDownloads = downloads
         }
         if !historyPersistence.blocksSubmission { responseAttention.prune(conversations) }
         attentionObservation = responseAttention.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
@@ -671,6 +677,7 @@ final class AppModel: ObservableObject {
         return params
     }
     var providerLabel: String {
+        if selected?.provider == "detached" { return L10n.pick("Выберите модель", "Choose a model") }
         switch selected?.provider { case "claude": return "Claude"; case "api": return L10n.text("Модель через API"); case "codex": return L10n.text("Codex · облако"); case "mock": return L10n.text("Mock · локальный тест"); default: return L10n.text("Ollama · локально") }
     }
     var computerUseAvailable: Bool { bootstrap["agent"]["computer_use"]["available"].flag }

@@ -8,6 +8,7 @@ evidence.
 from __future__ import annotations
 
 from contextlib import contextmanager
+import base64
 import hashlib
 import json
 from proto_mind.platform_files import os
@@ -203,6 +204,28 @@ def _identity(root: Path) -> tuple[dict[str, Any] | None, dict[str, Any]]:
     }
 
 
+def _writer_object(root: Path, name: str, proof: Any) -> bytes:
+    """Bind a local Keychain readback to the exact locked object, never to a key in RPC.
+
+    exact_turn_history subsequently checks the decoded bytes against the manifest's
+    content hash, length, chat ID and run lineage as for a plain object.
+    """
+    raw = _read_at(root / "chat_objects", name, limit=MAX_HISTORY_BYTES + 64, required=True)
+    if raw is not None and raw.startswith(b"PMCHAT1\n"):
+        if (not isinstance(proof, dict) or set(proof) != {"sealed_sha256", "plaintext"}
+                or proof["sealed_sha256"] != hashlib.sha256(raw).hexdigest()
+                or not isinstance(proof["plaintext"], str) or len(proof["plaintext"]) > 2 * MAX_HISTORY_BYTES
+                or not (root / ".history-protection").is_file() or (root / ".history-conversion").exists()):
+            raise NativeSessionSpineWriterError("The protected conversation changed. Refresh the preview.")
+        try:
+            return base64.b64decode(proof["plaintext"], validate=True)
+        except ValueError:
+            raise NativeSessionSpineWriterError("Invalid protected conversation readback.") from None
+    if proof is not None or raw is None or (root / ".history-protection").exists():
+        raise NativeSessionSpineWriterError("History protection changed. Refresh the preview.")
+    return raw
+
+
 def _sources(work_sessions: WorkSessionStore, state_root: Path, params: Mapping[str, Any]) -> dict[str, Any]:
     base = {field: params.get(field) for field in BASE_FIELDS}
     try:
@@ -213,7 +236,7 @@ def _sources(work_sessions: WorkSessionStore, state_root: Path, params: Mapping[
             raise NativeSessionSpineWriterError("Native history disappeared during exact inspection.")
         history_raw = exact_turn_history(
             history_raw, live["source"]["conversation_id"],
-            lambda name: _read_at(state_root / "chat_objects", name, limit=MAX_HISTORY_BYTES, required=True),
+            lambda name: _writer_object(state_root, name, params.get("protected_history")),
         )
         history = inspect_native_history_turn_copy(
             history_raw,
@@ -261,7 +284,7 @@ def _preview_material(
     state_root: Path,
     params: Mapping[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    if not isinstance(params, Mapping) or set(params) != PREVIEW_REQUEST_FIELDS:
+    if not isinstance(params, Mapping) or set(params) not in (PREVIEW_REQUEST_FIELDS, PREVIEW_REQUEST_FIELDS | {"protected_history"}):
         raise NativeSessionSpineWriterError("Session Spine writer preview request is not closed.")
     gate = _gate(params.get("gate"))
     evidence = _sources(work_sessions, state_root, params)
@@ -458,7 +481,7 @@ def apply_native_session_spine_writer(
     state_dir: Path,
     params: Mapping[str, Any],
 ) -> dict[str, Any]:
-    if not isinstance(params, Mapping) or set(params) != APPLY_REQUEST_FIELDS:
+    if not isinstance(params, Mapping) or set(params) not in (APPLY_REQUEST_FIELDS, APPLY_REQUEST_FIELDS | {"protected_history"}):
         raise NativeSessionSpineWriterError("Session Spine writer apply request is not closed.")
     root = _state_root(state_dir)
     preview = _validate_preview(params.get("preview"), root)

@@ -345,6 +345,8 @@ class Sidebar(QFrame):
         head.addWidget(text("Proto-Mind", 18, TEXT, True), 1)
         head.addWidget(button("search", t("Search chats · Ctrl+K", "Поиск по чатам · Ctrl+K"), self.search))
         l.addLayout(head)
+        if self.store.profile.guest:
+            l.addWidget(text(t("Guest · cleared on exit", "Гость · до закрытия ПМ"), 13, MINT, True, True))
         l.addSpacing(13)
         self.filter = QLineEdit()
         self.filter.setObjectName("filter")

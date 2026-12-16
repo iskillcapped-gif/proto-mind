@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from urllib.parse import quote_plus, urlsplit, urlunsplit
 from uuid import uuid4
 
@@ -22,7 +21,6 @@ from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import (
     QApplication,
     QCompleter,
-    QFileDialog,
     QLineEdit,
     QMenu,
     QProgressBar,
@@ -102,31 +100,10 @@ class BrowserSession:
             QWebEngineProfile.PersistentPermissionsPolicy.AskEveryTime
         )
         self.profile.downloadRequested.connect(self.download)
+        self.private = not persistent
 
     def download(self, item):
-        owner = item.page().view() if hasattr(item.page(), "view") else self.host
-        name = Path(item.suggestedFileName()).name
-        target, _ = QFileDialog.getSaveFileName(
-            owner, t("Save download", "Сохранить загрузку"), str(Path.home() / "Downloads" / name)
-        )
-        if not target:
-            item.cancel()
-            return
-        path = Path(target)
-        item.setDownloadDirectory(str(path.parent))
-        item.setDownloadFileName(path.name)
-
-        def state():
-            if item.isFinished():
-                self.host.toast(
-                    t("Download finished", "Загрузка завершена")
-                    if item.state() == item.DownloadCompleted
-                    else t("Download did not finish.", "Загрузка не завершилась."),
-                    self.host,
-                )
-
-        item.isFinishedChanged.connect(state)
-        item.accept()
+        self.host.downloads.receive(item, private=self.private)
 
 
 class GuardedPage(QWebEnginePage):
@@ -214,6 +191,11 @@ class Browser(QWidget):
         )
         self.star.hide()
         bar.addWidget(self.star)
+        self.download_button = button("download", t("Downloads", "Загрузки"),
+                                      lambda: self.host.downloads.show(self, self.key), size=25)
+        bar.addWidget(self.download_button)
+        self.host.downloads.changed.connect(self.show_download_activity)
+        self.show_download_activity()
         self.more = button("more", t("Browser options", "Меню браузера"), self.menu, size=25)
         bar.addWidget(self.more)
         self.indicator = button(
@@ -436,6 +418,11 @@ class Browser(QWidget):
         self.address.setCursorPosition(0)
         self.back.setEnabled(self.view.history().canGoBack())
         self.forward.setEnabled(self.view.history().canGoForward())
+
+    def show_download_activity(self):
+        count = len(self.host.downloads.running)
+        self.download_button.setIcon(icon("download", MINT if count else SOFT))
+        self.download_button.setToolTip(t("Downloads", "Загрузки") + (f" · {count}" if count else ""))
 
     def menu(self):
         m = QMenu(self)

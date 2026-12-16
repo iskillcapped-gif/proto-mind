@@ -22,9 +22,15 @@ enum MessengerService: String, CaseIterable, Identifiable {
 final class MessengerConnections: ObservableObject {
     let profile: URL
     @Published private(set) var clearing: Set<MessengerService> = []
-    init(profile: URL) { self.profile = profile }
+    private let temporary: Bool
+    private var guestStores: [MessengerService: WKWebsiteDataStore] = [:]
+    init(profile: URL, temporary: Bool = false) { self.profile = profile; self.temporary = temporary }
     func store(_ service: MessengerService) -> WKWebsiteDataStore {
-        WKWebsiteDataStore(forIdentifier: service.storeID(profile: profile))
+        if !temporary { return WKWebsiteDataStore(forIdentifier: service.storeID(profile: profile)) }
+        if let store = guestStores[service] { return store }
+        let store = WKWebsiteDataStore.nonPersistent()
+        guestStores[service] = store
+        return store
     }
     func clear(_ service: MessengerService, app: AppModel) async {
         guard clearing.insert(service).inserted else { return }
@@ -96,7 +102,12 @@ struct MessengerSettings: View {
                     .contextMenu { Button(L10n.pick("Сбросить вход…", "Reset sign-in…"), role: .destructive) { reset = service } }
             }
         } header: { Text(L10n.pick("Сервисы", "Services")) } footer: {
-            Text(L10n.pick("Вход сохраняется на этом Mac отдельно для каждого сервиса. Выделите сообщения и нажмите «В задачу», чтобы обсудить их с PM. Звонки и системные уведомления пока не поддерживаются; для скачивания файлов используйте внешний браузер.", "Sign-in stays on this Mac separately for each service. Select messages and choose Use in a task to discuss them with PM. Calls and system notifications are not supported yet; use your external browser for downloads."))
+            let signIn = app.serviceClient.configuration.isGuest
+                ? L10n.pick("Гостевые входы действуют только до закрытия окна.", "Guest sign-ins last until the window closes.")
+                : L10n.pick("Вход сохраняется отдельно для каждого сервиса на этом Mac.", "Sign-in stays separate for each service on this Mac.")
+            Text(signIn + " " + L10n.pick(
+                "Выделите текст и нажмите «В задачу». Файлы можно сохранить через «Загрузки». Звонки и системные уведомления пока недоступны.",
+                "Select text and choose Use in a task. You can save files through Downloads. Calls and system notifications are unavailable."))
                 .font(.caption).foregroundStyle(.secondary)
         }.workspaceConfirmationDialog(L10n.pick("Сбросить вход на этом Mac?", "Reset sign-in on this Mac?"),
             isPresented: Binding(get: { reset != nil }, set: { if !$0 { reset = nil } }), titleVisibility: .visible) {

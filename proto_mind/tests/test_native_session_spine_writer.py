@@ -24,6 +24,27 @@ from proto_mind.tests.test_native import FakeSubscription
 
 
 class NativeSessionSpineWriterTests(unittest.TestCase):
+    def test_protected_history_readback_requires_exact_sealed_version(self):
+        from proto_mind.native_session_spine_writer import _writer_object
+        import base64
+        folder = self.state / "chat_objects"
+        folder.mkdir(mode=0o700, exist_ok=True)
+        name = "c" * 64 + ".json"
+        sealed = b"PMCHAT1\nsample object"
+        (folder / name).write_bytes(sealed)
+        (folder / name).chmod(0o600)
+        (self.state / ".history-protection").touch()
+        proof = {"sealed_sha256": hashlib.sha256(sealed).hexdigest(),
+                 "plaintext": base64.b64encode(b"proof").decode()}
+        self.assertEqual(_writer_object(self.state, name, proof), b"proof")
+        for bad in (None, {}, {**proof, "plaintext": "****"}, {**proof, "key": "forbidden"},
+                    {**proof, "sealed_sha256": "a" * 64}):
+            with self.assertRaises(NativeSessionSpineWriterError):
+                _writer_object(self.state, name, bad)
+        (self.state / ".history-conversion").touch()
+        with self.assertRaises(NativeSessionSpineWriterError):
+            _writer_object(self.state, name, proof)
+
     def setUp(self):
         fixture = handshake_tests.SessionSpineHandshakeTests(
             "test_owner_identity_is_explicit_stable_and_non_authorizing"

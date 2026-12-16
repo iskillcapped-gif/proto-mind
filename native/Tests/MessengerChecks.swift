@@ -42,6 +42,70 @@ extension NativeChecks {
         let selected = try await browser.capturePage()
         try check(selected.selection && selected.text == "Selected message" && !selected.text.contains("neighbour"),
                   "Only selected messages enter the bounded untrusted-source snapshot")
+        try check(browser.downloads === app.downloads && ordinary.downloads === app.downloads,
+                  "Messengers and ordinary tabs use the owning app's download shelf")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let file = root.appendingPathComponent("browser-download.md")
+        let conflict = root.appendingPathComponent("arrived-during-transfer.md")
+        let staged = try BrowserDownloadStage(conflict)
+        try Data("partial".utf8).write(to: staged.partial)
+        try check(!FileManager.default.fileExists(atPath: conflict.path), "Only a finished download appears in the selected folder")
+        try Data("other program".utf8).write(to: conflict)
+        var conflictRefused = false
+        do { try staged.publish() } catch { conflictRefused = true }
+        staged.discard()
+        try check(conflictRefused && (try Data(contentsOf: conflict)) == Data("other program".utf8)
+                  && !FileManager.default.fileExists(atPath: staged.partial.deletingLastPathComponent().path),
+                  "Finishing or cancelling a transfer preserves files created during the download")
+        let suite = "temporary-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var chooseCount = 0
+        let downloads = BrowserDownloads(directory: profile, defaults: defaults) { _, _, reply in
+            chooseCount += 1
+            reply(chooseCount == 1 ? file : nil)
+        }
+        try check(!BrowserDownloads.accepts(URL(string: "blob:https://foreign.invalid/id"), from: url)
+                  && !BrowserDownloads.accepts(file, from: url)
+                  && BrowserDownloads.accepts(URL(string: "blob:https://web.telegram.org/id"), from: url)
+                  && BrowserDownloads.suggested("../../test.md") == "test.md",
+                  "Downloads never allow local file links or foreign blob origins")
+        browser.downloads = downloads
+        let script = """
+        (() => {
+            const item = document.createElement('a');
+            item.href = URL.createObjectURL(new Blob(['# Offline download'], { type: 'text/markdown' }));
+            item.download = 'sample.md'; document.body.appendChild(item); item.click(); item.remove();
+            return true;
+        })()
+        """
+        _ = try await browser.webView.evaluateJavaScript(script)
+        try await awaitMessenger { chooseCount == 1 && !downloads.busy }
+        let restored = BrowserDownloads(directory: profile, defaults: defaults)
+        try check(restored.rows.first?.file == file && restored.rows.first?.status == .finished
+                  && (try String(contentsOf: file, encoding: .utf8)) == "# Offline download",
+                  "A real WebKit blob download from a messenger goes to its chosen location")
+        var target = Conversation()
+        target.draft = "Review this"
+        let mainID = app.selectedID
+        app.composer = "Keep the main draft"
+        app.conversations.append(target)
+        try app.useDownload(file, in: target.id)
+        let after = try ChatStore(directory: profile).load().conversations.first { $0.id == target.id }
+        try check(after?.draft == "Review this\n\n«browser-download.md»\n# Offline download"
+                  && after?.messages.isEmpty == true && after?.workspacePath == nil
+                  && app.selectedID == mainID && app.composer == "Keep the main draft",
+                  "A messenger download appends only to the chosen draft and grants no folder access")
+        app.conversations[app.conversations.count - 1].archived = true
+        var refused = false
+        do { try app.useDownload(file, in: target.id) } catch { refused = true }
+        try check(refused, "An archived conversation cannot receive a late download")
+        _ = try await browser.webView.evaluateJavaScript(script)
+        try await awaitMessenger { chooseCount == 2 && !downloads.busy }
+        downloads.clear()
+        try check(FileManager.default.fileExists(atPath: file.path)
+                  && BrowserDownloads(directory: profile, defaults: defaults).rows.isEmpty,
+                  "Declining and clearing history do not delete the saved file")
         await app.messengers.clear(telegram, app: app)
         try check(panel.tabs.isEmpty && app.desktop.companions.surface(.second).panel.tabs.isEmpty
                   && app.workspacePanels.lower.tabs.count == 1 && browser.closed && second.closed && !ordinary.closed,

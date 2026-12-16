@@ -78,6 +78,7 @@ final class WorkspacePanelModel: ObservableObject {
     @Published private(set) var tabs: [WorkspacePanelTab] = []
     let chatFind = ChatFindModel()
     weak var browserSites: BrowserSites?
+    weak var browserDownloads: BrowserDownloads?
     var fileOpenID: UUID?
     @Published var selectedID: UUID? {
         didSet {
@@ -118,7 +119,10 @@ final class WorkspacePanelModel: ObservableObject {
             error = L10n.text("Открыто 12 вкладок. Закройте одну перед открытием следующей.")
             return nil
         }
-        if case .browser(let browser) = content, browser.messenger == nil { browser.sites = browserSites }
+        if case .browser(let browser) = content {
+            if browser.messenger == nil { browser.sites = browserSites }
+            browser.downloads = browserDownloads
+        }
         tabs.append(proposed)
         if activate { selectedID = proposed.id }
         return proposed.id

@@ -112,6 +112,7 @@ struct CodexAccountSettings: View {
 
 /// One ChatGPT account: who is signed in, the way to sign in, and its other actions in ⋯.
 private struct CodexAccountSettingsRow: View {
+    @State private var removal: LocalAction?
     @ObservedObject var app: AppModel
     @ObservedObject var connection: CodexAccountConnection
     let conversationID: UUID?
@@ -169,6 +170,7 @@ private struct CodexAccountSettingsRow: View {
             }
             if let error = connection.error ?? error { SettingsNotice(text: error) }
         }.padding(.vertical, 3)
+            .workspaceSheet(item: $removal) { action in LocalDataReview(app: app, action: action) }
     }
 
     @ViewBuilder private var actions: some View {
@@ -188,6 +190,11 @@ private struct CodexAccountSettingsRow: View {
             Divider()
             Button(L10n.text("Выйти"), role: .destructive) { Task { await app.logout(connection) } }
                 .disabled(!app.accountCanAuthenticate(connection))
+        }
+        if !app.serviceClient.configuration.isGuest {
+            Button(L10n.pick("Удалить с Mac…", "Remove from Mac…"), role: .destructive) {
+                removal = .login(.codex(connection.accountID), "ChatGPT · " + connection.label)
+            }.disabled(!app.accountCanAuthenticate(connection) || connection.loginPending)
         }
     }
 }

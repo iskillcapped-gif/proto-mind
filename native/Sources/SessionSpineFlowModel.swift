@@ -329,6 +329,7 @@ extension AppModel {
             "rehearsal_hash": .string(currentRehearsal.rehearsalHash),
             "acceptance_report_hash": currentRehearsal.value["report_hash"],
         ])
+        if let proof = try store.protectedReadback(conversationID) { parameters["protected_history"] = proof }
         return (checked, readiness, currentRehearsal, parameters)
     }
 

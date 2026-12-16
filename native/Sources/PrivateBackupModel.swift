@@ -98,7 +98,12 @@ final class PrivateBackupModel: ObservableObject {
         do {
             let value = try await app.client.request("private_backup_preview", ["path": .string(url.path)])
             let source = URL(fileURLWithPath: value["path"].text).appendingPathComponent("payload/native")
-            let archive = try ChatStore(directory: source).load()
+            let copy = ChatStore(directory: source, historyKey: app.store.protection.vault)
+            let archive = try copy.load()
+            guard copy.protection.active == app.store.protection.active else {
+                throw NativeError.message(L10n.pick("Выберите такой же режим шифрования, как в полной копии, и повторите проверку.",
+                                                   "Match the full backup’s encryption setting and preview it again."))
+            }
             conversations = archive.conversations.count
             messages = archive.conversations.reduce(0) { $0 + $1.messages.count }
             preview = value
@@ -112,7 +117,7 @@ final class PrivateBackupModel: ObservableObject {
             let name = "window-\(UUID().uuidString).protomind-history"
             let directory = app.client.configuration.stateDirectory.appendingPathComponent("private_backups")
             try ChatHistoryFiles.directory(directory, create: true)
-            try app.store.exportBackup(archive, to: directory.appendingPathComponent(name))
+            try app.store.exportBackup(archive, to: directory.appendingPathComponent(name), privateCopy: true)
             preservedWindow = archive
             app.draftSave?.cancel()
             return try await app.client.request("private_backup_restore", ["path": preview["path"], "sha256": preview["sha256"],

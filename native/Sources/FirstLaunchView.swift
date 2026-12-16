@@ -10,11 +10,13 @@ enum FirstLaunch {
     }
 
     static func shouldPresent(_ configuration: LaunchConfiguration, defaults: UserDefaults = .standard) -> Bool {
-        configuration.isPortable && !defaults.bool(forKey: key(for: configuration))
+        let key = key(for: configuration)
+        return (configuration.isPortable || defaults.bool(forKey: "reset." + key)) && !defaults.bool(forKey: key)
     }
 
     static func dismiss(_ configuration: LaunchConfiguration, defaults: UserDefaults = .standard) {
         defaults.set(true, forKey: key(for: configuration))
+        defaults.removeObject(forKey: "reset." + key(for: configuration))
     }
 }
 

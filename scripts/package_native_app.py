@@ -209,6 +209,8 @@ def package(root: Path, binaries: Path, output: Path, cache: Path, identity: str
         run(runtime / "python/bin/python3", root / "scripts/prepare_claude_runtime.py", "--python", runtime / "python/bin/python3",
             "--destination", resources / "core/claude_packages")
         files = source_inventory(root)
+        if Path("proto_mind/native_local_profile.py") not in files:
+            raise ValueError("Local profile maintenance helper missing from the tracked build inputs.")
         for relative in files:
             target = resources / "core" / relative
             target.parent.mkdir(parents=True, exist_ok=True)

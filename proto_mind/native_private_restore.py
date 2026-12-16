@@ -121,6 +121,10 @@ class PrivateRestore(PrivateBackup):
                 raise ValueError("Копия или текущие данные изменились после просмотра. Проверьте копию снова.")
             rows = self._entries(source)
             if "native/conversations.json" not in rows: raise ValueError("В выбранной копии нет списка диалогов.")
+            # Never downgrade an encrypted profile via a previously created full backup,
+            # or install ciphertext into a profile without its matching device key.
+            if ("native/.history-protection" in rows) != (self.state / ".history-protection").exists():
+                raise ValueError("Выберите тот же режим шифрования, что у копии, и повторите проверку.")
             identifier = str(uuid4()); operation = self._operation(identifier)
             safe_directory(operation, create=True)
             self.export(operation / "before.protomind-backup", locked=True, recovery=True)

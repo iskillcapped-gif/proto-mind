@@ -16,7 +16,7 @@ struct ConversationComposerContext {
         conversation?.archived == false && !app.operationBusy && (canUpdate || (state?.running != true && state?.client.turnOutstanding != true))
     }
     var canSend: Bool {
-        hasInput && conversation?.archived == false && !app.operationBusy && (!busy || canUpdate)
+        hasInput && conversation?.provider != "detached" && conversation?.archived == false && !app.operationBusy && (!busy || canUpdate)
             && !app.historyPersistence.blocksSubmission && !app.store.writeBlocked
             && !app.loadingDroppedAttachments && !app.loadingImagePreview && !app.loadingPDFPreview
             && app.imagePreview == nil && app.pdfPreview == nil && app.attachmentDropPreview == nil
@@ -34,6 +34,7 @@ struct ConversationComposerContext {
     }
     var providerLabel: String {
         switch conversation?.provider {
+        case "detached": return L10n.pick("Выберите модель", "Choose a model")
         case "api": return L10n.text("Модель через API")
         case "codex": return L10n.text("Codex · облако")
         case "claude": return "Claude"

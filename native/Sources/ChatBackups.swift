@@ -19,7 +19,7 @@ extension ChatStore {
     func checkpoint(_ data: Data, pin: Bool = false, recovery: Bool = false) throws {
         let prefix = recovery ? "recovery-" : pin ? "legacy-" : "snapshot-"
         let path = backupsDirectory.appendingPathComponent(prefix + ChatHistoryFormat.hash(data) + ".json")
-        try ChatHistoryFiles.write(data, to: path, replace: false)
+        try protection.write(data, to: path)
     }
 
     func backups() throws -> [ChatBackupSummary] {
@@ -47,7 +47,7 @@ extension ChatStore {
                 referenced.formUnion(previous.hashes)
                 continue
             }
-            guard let data = try ChatHistoryFiles.read(source, limit: ChatHistoryFormat.legacyLimit) else { throw ChatHistoryFormat.invalid() }
+            guard let data = try readBody(source, limit: ChatHistoryFormat.legacyLimit) else { throw ChatHistoryFormat.invalid() }
             let hashes: Set<String>
             if try ChatHistoryFormat.isManifest(data) {
                 hashes = Set(try ChatHistoryFormat.manifest(data).conversations.map(\.sha256))
@@ -68,7 +68,7 @@ extension ChatStore {
         for item in try FileManager.default.contentsOfDirectory(at: objectsDirectory, includingPropertiesForKeys: nil) {
             let hash = item.deletingPathExtension().lastPathComponent
             guard item.pathExtension == "json", hash.count == 64, hash.allSatisfy({ "0123456789abcdef".contains($0) }),
-                  !referenced.contains(hash), let bytes = try ChatHistoryFiles.read(item), ChatHistoryFormat.hash(bytes) == hash else { continue }
+                  !referenced.contains(hash), let bytes = try readBody(item), ChatHistoryFormat.hash(bytes) == hash else { continue }
             try FileManager.default.removeItem(at: item)
         }
     }
@@ -78,7 +78,7 @@ extension ChatStore {
         guard FileManager.default.fileExists(atPath: source.path, isDirectory: &isDirectory) else { throw ChatHistoryFormat.invalid() }
         let manifestURL = isDirectory.boolValue ? source.appendingPathComponent("conversations.json") : source
         if isDirectory.boolValue { try ChatHistoryFiles.directory(source, create: false) }
-        guard let raw = try ChatHistoryFiles.read(manifestURL, limit: ChatHistoryFormat.legacyLimit) else { throw ChatHistoryFormat.invalid() }
+        guard let raw = try readBody(manifestURL, limit: ChatHistoryFormat.legacyLimit) else { throw ChatHistoryFormat.invalid() }
         let objects: URL
         if isDirectory.boolValue { objects = source.appendingPathComponent("chat_objects") }
         else if source.deletingLastPathComponent().resolvingSymlinksInPath() == backupsDirectory.resolvingSymlinksInPath() { objects = objectsDirectory }
@@ -95,7 +95,7 @@ extension ChatStore {
         }
     }
 
-    func exportBackup(_ archive: ChatArchive, to destination: URL) throws {
+    func exportBackup(_ archive: ChatArchive, to destination: URL, privateCopy: Bool = false) throws {
         guard !FileManager.default.fileExists(atPath: destination.path) else {
             throw NativeError.message(L10n.text("По этому пути уже есть файл или папка. Выберите новое имя копии."))
         }
@@ -105,7 +105,8 @@ extension ChatStore {
         let (manifest, objects) = try isolated.prepare(archive)
         let stage = destination.deletingLastPathComponent().appendingPathComponent(".history-export-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: stage) }
-        let writer = ChatStore(directory: stage)
+        let writer = ChatStore(directory: stage, historyKey: protection.vault)
+        if privateCopy { try protection.replicate(into: writer.protection) }
         try writer.installObjects(objects)
         try ChatHistoryFiles.write(manifest, to: writer.url, replace: false)
         let verified = try writer.decode(manifest, objects: writer.objectsDirectory)
@@ -115,6 +116,7 @@ extension ChatStore {
     }
 
     func preserveUnsent(_ archive: ChatArchive) throws {
+        try protection.check()
         let isolated = ChatStore(directory: directory)
         let (manifest, objects) = try isolated.prepare(archive)
         try installObjects(objects)
@@ -123,6 +125,7 @@ extension ChatStore {
 
     func restore(_ preview: ChatBackupPreview, preserving unsent: ChatArchive) throws -> ChatArchive {
         try ChatHistoryFiles.withLock(in: directory, write: true) {
+            try protection.check()
             let current = try ChatHistoryFiles.read(url, limit: ChatHistoryFormat.legacyLimit)
             guard current.map(ChatHistoryFormat.hash) == preview.targetHash else {
                 throw NativeError.message(L10n.text("После проверки история изменилась. Откройте копию заново; восстановление не выполнялось."))

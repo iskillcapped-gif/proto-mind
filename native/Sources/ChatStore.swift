@@ -9,11 +9,13 @@ struct ChatStoreReadback {
 
 final class ChatStore {
     let url: URL
+    let protection: HistoryProtection
     var directory: URL { url.deletingLastPathComponent() }
     var objectsDirectory: URL { directory.appendingPathComponent("chat_objects") }
     var backupsDirectory: URL { directory.appendingPathComponent("history_backups") }
     private(set) var writeBlocked = false
     private(set) var conflictDetected = false
+    func blockForIncompleteMigration() { writeBlocked = true }
     var baseline: Data?
     var loaded = false
     var generationBaseline: Data?
@@ -24,9 +26,10 @@ final class ChatStore {
     private let dataWriter: ((Data, URL) throws -> Void)?
     private let beforeCommit: ((ChatArchive) throws -> Void)?
 
-    init(directory: URL, dataReader: @escaping (URL) throws -> Data = { try Data(contentsOf: $0) },
+    init(directory: URL, historyKey: HistoryKeySource? = nil, dataReader: @escaping (URL) throws -> Data = { try Data(contentsOf: $0) },
          dataWriter: ((Data, URL) throws -> Void)? = nil, beforeCommit: ((ChatArchive) throws -> Void)? = nil) {
         url = directory.appendingPathComponent("conversations.json")
+        protection = HistoryProtection(directory: directory, vault: historyKey ?? .keychain(directory))
         self.dataReader = dataReader; self.dataWriter = dataWriter; self.beforeCommit = beforeCommit
     }
 
@@ -35,7 +38,7 @@ final class ChatStore {
         let manifest = try ChatHistoryFormat.manifest(data)
         try ChatHistoryFiles.directory(objects, create: false)
         let conversations = try manifest.conversations.map { entry -> Conversation in
-            guard let raw = try ChatHistoryFiles.read(objects.appendingPathComponent(entry.sha256 + ".json")) else { throw ChatHistoryFormat.invalid() }
+            guard let raw = try readBody(objects.appendingPathComponent(entry.sha256 + ".json")) else { throw ChatHistoryFormat.invalid() }
             return try ChatHistoryFormat.conversation(raw, entry: entry)
         }
         return ChatArchive(conversations: conversations, selectedID: manifest.selectedID)
@@ -57,7 +60,13 @@ final class ChatStore {
     func load() throws -> ChatArchive {
         try ChatHistoryFiles.withLock(in: directory, write: false) {
             let raw: Data?
-            do { raw = try ChatHistoryFiles.read(url, limit: ChatHistoryFormat.legacyLimit) }
+            do {
+                try protection.load()
+                raw = try ChatHistoryFiles.read(url, limit: ChatHistoryFormat.legacyLimit)
+                if protection.active {
+                    guard let raw, try ChatHistoryFormat.isManifest(raw) else { throw ChatHistoryFormat.invalid() }
+                }
+            }
             catch { writeBlocked = true; throw error }
             baseline = raw; loaded = true
             guard let raw else {
@@ -84,6 +93,7 @@ final class ChatStore {
     }
 
     func checkBaseline() throws -> Data? {
+        try protection.check()
         let currentGeneration = try PrivateStateAccess.generation(directory)
         guard !loaded || currentGeneration == generationBaseline else {
             conflictDetected = true
@@ -117,7 +127,7 @@ final class ChatStore {
 
     func installObjects(_ objects: [String: Data]) throws {
         try ChatHistoryFiles.directory(objectsDirectory, create: true)
-        for (hash, data) in objects { try ChatHistoryFiles.write(data, to: objectsDirectory.appendingPathComponent(hash + ".json"), replace: false) }
+        for (hash, data) in objects { try protection.write(data, to: objectsDirectory.appendingPathComponent(hash + ".json")) }
     }
 
     func commit(_ data: Data) throws {
@@ -134,7 +144,7 @@ final class ChatStore {
             for entry in try ChatHistoryFormat.manifest(data).conversations where objects[entry.sha256] == nil {
                 let objectURL = objectsDirectory.appendingPathComponent(entry.sha256 + ".json")
                 if try ChatHistoryFiles.stamp(objectURL) != objectStamps[entry.sha256] {
-                    guard let raw = try ChatHistoryFiles.read(objectURL) else { throw ChatHistoryFormat.invalid() }
+                    guard let raw = try readBody(objectURL) else { throw ChatHistoryFormat.invalid() }
                     _ = try ChatHistoryFormat.conversation(raw, entry: entry)
                 }
             }
@@ -168,7 +178,7 @@ final class ChatStore {
             if try ChatHistoryFormat.isManifest(data) {
                 let manifest = try ChatHistoryFormat.manifest(data)
                 if let entry = manifest.conversations.first(where: { $0.id == archive.selectedID }),
-                   let raw = try ChatHistoryFiles.read(objectsDirectory.appendingPathComponent(entry.sha256 + ".json")) {
+                   let raw = try readBody(objectsDirectory.appendingPathComponent(entry.sha256 + ".json")) {
                     evidence = ChatHistoryFormat.turnSnapshot(manifest: data, entry: entry, conversation: raw)
                 } else { evidence = data }
             } else { evidence = data }

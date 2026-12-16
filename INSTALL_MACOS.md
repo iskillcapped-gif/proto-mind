@@ -153,7 +153,7 @@ no account, API key or pre-generated answer.
   the conversation. API/local routes do not inherit those screen tools.
 - **Claude:** uses the unmodified Claude Code sign-in and the account's available
   models and usage limits. PM supports one Claude login; multiple ChatGPT
-  accounts remain independent. See [Claude setup](https://github.com/iskillcapped-gif/proto-mind/blob/v0.82.0-beta/CLAUDE_CONNECTION.md).
+  accounts remain independent. See [Claude setup](https://github.com/iskillcapped-gif/proto-mind/blob/v0.83.0-beta/CLAUDE_CONNECTION.md).
 - **Connected tools:** add your own MCP connections in Settings → Connections.
   Enabled services can perform actions on your behalf in authorized tasks.
 - **Saved attachments:** Library → Images / Files keeps copies of sent pictures,
@@ -162,7 +162,7 @@ no account, API key or pre-generated answer.
 - **iPhone preview:** the optional PM Remote connection starts off. PM Remote 0.2.0 supports replies to active questions in shared chats. The separate
   iOS project needs Xcode installation and private Tailscale pairing; no iPhone
   app is included in this DMG or published on the App Store. Physical-phone
-  verification is still pending. See [PM Remote setup](https://github.com/iskillcapped-gif/proto-mind/blob/v0.82.0-beta/ios/README.md).
+  verification is still pending. See [PM Remote setup](https://github.com/iskillcapped-gif/proto-mind/blob/v0.83.0-beta/ios/README.md).
 - **GitHub:** connect your own account in Settings → Connections. GitHub CLI
   (`gh`) is currently a separate prerequisite; follow the connection screen.
 - **Local models:** install and run Ollama separately, then select it in
@@ -196,6 +196,24 @@ Recovery currently requires the same profile paths; automatic migration to a
 different macOS user or Mac is not implemented. These backups exclude service
 credentials, provider history, the attachment library, source attachments and files in your working
 projects. Deleting the app alone does not delete your profile.
+
+In **0.83.0**, use **Settings → Data and backups** to check storage, remove a
+local login, erase selected categories or reset the local profile. Review the
+affected chats before applying. Type **RESET** only when you are ready to
+remove the profile's chats, memory, local logins and PM keys. Keep important
+exports outside the app's data directory. Deleting the history key also
+prevents opening older protected backups that require it.
+
+History encryption is optional and uses a key in the original Mac's Keychain.
+It covers conversation objects, drafts and local history snapshots. Exports
+are readable files. Project files, memory, service logs, previously created
+backups and other profile data have separate protection. Enabling encryption
+does not retroactively protect older copies.
+
+**Guest window** starts a temporary PM profile under your current macOS user.
+Quit the guest to remove its local data. Files you save elsewhere, project edits
+and provider activity stay. In browser and messenger tabs, use **Downloads**
+to follow transfers and add a saved file to the chat draft you select.
 
 The development edition **Proto-Mind Native.app** uses its existing, separate
 `ProtoMindNative` profile and repository-owned core memory. This beta does not

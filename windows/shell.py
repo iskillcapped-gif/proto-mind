@@ -54,6 +54,9 @@ class Desktop(Features, QMainWindow):
         self.store = store
         self.testing = testing
         self.closing = False
+        from windows.downloads import Downloads
+        self.downloads = Downloads(self)
+        self.maintenance = None
         self.tasks = Tasks(store, self)
         self.tasks.visible = self.chat_visible
         self.usage = {}
@@ -885,10 +888,19 @@ class Desktop(Features, QMainWindow):
             )
             e.ignore()
             return
+        if self.downloads.running and not ask(
+            self, t("Cancel active downloads?", "Отменить текущие загрузки?"),
+            t("Closing will interrupt these files.", "При выходе загрузка файлов прервётся."),
+            t("Cancel downloads and quit", "Отменить загрузки и выйти"),
+        ):
+            e.ignore()
+            return
         if not self.can_exit():
             e.ignore()
             return
         self.closing = True
+        for key in list(self.downloads.running):
+            self.downloads.cancel(key)
         self.delayed.stop()
         self.draft_timer.stop()
         self.hover_timer.stop()

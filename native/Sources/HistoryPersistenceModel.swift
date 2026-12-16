@@ -52,6 +52,8 @@ extension AppModel {
         guard !globalBusy, !client.turnOutstanding else { return }
         let panel = NSSavePanel()
         panel.title = L10n.text("Сохранить копию диалогов")
+        panel.message = L10n.pick("Экспорт для переноса читается без ключа. Храните его в защищённом месте.",
+                                  "This portable export is readable without a key. Store it in a safe location.")
         panel.nameFieldStringValue = "Proto-Mind Dialogs \(Date().formatted(.iso8601.year().month().day())).protomind-history"
         panel.canCreateDirectories = true
         presentFilePicker(panel) { [weak self] response in
