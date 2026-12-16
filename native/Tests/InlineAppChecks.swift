@@ -47,8 +47,14 @@ extension NativeChecks {
         let probe = PreviewProbe()
         let controller = view.configuration.userContentController
         controller.add(probe, name: "testOnly")
-        controller.addUserScript(WKUserScript(source: "webkit.messageHandlers.testOnly.postMessage('ready')",
-                                              injectionTime: .atDocumentEnd, forMainFrameOnly: false))
+        // WebKit also injects the script into the frame's initial about:blank.
+        // Only the loaded example can provide a rendered trace and its controls.
+        controller.addUserScript(WKUserScript(source: """
+            if (document.getElementById('result')?.getAttribute('d') &&
+                document.getElementById('frequency') && document.getElementById('mix')) {
+                webkit.messageHandlers.testOnly.postMessage('ready');
+            }
+            """, injectionTime: .atDocumentEnd, forMainFrameOnly: false))
         var failed = false
         session.load(example, in: view) { failed = true }
         for _ in 0..<200 where probe.frame == nil && !failed { try await Task.sleep(for: .milliseconds(50)) }
