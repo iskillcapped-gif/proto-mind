@@ -300,6 +300,10 @@ class ChatView(QFrame):
 
         self.findbar = FindBar(self)
         inner.addWidget(self.findbar)
+        from windows.home import HomePanel
+        self.home = HomePanel(self)
+        inner.addWidget(self.home.header)
+        inner.addWidget(self.home)
         self.start = Start(self)
         self.start.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
         inner.addWidget(self.start, 1)
@@ -470,9 +474,11 @@ class ChatView(QFrame):
             self.last_rows = snapshot
             if self.example and self.example_seq != (rows[-1]["seq"] if rows else None):
                 self.dismiss_example(refresh=False)
-            self.start.setVisible(not rows and self.example is None)
+            is_home = key == self.store.home_id()
+            self.home.show_chat(chat, is_home, not rows and self.example is None)
+            self.start.setVisible(not is_home and not rows and self.example is None)
             self.view.setVisible(bool(rows) or self.example is not None)
-            self.badge.setVisible(not rows)
+            self.badge.setVisible(not rows and not is_home)
             self.start.refresh(chat, self.compact)
             if chat.workspace:
                 self.badge.setText(
@@ -1046,6 +1052,9 @@ class ChatView(QFrame):
         self.access.style().polish(self.access)
         ms = chat.model
         value = label(ms)
+        if ms.provider == "acp":
+            label_ = self.host.store.get("acp_connections", {}).get(ms.connection, {}).get("name", "ACP")
+            value = label_ + (" · " + ms.model if ms.model else "")
         if ms.effort:
             value += " · " + effort_name(ms.effort)
         provider = provider_name(ms.provider)
@@ -1093,7 +1102,7 @@ class ChatView(QFrame):
         else:
             self.send()
 
-    def send(self):
+    def send(self, *, detect_schedule=True):
         self.host.stop_dictation(self)
         key = self.key
         chat = self.store.chat(key)
@@ -1110,6 +1119,9 @@ class ChatView(QFrame):
                 self.tasks.steer(key, message)
             else:
                 approved = False
+                if (detect_schedule and not chat.attachments and getattr(self.host, "automations", None)
+                        and self.host.automations.propose(key, message, self)):
+                    return
                 if message.startswith("/"):
                     meta = describe_input(message)
                     if meta.get("requires_confirmation"):

@@ -163,7 +163,7 @@ class ClaudeTransport:
                 except ProcessLookupError: pass
                 process.wait(timeout=3)
 
-    def answer(self, model, instructions, history, prompt, on_delta):
+    def answer(self, model, instructions, history, prompt, on_delta, *, automation_owner=None):
         if self.cancelled.is_set(): raise TurnCancelled("Claude task stopped.")
         if model and not MODEL.fullmatch(model):
             raise ValueError("Invalid Claude model identifier.")
@@ -171,6 +171,11 @@ class ClaudeTransport:
         account = status(self.state)
         if not account["connected"]:
             raise ValueError("Sign in through Claude Code in Settings → Connections first.")
+        if automation_owner is not None:
+            from proto_mind.native_claude_metadata import account_ref
+            if (not automation_owner or account_ref(account) != automation_owner or self.full_access
+                    or self.session_plan or self.workspace_tools or history or self.images):
+                raise ValueError("The selected account or automation scope changed.")
         if self.session_plan and self.session_plan.binding["account"] != text_hash(json.dumps(
                 {key: account.get(key) for key in ("email", "authMethod", "apiProvider")}, sort_keys=True)):
             raise ValueError("Claude account changed before dispatch. No task was sent.")
@@ -255,7 +260,7 @@ class ClaudeTransport:
                    "resume_at": self.session_plan.resume_at if self.session_plan else None,
                    "prompt": prompt, "full_access": self.full_access,
                    "cli": str(binary), "workspace": str(self.workspace or profile_directory(self.state)),
-                   "tools": (TOOLS + (screen_tools if self.full_access else [])) if self.workspace_tools else [],
+                   "tools": (getattr(self.workspace_tools, "definitions", TOOLS) + (screen_tools if self.full_access else [])) if self.workspace_tools else [],
                    "images": [{"type": "image", "source": {"type": "base64", "media_type": image.mime_type,
                                "data": base64.b64encode(image.data).decode()}} for image in self.images]}
         progress = WorkLog(self.on_progress, "full_access" if self.full_access else "chat")

@@ -4,6 +4,23 @@ Decision date: 2026-08-31. This is post-contest work for the operator's personal
 
 For the current priority map, see [Current Direction](PROTO_MIND_EVOLUTION_ROADMAP.md). This file preserves release contracts and historical evidence; a limitation or proposal in an older section is scoped to that release.
 
+## Pulse, schedules and external agents — Native 0.85.0 (158)
+
+Mac and Windows now offer a named home chat for cross-project coordination.
+Choose recipients from existing connections, review handoffs, follow results
+and open tasks in the side windows. The desktop binds each tool call to the
+originating conversation and distinguishes preparation from a returned reply.
+
+Schedules cover one-time reminders, recurring source checks, optional model
+summaries and new Markdown reports. Run history is device-local. Checks need a
+running desktop and can coalesce missed runs after sleep. A typed or spoken
+schedule opens an editable draft. Activation stays in the editor.
+
+External programs can join text chats through ACP v1. PM verifies the operator's
+chosen executable and reads the options it actually reports. Program login,
+billing, platform support and permissions vary by installation.
+[Guide](AUTOMATIONS.md) · [По-русски](AUTOMATIONS_RU.md)
+
 ## Chat video attachments — Native 0.84.0 (157)
 
 The main and side composers now accept up to six local movies per message.

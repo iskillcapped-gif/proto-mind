@@ -48,6 +48,17 @@ final class ReplyNotifications: NSObject, ObservableObject, UNUserNotificationCe
         center.add(UNNotificationRequest(identifier: message.id.uuidString, content: content, trigger: nil))
     }
 
+    func automationArrived(_ id: String) {
+        guard enabled, let center else { return }
+        let content = UNMutableNotificationContent()
+        content.title = "Proto-Mind · " + AutomationCopy.title
+        content.body = L10n.pick("Откройте журнал, чтобы посмотреть результат.", "Open the run history to see the result.")
+        content.sound = .default
+        content.threadIdentifier = "automation." + id
+        content.userInfo = ["automation": id]
+        center.add(UNNotificationRequest(identifier: "automation." + id, content: content, trigger: nil))
+    }
+
     /// The first line that reads as prose: Markdown markers, code fences and extra spaces removed.
     static func preview(_ text: String, limit: Int = 160) -> String {
         var fenced = false, line = ""
@@ -69,7 +80,11 @@ final class ReplyNotifications: NSObject, ObservableObject, UNUserNotificationCe
         let conversation = (info["conversation"] as? String).flatMap(UUID.init(uuidString:))
         let message = (info["message"] as? String).flatMap(UUID.init(uuidString:))
         Task { @MainActor in
-            self.open(conversation, at: message)
+            if let id = info["automation"] as? String, let app = self.app {
+                NSApp.activate(ignoringOtherApps: true)
+                app.desktop.revealWorkspace()
+                app.openAutomations(focus: id)
+            } else { self.open(conversation, at: message) }
             completionHandler()
         }
     }

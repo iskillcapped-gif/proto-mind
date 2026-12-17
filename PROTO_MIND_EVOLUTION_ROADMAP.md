@@ -1,5 +1,12 @@
 # Proto-Mind: Current Direction
 
+## Pulse and automations — December 17
+
+With **0.85.0** on Mac and Windows, name the main chat and use it to
+delegate work across conversations. Schedule a reminder, check a source
+while PM runs, or review a saved report. External ACP agents use their
+own CLI sign-in. [Setup and examples](AUTOMATIONS.md) · [По-русски](AUTOMATIONS_RU.md).
+
 ## Video in a regular conversation — December 17
 
 In **0.84.0** for both desktops, attach multiple videos

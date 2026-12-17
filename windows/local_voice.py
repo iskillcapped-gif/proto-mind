@@ -445,6 +445,12 @@ class LocalVoice(QObject):
                         "Завдання змінилося. Репліку не надіслано.",
                     )
                 )
+            if (not heard_turn and getattr(self.host, "automations", None)
+                    and self.host.automations.propose(self.key, message, voice=True)):
+                return self.say(self.local(
+                    "Review the schedule in Automations. It starts only after saving.",
+                    "Проверь расписание в автоматизациях. Оно включится после сохранения.",
+                    "Перевір розклад в автоматизаціях. Він увімкнеться після збереження."))
             if command in TASK_STOP:
                 if not heard_turn:
                     return self.say(

@@ -59,6 +59,25 @@ class ClaudeTests(unittest.TestCase):
         self.assertNotIn('claude-profile', NATIVE_ITEMS)
         with self.assertRaises(ValueError): authentication_command(self.state, 'execute')
 
+    def test_home_tools_without_full_access(self):
+        from proto_mind.native_workspace_tools import HOME_CATALOG
+        backend = NativeBackend(self.root / 'core', self.state)
+        self.addCleanup(backend.close)
+        calls = []
+        def emit(event):
+            if event["event"] == "workspace_tool":
+                calls.append(event["name"])
+                backend.workspace_tools.resolve(dict(request_id=event["request_id"], call_id=event["call_id"],
+                    result={"projects": []}, success=True, error=""))
+        backend.process(dict(text="check projects", provider="claude", model="tools",
+                             conversation_id=str(uuid4()), run_id=str(uuid4()), workspace_tools_version=1,
+                             pm_control=True, cloud_consent=True), emit, "active")
+        observed = json.loads((self.state / 'claude-profile/sdk-observed.json').read_text())
+        self.assertEqual(observed['permission_mode'], 'dontAsk')
+        self.assertEqual(observed["tools"], [])
+        self.assertEqual(set(observed["workspace_tools"]), HOME_CATALOG.keys())
+        self.assertEqual(calls, ["pm_list_projects"])
+
     def test_status_never_creates_a_profile(self):
         fresh = self.root / 'fresh'; fresh.mkdir()
         self.assertEqual(status(fresh), {'installed':True, 'connected':False})

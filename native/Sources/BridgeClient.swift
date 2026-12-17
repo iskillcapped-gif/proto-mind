@@ -159,7 +159,7 @@ final class BridgeClient: ObservableObject {
     }
 
     func request(_ method: String, _ params: [String: JSONValue] = [:], id: String = UUID().uuidString, onID: ((String) -> Void)? = nil) async throws -> JSONValue {
-        if configuration.isGuest && ["workspace_worktree", "show_me_worktree"].contains(method) {
+        if configuration.isGuest && (["workspace_worktree", "show_me_worktree", "acp_agents"].contains(method) || params["provider"]?.text == "acp") {
             throw NativeError.message(L10n.pick("Откройте обычное окно для создания постоянной копии Git.",
                                                "Use a regular window to create a persistent Git checkout."))
         }

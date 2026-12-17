@@ -157,7 +157,9 @@ class NativeAPIReasoner(BaseReasoner):
         hints = correction_hints or []
         mode = "full_access" if getattr(self.transport, "full_access", False) else "chat"
         prepared = prepare_local_instructions(self.instruction_provider, observer_state, retrieved_memory, hints,
-            claude_full_access=mode == "full_access", claude_workspace_tools=self.transport.workspace_tools is not None)
+            claude_full_access=mode == "full_access", claude_workspace_tools=self.transport.workspace_tools is not None,
+            control=getattr(self.transport.workspace_tools, "control", False),
+            api_tools=not getattr(self.transport.workspace_tools, "restricted", False))
         self.last_instruction_receipt = build_instruction_receipt(provider=self.instruction_provider, mode=mode, prepared=prepared,
             developer_instructions=None, selected_memory=retrieved_memory, correction_hints=hints)
         prompt = (criteria_context_message(self.criteria) + file_context_message(self.files) + pdf_context_message(self.pdfs)

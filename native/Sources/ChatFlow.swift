@@ -262,7 +262,7 @@ extension AppModel {
         func eligible(_ chat: Conversation) -> Bool {
             !operationBusy && !state.sendingUpdate && !state.client.turnOutstanding && !chat.archived
                 && state.flow.lease == lease && queueScope(chat) == lease && !historyPersistence.blocksSubmission
-                && !store.writeBlocked && (cloudConsent || !["api", "codex", "claude"].contains(chat.provider))
+                && !store.writeBlocked && (cloudConsent || !["api", "codex", "claude", "acp"].contains(chat.provider))
                 && !exhaustedGoal(chat)
         }
         guard let chat = conversations.first(where: { $0.id == id }), eligible(chat),

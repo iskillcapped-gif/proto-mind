@@ -65,6 +65,12 @@ struct WorkspaceView: View {
         .workspaceSheet(isPresented: $model.showConversationHistory, onDismiss: { model.focusReturnedDraft() }) {
             ConversationHistoryView(model: model)
         }
+        .workspaceSheet(isPresented: $model.homeDownloads, routingKey: "homeDownloads") {
+            BrowserDownloadView(downloads: model.downloads, app: model, recipient: model.homeChatID)
+        }
+        .workspaceSheet(isPresented: $model.showAutomations, routingKey: "automations", onDismiss: {
+            model.automations.dismiss()
+        }) { AutomationsPage(app: model, center: model.automations) }
         .workspaceSheet(isPresented: $model.showHistoryBackups) { HistoryBackupsView(model: model) }
         .workspaceSheet(isPresented: $model.showPrivateBackup, onDismiss: {
             if model.quitAfterPrivateBackup { NSApp.terminate(nil) }
@@ -354,6 +360,16 @@ struct ChatView: View {
                 }
                 WorkSessionNoticeBanner(model: model)
             }
+            if let conversation, id == model.homeChatID {
+                VStack(spacing: 6) {
+                    HomeChatBar(app: model, chat: conversation)
+                    if let pending = model.executions[conversation.id]?.pendingHomeAssignments.first {
+                        HomeAssignmentCard(offer: pending).id(pending.id)
+                    }
+                }
+                .frame(maxWidth: NativeTheme.columnWidth)
+                .padding(.horizontal, inset).padding(.vertical, 5)
+            }
             GeometryReader { viewport in
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -572,7 +588,8 @@ struct ChatView: View {
     }
 
     @ViewBuilder private var welcome: some View {
-        if desktopGlass { FloatingWelcomeView() } else { ConversationWelcomeView(model: model, conversationID: conversationID, panel: panel) }
+        if let conversation, id == model.homeChatID { HomeWelcome(app: model, chat: conversation) }
+        else if desktopGlass { FloatingWelcomeView() } else { ConversationWelcomeView(model: model, conversationID: conversationID, panel: panel) }
     }
 }
 

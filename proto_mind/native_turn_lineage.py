@@ -162,12 +162,12 @@ def validate_turn_receipt(value: object) -> dict[str, Any]:
         raise NativeTurnLineageError("Native turn receipt scope is invalid.")
     _uuid(value["run_id"])
     _uuid(value["conversation_id"])
-    if value["provider"] not in {"codex", "ollama", "api", "claude"}:
+    if value["provider"] not in {"codex", "ollama", "api", "claude", "acp"}:
         raise NativeTurnLineageError("Native turn receipt provider is invalid.")
     if value["mode"] not in {"chat", "full_access", "project"} or (
         value["mode"] == "project" and value["provider"] != "codex"
     ) or (
-        value["provider"] in {"ollama", "api"} and value["mode"] != "chat"
+        value["provider"] in {"ollama", "api", "acp"} and value["mode"] != "chat"
     ):
         raise NativeTurnLineageError("Native turn receipt mode is invalid.")
     for field in ("input_chars", "response_chars", "answer_preview_chars"):
@@ -259,12 +259,12 @@ def validate_turn_reference(value: object) -> dict[str, Any]:
         raise NativeTurnLineageError("Native turn reference scope is invalid.")
     for field in ("source_message_id", "run_id", "conversation_id"):
         _uuid(value[field])
-    if value["provider"] not in {"codex", "ollama", "api", "claude"}:
+    if value["provider"] not in {"codex", "ollama", "api", "claude", "acp"}:
         raise NativeTurnLineageError("Native turn reference provider is invalid.")
     if value["mode"] not in {"chat", "full_access", "project"} or (
         value["mode"] == "project" and value["provider"] != "codex"
     ) or (
-        value["provider"] in {"ollama", "api"} and value["mode"] != "chat"
+        value["provider"] in {"ollama", "api", "acp"} and value["mode"] != "chat"
     ):
         raise NativeTurnLineageError("Native turn reference mode is invalid.")
     for field in ("input_chars", "response_chars"):

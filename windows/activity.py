@@ -69,6 +69,9 @@ class TaskCenter(Sheet):
     def __init__(self, parent, host):
         super().__init__(parent, t("Tasks and replies", "Задачи и ответы"), 536, 458)
         self.host = host
+        self.automation_link = button("schedule", t("Automations", "Автоматизации"),
+                                      self.schedules, label=" ", style="tag", size=36, color=MINT)
+        self.body.addWidget(self.automation_link)
         self.content, self.rows = panel(gap=7)
         self.viewport = scroll(self.content)
         self.body.addWidget(self.viewport, 1)
@@ -83,9 +86,18 @@ class TaskCenter(Sheet):
         self.timer.timeout.connect(self.refresh)
         self.timer.start()
 
+    def schedules(self):
+        self.accept()
+        self.host.open_automations()
+
     def refresh(self):
         if self.host.closing:
             return self.close()
+        schedules = getattr(self.host, "automations", None)
+        self.automation_link.setVisible(bool(schedules and schedules.records))
+        if schedules:
+            self.automation_link.setText("  " + t("Automations", "Автоматизации") +
+                                         (f"   ·   {schedules.unread}" if schedules.unread else ""))
         rows = overview(self.host)
         if rows == self.signature:
             return
@@ -178,12 +190,13 @@ class BackgroundWork:
         self.trayMenu = QMenu(self)
         action(self.trayMenu, "chats", t("Open workspace", "Открыть рабочее пространство"), self.reveal)
         action(self.trayMenu, "tasks", t("Tasks and replies", "Задачи и ответы"), self.show_tasks)
+        action(self.trayMenu, "schedule", t("Automations", "Автоматизации"), self.open_automations)
         action(self.trayMenu, "cube", t("Switch cube mode", "Переключить куб"), self.toggle_cube)
         self.trayMenu.addSeparator()
-        action(self.trayMenu, "close", t("Quit Proto-Mind", "Выйти из Proto-Mind"), self.close)
+        action(self.trayMenu, "close", t("Quit Proto-Mind", "Выйти из Proto-Mind"), self.quit_desktop)
         self.tray.setContextMenu(self.trayMenu)
         self.tray.activated.connect(lambda why: self.reveal() if why == QSystemTrayIcon.Trigger else None)
-        self.tray.messageClicked.connect(self.show_tasks)
+        self.tray.messageClicked.connect(self.open_notification)
         self.tray.show()
 
     def reveal(self):
@@ -194,6 +207,17 @@ class BackgroundWork:
         self.show()
         self.raise_()
         self.activateWindow()
+
+    def open_automations(self):
+        self.reveal()
+        self.automations.show(self)
+
+    def open_notification(self):
+        if self.tray_automation:
+            self.reveal()
+            self.automations.show(self, self.tray_automation)
+        else:
+            self.show_tasks()
 
     def notify(self, key, status):
         # No title, draft, project path or message text on the Windows lock screen.
@@ -208,4 +232,5 @@ class BackgroundWork:
             message = t("A reply is ready.", "Ответ готов.")
         if status == "question":
             message = t("An assistant has a question.", "У помощника есть вопрос.")
+        self.tray_automation = ""
         self.tray.showMessage("Proto-Mind", message, QSystemTrayIcon.Information, 6000)

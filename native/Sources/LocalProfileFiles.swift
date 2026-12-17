@@ -44,7 +44,7 @@ enum LocalLogin: Equatable, Identifiable {
             chat.provider = "detached"
             chat.model = ""; chat.reasoningEffort = ""; chat.codexAccountID = nil
             chat.codexSessionResetPending = true
-            chat.apiConnectionID = nil; chat.apiWorkspaceToolsEnabled = false; chat.apiWorkspaceGeneration = nil
+            chat.apiConnectionID = nil; chat.acpConnectionID = nil; chat.apiWorkspaceToolsEnabled = false; chat.apiWorkspaceGeneration = nil
             chat.workspaceContinuation = nil; chat.workspaceQuestions = []; chat.workspaceParentID = nil
             chat.draftContinuation = nil; chat.sessionGoal = nil; chat.nextTasks = []; chat.pendingBranch = nil
             return chat

@@ -17,11 +17,34 @@ extension NativeChecks {
         let app = AppModel(configuration: LaunchConfiguration(projectRoot: root, python: root, stateDirectory: state),
                            uiDefaults: defaults, claudeAccount: metadata)
         defer { app.shutdown(); defaults.removePersistentDomain(forName: suite); L10n.language = .russian }
+        app.externalAgents.catalog = { _ in
+            [.object(["agent": .string("cursor"), "title": .string("Cursor"),
+                      "path": .string("/usr/local/bin/cursor-agent"), "login": .string("agent login"),
+                      "docs": .string("https://prod.cursor.com/blog/jetbrains-acp")])]
+        }
         let selected = galleryConversations(app, root: root)
         func file(_ name: String) -> URL { directory.appendingPathComponent(name + ".png") }
         app.showMe.newClip()
         app.error = nil
         await metadata.refresh(app: app)
+        try await galleryRender(AutomationsPage(app: app, center: app.automations), size: NSSize(width: 760, height: 680),
+                                dark: true, to: file("automation-start"))
+        app.automations.preview = { _, _ in .number(Date().addingTimeInterval(7200).timeIntervalSince1970) }
+        let template = AutomationCopy.templates[1]
+        app.automations.editor = AutomationEdit(prior: nil, preset: .object([
+            "title": .string(template.title), "instruction": .string(template.instruction), "source": .string(template.id),
+            "schedule": template.rule, "provider": .string("none")]))
+        try await galleryRender(AutomationsPage(app: app, center: app.automations).environment(\.workspaceInline, true), size: NSSize(width: 610, height: 680),
+                                dark: true, to: file("automation-editor"))
+        app.automations.editor = nil
+        var home = Conversation()
+        home.provider = "codex"; home.title = HomeChatCopy.name
+        app.homeChatID = home.id; app.conversations.append(home)
+        try await galleryRender(VStack {
+            HomeChatBar(app: app, chat: home)
+            HomeWelcome(app: app, chat: home)
+        }.padding(), size: NSSize(width: 690, height: 480), dark: true, to: file("home"))
+        app.conversations.removeAll { $0.id == home.id }; app.homeChatID = nil
         try await galleryMenus(app: app, selected: selected, file: file)
         try await galleryTaskFlow(app: app, root: root, file: file)
         for english in [true, false] {

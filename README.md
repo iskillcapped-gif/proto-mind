@@ -10,15 +10,15 @@ jump in a screen recording and checks the total. Try the same
 [eight-second clip](https://virencore.com/assets/show-me/seat-picker.mp4)
 in **+ → Show Me → Analyze clip**. [Walkthrough and privacy notes](native/SHOW_ME.md).
 
-## Download 0.84.0
+## Download 0.85.0
 
 | Platform | Package | First launch |
 | --- | --- | --- |
-| macOS 14+ · Apple Silicon | [Mac beta · DMG](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.84.0-beta/Proto-Mind-0.84.0-arm64-beta.dmg) | [Mac instructions](INSTALL_MACOS.md) · Ad-hoc signed, without Apple notarization |
-| Windows x64 | [Windows preview · EXE](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.84.0-beta/Proto-Mind-0.84.0-Windows-x64-Setup.exe) | [Windows instructions](windows/README.md) · [Первый запуск](windows/START_RU.md) · Unsigned |
+| macOS 14+ · Apple Silicon | [Mac beta · DMG](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.85.0-beta/Proto-Mind-0.85.0-arm64-beta.dmg) | [Mac instructions](INSTALL_MACOS.md) · Ad-hoc signed, without Apple notarization |
+| Windows x64 | [Windows preview · EXE](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.85.0-beta/Proto-Mind-0.85.0-Windows-x64-Setup.exe) | [Windows instructions](windows/README.md) · [Первый запуск](windows/START_RU.md) · Unsigned |
 
-[Checksums for both installers](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.84.0-beta/SHA256SUMS)
-· [Release notes](https://github.com/iskillcapped-gif/proto-mind/releases/tag/v0.84.0-beta)
+[Checksums for both installers](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.85.0-beta/SHA256SUMS)
+· [Release notes](https://github.com/iskillcapped-gif/proto-mind/releases/tag/v0.85.0-beta)
 · [Send private feedback](https://virencore.com/feedback/) · [Оставить отзыв](https://virencore.com/ru/feedback/)
 
 Both packages include their own runtimes and use per-user profiles. The Windows
@@ -27,7 +27,22 @@ x64. Physical microphone and speaker testing on a personal PC is still pending.
 The [portable Mac installation](native/Distribution/README.md) keeps the
 development profile separate.
 
-## Video attachments in 0.84.0
+## New in 0.85.0
+
+- Give **Pulse** a name and ask it to distribute work among chats, check
+  progress and bring results together. Its PM controls are separate from a
+  grant to operate your computer.
+- Open **Automations** to schedule a check or reminder, preview the next
+  run and read its history. PM can monitor sources without a model, use one
+  for a digest or write a new Markdown report to your chosen project.
+  Keep PM running. A scheduled check can run while the workspace is folded into the cube.
+- Connect a supported, separately installed **ACP** agent from the model
+  settings. Sign in with its own CLI, then pick it for a conversation.
+
+[Walkthrough, supported sources and access boundaries](AUTOMATIONS.md)
+· [Инструкция на русском](AUTOMATIONS_RU.md)
+
+## Video attachments
 
 Drop a recording onto a Mac or Windows chat, or choose **+ → Videos…**.
 Play a clip from its thumbnail and use the speaker on each card to decide
@@ -94,7 +109,7 @@ For current development guidance, see [`AGENTS.md`](AGENTS.md). The [current pri
 
 ## Native macOS Direction
 
-The current development workspace is **Native 0.84.0 / PM Remote 0.2.0 Preview**, built with SwiftUI/AppKit over the existing Python cognitive core. Models can work with PM projects, conversations, browser pages, documents and explicitly connected services. This development line is separate from the earlier submitted Build Week baseline.
+The current development workspace is **Native 0.85.0 / PM Remote 0.2.0 Preview**, built with SwiftUI/AppKit over the existing Python cognitive core. Models can work with PM projects, conversations, browser pages, documents and explicitly connected services. This development line is separate from the earlier submitted Build Week baseline.
 
 **[Project memory and experience](native/LEARNING.md)** in 0.81.0 lets you
 choose **Review first** or **Automatic** under Settings → Memory. A new chat

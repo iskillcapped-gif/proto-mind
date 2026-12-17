@@ -198,6 +198,7 @@ extension AppModel {
         }
         limitContinuations.cancel(conversations[index].id)
         conversations[index].provider = "api"
+        conversations[index].acpConnectionID = nil
         conversations[index].apiConnectionID = connection.id
         conversations[index].model = connection.model
         conversations[index].reasoningEffort = ""
@@ -242,6 +243,18 @@ struct ConversationProviderChoices: View {
                 app.configureConversation(conversationID, provider: "ollama"); chosen()
             }
             Divider().padding(.vertical, 5)
+            ForEach(app.externalAgents.items) { connection in
+                ComposerMenuRow(title: connection.name, icon: "terminal",
+                                selected: current?.provider == "acp" && current?.acpConnectionID == connection.id,
+                                detail: connection.subtitle) {
+                    app.chooseAgent(connection, in: conversationID); chosen()
+                }
+            }
+            if !app.serviceClient.configuration.isGuest {
+                ComposerMenuRow(title: L10n.pick("Подключить агента…", "Connect agent…"), icon: "terminal") {
+                    chosen(); app.settingsSection = .services; app.settingsConnection = .acp; app.openSettings(in: presentations, conversationID: conversationID)
+                }
+            }
             ForEach(connections.items) { connection in
                 ComposerMenuRow(title: connection.name, icon: "network",
                                 selected: current?.provider == "api" && current?.apiConnectionID == connection.id,

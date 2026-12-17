@@ -39,6 +39,8 @@ extension AppModel {
         state.preview.clear()
         state.showMeTurn?.closeTools()
         state.workspaceToolsAllowed = false
+        state.homeToolsActive = false; state.homeOnly = false
+        state.pendingHomeAssignments.removeAll()
         for task in state.inputCalls.values { task.cancel() }
         state.inputCalls.removeAll()
         if let request = state.requestID { computerUse.stop(request: request) }
@@ -67,8 +69,16 @@ extension AppModel {
 
     func workspaceToolBinding(_ conversation: Conversation) -> String {
         let fields = [conversation.id.uuidString, conversation.provider, conversation.workspacePath ?? "", conversation.model,
-                      conversation.apiConnectionID?.uuidString ?? "", conversation.codexAccountID?.uuidString ?? ""]
-        return ChatHistoryFormat.hash((try? JSONEncoder().encode(fields)) ?? Data())
+                      (conversation.provider == "acp" ? conversation.acpConnectionID : conversation.apiConnectionID)?.uuidString ?? "", conversation.codexAccountID?.uuidString ?? ""]
+        var binding = fields + [conversation.reasoningEffort]
+        if conversation.provider == "api" {
+            let conn = apiConnections.items.first { $0.id == conversation.apiConnectionID }
+            binding += [conn?.endpoint ?? "", conn?.format ?? "", conn?.model ?? "",
+                        conversation.apiWorkspaceToolsEnabled ? conversation.apiWorkspaceGeneration ?? "" : ""]
+        } else if conversation.provider == "acp" {
+            binding.append(externalAgents.find(conversation.acpConnectionID)?.signature.base64EncodedString() ?? "")
+        }
+        return ChatHistoryFormat.hash((try? JSONEncoder().encode(binding)) ?? Data())
     }
 
     func receiveWorkspaceTool(_ event: JSONValue, state: ConversationExecution) {
@@ -114,7 +124,9 @@ extension AppModel {
             throw NativeError.message(L10n.pick("Запрос уже завершён или доступ изменился.", "The turn ended or its access changed."))
         }
         guard workspaceToolBinding(source) == state.workspaceToolBinding,
-              (source.provider == "api" && apiWorkspaceToolsAllowed(source))
+              (!state.homeToolsActive || homeControlsAvailable(source)),
+              (state.homeToolsActive && state.homeOnly)
+            || (source.provider == "api" && apiWorkspaceToolsAllowed(source))
             || (["codex", "claude"].contains(source.provider) && agentGrants[source.id]?.workspace == source.workspacePath && agentGrants[source.id] != nil) else {
             throw NativeError.message("Workspace tool permission was revoked.")
         }
@@ -131,7 +143,7 @@ extension AppModel {
         return result
     }
 
-    private func workspaceTarget(_ args: JSONValue, source: UUID, allowSelf: Bool = true) throws -> UUID {
+    func workspaceTarget(_ args: JSONValue, source: UUID, allowSelf: Bool = true) throws -> UUID {
         guard let id = UUID(uuidString: args["conversation_id"].text),
               allowSelf || id != source,
               conversations.contains(where: { $0.id == id && !$0.archived }) else {
@@ -174,6 +186,12 @@ extension AppModel {
     func executeWorkspaceTool(_ name: String, args: JSONValue, state: ConversationExecution, request: String, deadline: ContinuousClock.Instant? = nil) async throws -> JSONValue {
         let source = try requireWorkspaceTurn(state, request)
         guard case .object = args else { throw NativeError.message("Invalid workspace arguments.") }
+        if state.homeToolsActive {
+            if Self.coordinatorTools.contains(name) {
+                return try await executeHomeTool(name, args: args, source: source, state: state, request: request)
+            }
+            if state.homeOnly && !Self.homeBaseTools.contains(name) { throw NativeError.message("Only PM controls are enabled.") }
+        }
         let panel = agentDestination(for: source.id)
         switch name {
         case "pm_clip_frame", "pm_record_replay":
@@ -307,11 +325,18 @@ extension AppModel {
             return try liveVoiceTaskStatus(createWorkspaceTask(source: source, state: state, title: title, path: path))
         case "pm_send_task_message":
             let id = try workspaceTarget(args, source: source.id, allowSelf: false)
+            guard id != homeChatID, let child = conversations.first(where: { $0.id == id }) else {
+                throw NativeError.message("Do not delegate back to the home coordinator.")
+            }
+            try await reviewHomeAssignment(args["text"].text, source: source, child: child, state: state,
+                                           request: request, until: deadline)
+            let childBinding = workspaceToolBinding(child)
             let delegatedToken = try await prepareWorkspaceDelegation(source: source, target: id, state: state, request: request)
             do {
                 return try await sendExternalTaskMessage(Self.delegatedTaskMessage(args["text"].text, from: source), id: id, delegatedBy: source.provider + " · " + source.model, authorized: { [weak self, weak state] in
                     guard let self, let state else { return false }
                     return (try? self.requireWorkspaceTurn(state, request)) != nil
+                        && self.conversations.first(where: { $0.id == id }).map(self.workspaceToolBinding) == childBinding
                 }, finished: { [weak self] _ in if let delegatedToken { self?.releaseWorkspaceDelegation(id: id, token: delegatedToken) } })
             } catch { if let delegatedToken { releaseWorkspaceDelegation(id: id, token: delegatedToken) }; throw error }
         case "pm_wait_task":
@@ -418,13 +443,14 @@ extension AppModel {
         }
     }
 
-    private func createWorkspaceTask(source: Conversation, state: ConversationExecution, title: String, path: String?) throws -> UUID {
+    func createWorkspaceTask(source: Conversation, state: ConversationExecution, title: String, path: String?, route: HomeRoute? = nil) throws -> UUID {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty, title.count <= 160, state.workspaceCreatedTasks.count < 4 else { throw NativeError.message("Use a short title; at most four new subtasks per turn.") }
         var task = Conversation()
         task.title = title; task.workspacePath = path; task.provider = source.provider; task.model = source.model
         task.reasoningEffort = source.reasoningEffort; task.codexAccountID = source.codexAccountID
-        task.apiConnectionID = source.apiConnectionID; task.workspaceParentID = source.id
+        task.apiConnectionID = source.apiConnectionID; task.acpConnectionID = source.acpConnectionID; task.workspaceParentID = source.id
+        if let route { route.apply(to: &task) }
         conversations.insert(task, at: 0)
         guard persist() else { conversations.removeAll { $0.id == task.id }; throw NativeError.message("Could not save the new task. A created worktree, if any, is retained for inspection.") }
         state.workspaceCreatedTasks.insert(task.id)
@@ -434,7 +460,8 @@ extension AppModel {
     private func prepareWorkspaceDelegation(source: Conversation, target: UUID, state: ConversationExecution, request: String) async throws -> String? {
         guard workspaceDelegationEnabled.contains(source.id), ["codex", "claude"].contains(source.provider), !isRunning(target),
               let child = conversations.first(where: { $0.id == target && $0.workspaceParentID == source.id }),
-              accessMode(child) == "chat" else { return nil }
+              accessMode(child) == "chat", !state.homeOnly,
+              !state.homeToolsActive || (source.provider == child.provider && source.codexAccountID == child.codexAccountID) else { return nil }
         _ = try requireWorkspaceTurn(state, request)
         let execution = execution(for: target)
         try await prepareConversationAccount(execution)

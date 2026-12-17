@@ -22,7 +22,7 @@ struct NativeInstructionPreview: Equatable {
               ["read_only", "no_execution", "no_model_call", "no_network_call", "no_store_write", "no_thread_refresh", "current_projection"]
                 .allSatisfy({ value[$0] == .bool(true) }),
               value["private_reasoning_included"] == .bool(false),
-              ["codex", "ollama", "mock", "api", "claude"].contains(value["provider"].text),
+              ["codex", "ollama", "mock", "api", "claude", "acp"].contains(value["provider"].text),
               ["chat", "full_access", "project", "operator"].contains(value["mode"].text),
               case .bool = value["operator"], case .bool = value["recomputed_on_send"],
               case .bool = value["read_only_retrieval_performed"],
@@ -71,8 +71,8 @@ struct NativeInstructionPreview: Equatable {
                   layers[1]["source"] == .string(value["mode"].text == "project" ? "project_static_contract" : value["mode"].text == "full_access" ? "full_mac_static_contract" : "chat_static_contract"),
                   layers[1]["dynamic"] == .bool(false), value["recomputed_on_send"] == .bool(true) else { throw Self.error() }
         } else {
-            guard ["ollama", "api", "claude"].contains(value["provider"].text), (value["provider"].text == "claude" || value["mode"] == .string("chat")),
-                  identifiers == ["system_instructions"], layers[0]["placement"] == .string(value["provider"].text + "_system_message"),
+            guard ["ollama", "api", "claude", "acp"].contains(value["provider"].text), (value["provider"].text == "claude" || value["mode"] == .string("chat")),
+                  identifiers == ["system_instructions"], layers[0]["placement"] == .string(value["provider"].text == "acp" ? "acp_prompt_context" : value["provider"].text + "_system_message"),
                   ["legacy_cognitive_core_current_projection", "brother_persona_current_projection"].contains(layers[0]["source"].text),
                   layers[0]["dynamic"] == .bool(true), value["recomputed_on_send"] == .bool(true) else { throw Self.error() }
         }
@@ -119,7 +119,7 @@ struct NativeInstructionReceipt: Equatable {
               value["assembled_for_provider_call"] == .bool(true), value["provider_delivery_verified"] == .bool(false),
               value["provider_owned_instructions_included"] == .bool(false), value["private_reasoning_included"] == .bool(false),
               value["scope"] == .string("proto_mind_authored_instruction_metadata"),
-              ["codex", "ollama", "api", "claude"].contains(value["provider"].text), ["chat", "full_access", "project"].contains(value["mode"].text),
+              ["codex", "ollama", "api", "claude", "acp"].contains(value["provider"].text), ["chat", "full_access", "project"].contains(value["mode"].text),
               value["mode"].text != "project" || value["provider"].text == "codex",
               ["codex", "claude"].contains(value["provider"].text) || value["mode"].text == "chat",
               ["brother", "legacy"].contains(value["persona_state"].text),
@@ -147,7 +147,7 @@ struct NativeInstructionReceipt: Equatable {
                   layers[1]["source"] == .string(value["mode"].text == "project" ? "project_static_contract" : value["mode"].text == "full_access" ? "full_mac_static_contract" : "chat_static_contract"),
                   layers[1]["dynamic"] == .bool(false) else { throw Self.error() }
         } else {
-            guard identifiers == ["system_instructions"], layers[0]["placement"] == .string(value["provider"].text + "_system_message"),
+            guard identifiers == ["system_instructions"], layers[0]["placement"] == .string(value["provider"].text == "acp" ? "acp_prompt_context" : value["provider"].text + "_system_message"),
                   ["legacy_cognitive_core_current_projection", "brother_persona_current_projection"].contains(layers[0]["source"].text),
                   layers[0]["dynamic"] == .bool(true) else { throw Self.error() }
         }
@@ -634,6 +634,7 @@ struct ContextDeskView: View {
     private func instructionPlacementLabel(_ value: String) -> String {
         switch value {
         case "codex_developer_instructions": return "developerInstructions"
+        case "acp_prompt_context": return "ACP · prompt"
         case "ollama_system_message": return "system message"
         default: return "baseInstructions"
         }

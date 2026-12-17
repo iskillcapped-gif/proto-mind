@@ -33,7 +33,7 @@ extension AppModel {
         if let source = selected {
             chat.provider = source.provider; chat.model = source.model; chat.reasoningEffort = source.reasoningEffort
             chat.codexAccountID = source.codexAccountID
-            chat.workspacePath = source.workspacePath; chat.apiConnectionID = source.apiConnectionID
+            chat.workspacePath = source.workspacePath; chat.apiConnectionID = source.apiConnectionID; chat.acpConnectionID = source.acpConnectionID
         } else if serviceClient.configuration.isPortable { chat.provider = "codex"; chat.model = "" }
         // A new conversation inherits a model and folder, never an authorization grant.
         provisionalPanelConversations.insert(chat.id)
@@ -80,11 +80,12 @@ extension AppModel {
         guard !operationBusy, !isRunning(id), let index = conversations.firstIndex(where: { $0.id == id }),
               !conversations[index].archived else { return }
         if let provider, provider != conversations[index].provider {
-            guard ["codex", "ollama", "mock", "claude", "api"].contains(provider) else { return }
+            guard ["codex", "ollama", "mock", "claude", "api", "acp"].contains(provider) else { return }
             discardAgentGrants(for: id)
             limitContinuations.cancel(id)
             conversations[index].provider = provider
             conversations[index].apiConnectionID = nil
+            conversations[index].acpConnectionID = nil
             conversations[index].apiWorkspaceToolsEnabled = false; conversations[index].apiWorkspaceGeneration = nil
             conversations[index].model = ""; conversations[index].reasoningEffort = ""
         }
@@ -115,6 +116,7 @@ extension AppModel {
 
     func choosePanelWorkspace(conversationID: UUID, in panel: WorkspacePanelModel? = nil) {
         guard !operationBusy, !isRunning(conversationID), let original = conversations.first(where: { $0.id == conversationID }), !original.archived else { return }
+        if conversationID == homeChatID { report(NativeError.message(HomeChatCopy.separateProject)); return }
         let picker = NSOpenPanel()
         picker.canChooseDirectories = true; picker.canChooseFiles = false; picker.allowsMultipleSelection = false
         picker.prompt = L10n.text("Выбрать папку")

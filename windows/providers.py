@@ -78,6 +78,7 @@ def choices(store, *, active=""):
             label += t(" · Hidden", " · Скрыт")
         rows.append(("ChatGPT · " + label, ("codex", key, "")))
     rows += [(t("Claude · Subscription", "Claude · Подписка"), ("claude", "", ""))]
+    rows += [(v["name"] + " · ACP", ("acp", "", k)) for k, v in store.get("acp_connections", {}).items()]
     rows += [(v["name"] + " · API", ("api", "", k)) for k, v in store.get("api_connections", {}).items()]
     rows += [
         (t("Ollama · Local", "Ollama · Локально"), ("ollama", "", "")),
@@ -123,11 +124,12 @@ def normalized(provider, data):
 
 
 class Picker(Sheet):
-    def __init__(self, host, key, parent, *, initial=None):
+    def __init__(self, host, key, parent, *, initial=None, on_select=None):
         super().__init__(parent, t("Model and effort", "Модель и усилие"), 460, 490)
         self.host, self.key = host, key
         self.store = host.store
-        self.old = self.store.chat(key).model
+        self.on_select = on_select
+        self.old = initial if on_select and initial else self.store.chat(key).model
         self.seq = 0
         self.origin = QComboBox()
         self.fill(initial or self.old)
@@ -145,6 +147,8 @@ class Picker(Sheet):
         self.body.addWidget(self.effort)
         self.default = QCheckBox(t("Use for new chats", "Выбирать в новых чатах"))
         self.body.addWidget(self.default)
+        if on_select:
+            self.default.hide()
         self.body.addWidget(
             button(
                 "key",
@@ -170,6 +174,10 @@ class Picker(Sheet):
         if selected.account != self.old.account and selected.account in self.store.get("hidden_accounts", []):
             selected = self.old
         fill_sources(self.origin, self.store, selected, active=self.old.account)
+        if self.on_select:
+            for index in reversed(range(self.origin.count())):
+                if self.origin.itemData(index)[0] in ("mock", "acp"):
+                    self.origin.removeItem(index)
 
     def reload(self, selected=None):
         if not isValid(self):
@@ -212,7 +220,8 @@ class Picker(Sheet):
             self.notice.setText(
                 t("Test replies only. No model is called.", "Тестовые ответы без вызова модели.")
                 if provider == "mock"
-                else t("This chat can use a different account.", "У этого чата может быть свой аккаунт.")
+                else (t("Only this automation will use the selection.", "Выбор относится только к этой автоматизации.")
+                      if self.on_select else t("This chat can use a different account.", "У этого чата может быть свой аккаунт."))
             )
             chosen = 0
             for i, (identifier, name, efforts) in enumerate(self.rows):
@@ -223,7 +232,16 @@ class Picker(Sheet):
                 self.catalog.addItem(item)
             self.catalog.setCurrentRow(chosen)
 
-        if provider == "api":
+        if provider == "acp":
+            from windows.external_agents import model_list
+            entry = self.store.get("acp_connections", {}).get(conn)
+            if entry:
+                ready(model_list(entry), None)
+                self.notice.setText(t("External CLI · uses its own login, tools and billing.",
+                                      "Внешний CLI · свои аккаунт, инструменты и тариф."))
+            else:
+                ready(None, None)
+        elif provider == "api":
             ready({"models": self.store.get("api_connections", {})[conn]["models"]}, None)
         elif provider == "mock":
             ready({"models": [{"id": "", "name": t("Local preview", "Локальная проверка")}]}, None)
@@ -259,7 +277,7 @@ class Picker(Sheet):
                 self.effort.setCurrentIndex(self.effort.count() - 1)
 
     def apply(self):
-        if self.key in self.host.tasks.running or self.store.chat(self.key).model != self.old:
+        if not self.on_select and (self.key in self.host.tasks.running or self.store.chat(self.key).model != self.old):
             warn(
                 self, t("This chat has changed. Reopen the picker.", "Чат изменился. Откройте список заново.")
             )
@@ -269,6 +287,13 @@ class Picker(Sheet):
             return
         provider, account, conn = self.origin.currentData()
         model = Model(provider, self.rows[i][0], self.effort.currentData() or "", account, conn)
+        if self.on_select:
+            if provider in ("mock", "acp") or account in self.store.get("hidden_accounts", []):
+                warn(self, t("Choose an active connection.", "Выберите активное подключение."))
+                return
+            self.on_select(model)
+            self.accept()
+            return
         switching = source(self.old) != source(model) and self.store.chat(self.key).has_messages
         if switching and not ask(
             self,
@@ -629,6 +654,7 @@ class Connections(QWidget):
         self.form.addWidget(self.delete_profile)
         for title, fn in [
             (t("Add a ChatGPT account", "Добавить аккаунт ChatGPT"), self.add_account),
+            (t("External agent · ACP", "Внешний агент · ACP"), self.add_agent),
             (t("Connect an API", "Подключить API"), self.add_api),
         ]:
             self.form.addWidget(button("plus", title, fn, label="  " + title, style="nav", color=MINT))
@@ -729,6 +755,10 @@ class Connections(QWidget):
         self.store.set("hidden_accounts", [key for key in hidden if key != account])
         self.repopulate(Model("codex", account=account))
 
+    def add_agent(self, key=""):
+        from windows.external_agents import AgentSetup
+        AgentSetup(self, self.host, self.repopulate, key).show()
+
     def add_api(self):
         def added():
             self.repopulate(Model("api", connection=list(self.store.get("api_connections"))[-1]))
@@ -776,6 +806,17 @@ class Connections(QWidget):
                     "Локальный тест. Ответы создаются по шаблону, без ИИ.",
                 )
             )
+            return
+        if provider == "acp":
+            from windows.external_agents import remove
+            record = self.store.get("acp_connections")[conn]
+            self.use_source.setVisible(self.consent.isChecked())
+            count = len(record["metadata"]["models"])
+            self.info.setText(record["program"]["title"] + "  ·  " + (str(count) + t(" models", " моделей") if count else t("CLI default", "Выбор CLI"))
+                              + "\n" + t("Login, tools and billing belong to this CLI.", "Вход, инструменты и тариф задаются в CLI."))
+            self.add_button("refresh", t("Review", "Проверить"), lambda: self.add_agent(conn))
+            self.add_button("trash", t("Disconnect", "Отключить"), lambda: remove(self, conn))
+            self.actions.addStretch()
             return
         if provider == "api":
             record = self.store.get("api_connections")[conn]
@@ -870,7 +911,7 @@ class Connections(QWidget):
         self.repopulate()
 
     def auth(self, provider, account, logged):
-        if self.tasks.busy or self.host.voice_active():
+        if self.tasks.busy or self.host.voice_active() or getattr(getattr(self.host, "automations", None), "active", ""):
             warn(
                 self,
                 t("Wait until active tasks and voice finish.", "Дождитесь завершения задач и разговора."),

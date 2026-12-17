@@ -66,7 +66,7 @@ struct ComposerView: View {
                         .help(L10n.text("Оставить текст как самостоятельный новый запрос"))
                 }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 6)
             }
-            if let conversation = context.conversation, conversation.messages.isEmpty, !conversation.archived {
+            if let conversation = context.conversation, conversation.id != model.homeChatID, conversation.messages.isEmpty, !conversation.archived {
                 ComposerProjectFolderButton(workspacePath: conversation.workspacePath) { chooseWorkspace() }
                     .disabled(context.busy || model.loadingWorkspace)
             }

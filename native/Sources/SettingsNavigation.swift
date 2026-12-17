@@ -28,6 +28,7 @@ enum SettingsDestination: Hashable, Identifiable {
         case .page(.services): return "подключения connections сервисы services integrations интеграции"
         case .page(.data): return "данные и копии диалоги экспорт архив резерв восстановление data storage conversations backups restore export folder папка профиль удалить аккаунт сброс очистить кэш журнал шифрование гость гостевое загрузки privacy delete remove accounts profile reset clean cache logs encrypt decrypt guest downloads"
         case .page(.advanced): return "дополнительно доступ настройки full access permissions mac control управление компьютером сессия sessions codex advanced build about version приложение версия обновить обновления релиз updates check release python"
+        case .connection(.acp): return "внешний агент подписка подключение курсор грок гермес антигравити terminal cli acp cursor grok hermes antigravity opencode copilot kimi mistral vibe"
         case .connection(.claude): return "claude code anthropic опус opus sonnet подписка аккаунт"
         case .connection(.api): return "api key ключ модели models openai compatible сервер server"
         case .connection(.mcp): return "mcp services сервисы инструменты tools linear"

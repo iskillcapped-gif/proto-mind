@@ -43,6 +43,12 @@ struct NativeChecks {
             try await menuResizeProbe()
             return
         }
+        if CommandLine.arguments.contains("--automations-only"), let fixture = LaunchConfiguration.argument("--fixture"),
+           let python = LaunchConfiguration.argument("--python") {
+            try await homeChecks(fixture: URL(fileURLWithPath: fixture), python: URL(fileURLWithPath: python), root: root)
+            try await automationChecks(fixture: URL(fileURLWithPath: fixture), python: URL(fileURLWithPath: python), root: root)
+            return
+        }
         if CommandLine.arguments.contains("--show-me-only") { try await showMeChecks(root: root); return }
         if let gallery = LaunchConfiguration.argument("--ui-gallery") {
             try await interfaceGallery(directory: URL(fileURLWithPath: gallery, isDirectory: true), root: root); return
@@ -296,6 +302,10 @@ struct NativeChecks {
         app.setComposer("prepared command")
         try check(app.composerRevision == 1 && app.composer == "prepared command", "Explicit composer replacement has a revision")
 
+        if let fixture = LaunchConfiguration.argument("--fixture"), let python = LaunchConfiguration.argument("--python") {
+            try await homeChecks(fixture: URL(fileURLWithPath: fixture), python: URL(fileURLWithPath: python), root: root)
+            try await automationChecks(fixture: URL(fileURLWithPath: fixture), python: URL(fileURLWithPath: python), root: root)
+        }
         try preferencesAndLegacyHistory(root: root)
         try await messengerConnections(root: root)
         try liveVoiceContracts(root: root)

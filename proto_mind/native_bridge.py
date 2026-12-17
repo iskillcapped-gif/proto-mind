@@ -8,7 +8,7 @@ enforce_python_version()
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, nullcontext, redirect_stdout
-from proto_mind.native_workspace_tools import WorkspaceTools
+from proto_mind.native_workspace_tools import WorkspaceTools, home_requested
 from proto_mind.native_steering import LiveSteering, SteeringAttachments
 from dataclasses import asdict, replace
 import hashlib
@@ -585,7 +585,7 @@ class NativeBackend:
         if description["requires_confirmation"] and params.get("confirmed_text") != text:
             raise ValueError("Confirm the exact operator command before running it.")
         provider = params.get("provider", "ollama")
-        if provider not in {"ollama", "mock", "codex", "api", "claude"}:
+        if provider not in {"ollama", "mock", "codex", "api", "claude", "acp"}:
             raise ValueError("Unknown model provider.")
         from proto_mind.native_codex_controls import string
         policy = policy_for(params, text, provider, operator=description["operator"])
@@ -609,11 +609,18 @@ class NativeBackend:
             if persona_enabled: raise ValueError("Brother Persona is available through Codex and Ollama. Claude uses the core memory.")
         history = bounded_history(params.get("history", []), provider)
         criteria = [] if description["operator"] else validate_criteria(params.get("criteria", []))
-        if provider in {"codex", "api", "claude"} and not description["operator"] and params.get("cloud_consent") is not True:
+        if provider in {"codex", "api", "claude", "acp"} and not description["operator"] and params.get("cloud_consent") is not True:
             raise ValueError("Разрешите облачную обработку в настройках перед отправкой сообщений и памяти API."
                              if provider == "api" else "Select and approve cloud processing before sending messages or recalled memories to the selected cloud provider.")
         if description["operator"] and persona_enabled:
             raise ValueError("Brother Persona is not applied to operator commands. No command was executed.")
+        if provider == "acp" and not description["operator"]:
+            from proto_mind.acp_agents import AgentError
+            reasoning_effort = params.get("reasoning_effort", "")
+            if (not isinstance(params.get("acp_program"), dict) or persona_enabled or
+                    not isinstance(reasoning_effort, str) or len(reasoning_effort) > 160 or
+                    params.get("api_workspace_tools") or params.get("api_connection")):
+                raise AgentError("missing")
         if provider == "api" and not description["operator"]:
             validate_connection(params.get("api_connection"))
             if not model:
@@ -700,9 +707,10 @@ class NativeBackend:
                 auto_skills.revalidate()
             if agent_workspace is not None:
                 self.agent_grants.validate(session_id, self.agent_workspace(params), params.get("access_token"), mode=mode)
+        control = home_requested(params, provider=provider, mode=mode, operator=description["operator"])
         if mode == "full_access" and bool(tools_version) != (agent_contract_version == 3):
             raise ValueError("Workspace tools require an explicit v3 agent contract.")
-        provider_thread = (self.subscription.thread_status(session_id, logical_workspace, mode=mode, **({"workspace_tools": True} if tools_version else {}))
+        provider_thread = (self.subscription.thread_status(session_id, logical_workspace, mode=mode, **({"workspace_tools": True} if tools_version else {}), **({"control": True} if control else {}))
                            if provider == "codex" and not description["operator"] else None)
         provider_history = ([] if provider_thread and provider_thread["linked"] else history)
         if not self.busy.acquire(blocking=False):
@@ -737,7 +745,7 @@ class NativeBackend:
                     claude_plan = ClaudeSessionPlan(self.state_dir, session_id, account=account,
                         workspace=logical_workspace, full_access=mode == "full_access", tools=bool(tools_version), history=history,
                         contract=claude_session_contract(full_access=mode == "full_access",
-                                                         workspace_tools=mode == "full_access" and bool(tools_version)))
+                                                         workspace_tools=mode == "full_access" and bool(tools_version), control=control))
                     provider_history, provider_thread = claude_plan.history, claude_plan.public()
                 continuation = params.get("continuation")
                 if continuation is not None:
@@ -786,7 +794,8 @@ class NativeBackend:
                 # Every current Claude model accepts images, so no vision preflight.
                 self.active_steering = LiveSteering(request_id, session_id, emit, attachments=SteeringAttachments(
                     self.workspace(params) if logical_workspace else None, self.image_reader(), self.pdf_reader(), lambda: None))
-            if params.get("workspace_tools_version") == 1 and not description["operator"] and (mode == "full_access" or provider == "api" and params.get("api_workspace_tools") is True):
+            broad_tools = mode == "full_access" or provider == "api" and params.get("api_workspace_tools") is True
+            if tools_version and not description["operator"] and (broad_tools or control):
                 # On Windows both desktop providers use the opt-in, turn-bound
                 # screen channel. Chat/API requests can never activate it.
                 allow_screen = provider == "claude" and mode == "full_access"
@@ -795,6 +804,7 @@ class NativeBackend:
                                     and agent_contract_version == 3 and params.get("windows_screen_tools") is True)
                 self.workspace_tools = WorkspaceTools(
                     request_id, session_id, emit, computer_use=allow_screen, media=None if videos else media,
+                    control=control, restricted=control and not broad_tools,
                     live_preview=(sys.platform == "darwin" and provider == "codex" and mode == "full_access"
                                   and params.get("live_preview") is True))
                 self.subscription.workspace_tools = self.workspace_tools
@@ -868,12 +878,18 @@ class NativeBackend:
                         skill_task=skill_task, before_provider_call=revalidate_knowledge,
                         auto_skill_guidance=guidance,
                     )
-                elif provider == "api":
-                    self.active_api = APITransport(params["api_connection"])
+                elif provider in {"api", "acp"}:
+                    if provider == "acp":
+                        from proto_mind.native_acp import ACPTransport, NativeACPReasoner
+                        self.active_api = ACPTransport(params["acp_program"], reasoning_effort)
+                        reasoner_type = NativeACPReasoner
+                    else:
+                        self.active_api = APITransport(params["api_connection"])
+                        reasoner_type = NativeAPIReasoner
                     self.active_api.workspace_tools = self.workspace_tools
                     self.active_api.on_activity = activity
                     self.active_api.on_progress = progress
-                    coordinator.reasoner = NativeAPIReasoner(self.active_api, model, history,
+                    coordinator.reasoner = reasoner_type(self.active_api, model, history,
                         lambda delta: emit({"event": "answer_delta", "request_id": request_id, "delta": delta}),
                         files=files, criteria=criteria, pdfs=pdfs, project_notes=project_notes,
                         skill_task=skill_task, before_provider_call=revalidate_knowledge)
@@ -905,7 +921,7 @@ class NativeBackend:
                     )
                 else:
                     coordinator.reasoner = MockReasoner()
-                if provider in {"api", "claude", "ollama"}:
+                if provider in {"api", "claude", "ollama", "acp"}:
                     coordinator.reasoner.project_notes_automatic = project_recall is not None
                     if policy or project_recall:
                         coordinator.reasoner.auto_skill_guidance = NOTE_HISTORY_BOUNDARY + guidance
@@ -938,7 +954,7 @@ class NativeBackend:
                                              "Send it again as a new message if it still matters; nothing was resent automatically.")
             persona_receipt = getattr(coordinator.reasoner, "last_persona_receipt", None)
             instruction_receipt = getattr(coordinator.reasoner, "last_instruction_receipt", None)
-            if (not description["operator"] and provider in {"codex", "ollama", "api", "claude"}
+            if (not description["operator"] and provider in {"codex", "ollama", "api", "claude", "acp"}
                     and not isinstance(instruction_receipt, dict)):
                 raise ValueError("Provider instruction assembly did not produce a validated content-free receipt.")
             if persona_activation is not None:
@@ -1020,6 +1036,9 @@ class NativeBackend:
                     self.active_steering = None
                 if self.workspace_tools is not None:
                     self.workspace_tools.cancel()
+                    rpc = getattr(self.subscription, "rpc", None)
+                    if rpc is not None and getattr(rpc, "workspace_tools", None) is self.workspace_tools:
+                        rpc.workspace_tools = None
                     self.workspace_tools = None
                     self.subscription.workspace_tools = None
                 self.active_request = self.active_provider = None
@@ -1103,12 +1122,16 @@ class NativeBackend:
             retrieved_memory,
             correction_hints,
             persona_activation=persona_activation,
+            control=params.get("pm_control") is True, api_tools=params.get("api_workspace_tools") is True,
             claude_full_access=provider == "claude" and mode == "full_access",
             claude_workspace_tools=provider == "claude" and mode == "full_access" and params.get("workspace_tools_version") == 1,
         )
         developer = None
         if provider == "codex":
             developer = {"full_access": AGENT_INSTRUCTIONS, "project": PROJECT_INSTRUCTIONS}.get(mode, CHAT_DEVELOPER_INSTRUCTIONS)
+            if params.get("pm_control") is True:
+                from proto_mind.native_codex import home_instructions
+                developer = home_instructions(mode)
         return build_instruction_preview(
             provider=provider,
             mode=mode,
@@ -1126,12 +1149,13 @@ class NativeBackend:
             raise ValueError("Invalid draft for local context inspection.")
         text = text.strip()
         provider, mode = params.get("provider", "ollama"), params.get("access_mode", "chat")
-        if provider not in {"codex", "ollama", "mock", "api", "claude"} or mode not in {"chat", "full_access", "project"} or (mode == "project" and provider != "codex"):
+        if provider not in {"codex", "ollama", "mock", "api", "claude", "acp"} or mode not in {"chat", "full_access", "project"} or (mode == "project" and provider != "codex"):
             raise ValueError("Unknown provider or access mode.")
         model = params.get("model", "")
         if not isinstance(model, str) or len(model) > 160 or "\x00" in model:
             raise ValueError("Invalid model name.")
         operator = describe_input(text)["operator"] if text else False
+        control = params.get("pm_control") is True and not operator
         if type(params.get("auto_skills", False)) is not bool:
             raise ValueError("Invalid automatic skill selection setting.")
         recall_algorithm = requested_algorithm(params)
@@ -1141,7 +1165,7 @@ class NativeBackend:
         local_history = bounded_history(params.get("history", []), provider)
         logical_workspace = workspace_identity(reader.root) if reader else None
         provider_thread = (self.subscription.thread_status(params.get("conversation_id", ""), logical_workspace,
-                                                           mode=mode, **({"workspace_tools": True} if params.get("workspace_tools_version") == 1 else {}))
+                                                           mode=mode, **({"workspace_tools": True} if params.get("workspace_tools_version") == 1 else {}), **({"control": True} if control else {}))
                            if provider == "codex" and not operator else None)
         provider_history = [] if provider_thread and provider_thread["linked"] else local_history
         if provider == "claude" and not operator:
@@ -1149,7 +1173,7 @@ class NativeBackend:
             tools = params.get("workspace_tools_version") == 1
             plan = ClaudeSessionPlan(self.state_dir, params.get("conversation_id", ""), account=claude_status(self.state_dir),
                 workspace=logical_workspace, full_access=mode == "full_access", tools=tools, history=local_history,
-                contract=claude_session_contract(full_access=mode == "full_access", workspace_tools=mode == "full_access" and tools))
+                contract=claude_session_contract(full_access=mode == "full_access", workspace_tools=mode == "full_access" and tools, control=control))
             provider_history, provider_thread = plan.history, plan.public()
         result = context_preview(root=self.root, text=text, history=provider_history,
                                  provider=provider, model=model,
@@ -1166,7 +1190,7 @@ class NativeBackend:
             operator=operator,
             logical_workspace=logical_workspace,
         )
-        if not operator and provider in {"codex", "ollama", "api", "claude"}:
+        if not operator and provider in {"codex", "ollama", "api", "claude", "acp"}:
             result["manifest"]["recall"] = "read_only_current_projection_recomputed_at_send"
             result["notes"][1] = (
                 "Core Observer, read-only memory retrieval and correction context are included in the current local instruction projection. "
@@ -1463,6 +1487,14 @@ class NativeBackend:
         require_available(self.root / "proto_mind/data")
         if self._private_restart_required or self._private_generation != (generation(self.root / "proto_mind/data"), generation(self.state_dir)):
             raise ValueError("Данные восстановлены. Перезапустите Proto-Mind перед продолжением.")
+        if method == "acp_agents":
+            if self.closing.is_set():
+                return {"error": "closed"}
+            from proto_mind.acp_agents import dispatch
+            return dispatch(params)
+        if method == "automation":
+            from proto_mind.automations import dispatch
+            return dispatch(self, params, request_id)
         if method in LEARNING_METHODS:
             if self.closing.is_set() and method in {"learning_save", "learning_feedback"}:
                 raise ValueError("Memory updates are unavailable during shutdown.")
@@ -1646,7 +1678,7 @@ class NativeBackend:
         if method == "codex_thread_status":
             conversation = str(UUID(str(params.get("conversation_id", ""))))
             workspace = workspace_identity(self.workspace(params).root) if params.get("workspace_root") else None
-            return self.subscription.thread_status(conversation, workspace, **({"workspace_tools": True} if params.get("workspace_tools_version") == 1 else {}))
+            return self.subscription.thread_status(conversation, workspace, **({"workspace_tools": True} if params.get("workspace_tools_version") == 1 else {}), **({"control": True} if params.get("pm_control") is True else {}))
         if method == "codex_thread_reset":
             if self.busy.locked() or self.closing.is_set():
                 raise ValueError("Wait for the active turn to finish before starting a new Codex session.")
@@ -1730,6 +1762,9 @@ class NativeBackend:
         if request_id != self.active_request:
             return {"cancel_requested": False, "notice": "No matching active turn."}
         if self.workspace_tools is not None: self.workspace_tools.cancel()
+        if self.active_provider == "acp" and self.active_api:
+            self.active_api.cancel()
+            return {"cancel_requested": True, "notice": "ACP stop requested."}
         if self.active_provider == "api" and self.active_api:
             self.active_api.cancel()
             return {"cancel_requested": True, "notice": "Остановка API запрошена."}

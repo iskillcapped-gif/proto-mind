@@ -29,7 +29,7 @@ struct LibraryView: View {
                 }
                 Button { Task { await model.loadLibraryPage() } } label: { Image(systemName: "arrow.clockwise") }
                     .help(L10n.text("Перечитать исходные хранилища без изменений"))
-                    .disabled(model.busy || model.loadingLibrary)
+                    .disabled(model.operationBusy || model.loadingLibrary)
             }.padding(24)
 
             HStack(spacing: 12) {
@@ -45,7 +45,7 @@ struct LibraryView: View {
                 })) {
                     ForEach(LibraryFilter.allCases) { filter in Text(filter.title).tag(filter) }
                 }.pickerStyle(.segmented).frame(width: 250)
-            }.disabled(model.busy).padding(.horizontal, 24).padding(.bottom, 16)
+            }.disabled(model.operationBusy).padding(.horizontal, 24).padding(.bottom, 16)
 
             if let page = model.libraryPage, page.collection == collection {
                 HStack(spacing: 12) {
@@ -70,7 +70,7 @@ struct LibraryView: View {
                                 ForEach(page.items) { item in
                                     Button { Task { await model.inspectLibrary(item) } } label: {
                                         row(item)
-                                    }.buttonStyle(.nativeHover).disabled(model.busy || model.loadingLibrary)
+                                    }.buttonStyle(.nativeHover).disabled(model.operationBusy || model.loadingLibrary)
                                 }
                                 if page.items.isEmpty {
                                     Text(page.sources.contains { $0.health == "ERROR" } ? L10n.text("Источник прочитан не полностью. Откройте диагностику выше.") : L10n.text("В этой выборке записей нет. Попробуйте другой фильтр или запрос."))
@@ -81,13 +81,13 @@ struct LibraryView: View {
                         Divider()
                         HStack {
                             Button { Task { await model.loadLibraryPage(offset: max(0, page.offset - page.limit)) } } label: { Image(systemName: "chevron.left") }
-                                .disabled(page.offset == 0 || model.loadingLibrary || model.busy)
+                                .disabled(page.offset == 0 || model.loadingLibrary || model.operationBusy)
                             Spacer()
                             Text(page.matchingRecords == 0 ? L10n.text("0 записей") : L10n.format("\(page.offset + 1)–\(page.offset + page.items.count) из \(page.matchingRecords)"))
                                 .font(.caption).foregroundStyle(.secondary)
                             Spacer()
                             Button { Task { await model.loadLibraryPage(offset: page.offset + page.limit) } } label: { Image(systemName: "chevron.right") }
-                                .disabled(page.offset + page.limit >= page.matchingRecords || model.loadingLibrary || model.busy)
+                                .disabled(page.offset + page.limit >= page.matchingRecords || model.loadingLibrary || model.operationBusy)
                         }.padding(12)
                     }.frame(width: 290)
                     Divider()

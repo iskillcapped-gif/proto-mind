@@ -124,7 +124,7 @@ class Review(Sheet):
         host = self.host
         if self.confirm is not None and self.confirm.text() != "RESET":
             return
-        if (host.closing or host.tasks.busy or host.downloads.running or host.voice_active()
+        if (host.closing or host.tasks.busy or getattr(getattr(host, "automations", None), "active", "") or host.downloads.running or host.voice_active()
                 or any(c.process and c.process.poll() is None for c in host.findChildren(Connections))):
             warn(self, t("Finish tasks, sign-in, voice and downloads first.", "Завершите задачи, вход, разговор и загрузки."))
             return

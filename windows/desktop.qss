@@ -100,3 +100,11 @@ QCheckBox::indicator:hover, QListView::indicator:hover { border-color:#88e7dd; b
 QCheckBox::indicator:checked, QListView::indicator:checked { image:url(pmassets:tick.svg); background:#78e1d6; border-color:#78e1d6; }
 QCheckBox::indicator:disabled { border-color:#354146; background:#293035; }
 QCheckBox::indicator:checked:disabled { background:#557370; }
+QPushButton#automationTemplate { color:#dce4eb; text-align:left; background:#1c2227; border:1px solid #303b43; border-radius:12px; padding:0 13px; }
+QPushButton#automationTemplate:hover { background:#222f34; border-color:#47716e; }
+QFrame#automationTip { background:#142526; border:1px solid #234244; border-radius:12px; }
+QPushButton#weekDay { background:#262c32; color:#bbc6cf; border:1px solid #353f46; border-radius:8px; }
+QPushButton#weekDay:checked { background:#203e3d; color:#82e8d8; border-color:#396861; }
+QDateEdit, QTimeEdit { background:#1e2227; border:1px solid #343a41; border-radius:8px; padding:7px 10px; }
+QCalendarWidget QWidget { color:#e3ebf1; background:#222930; }
+QCalendarWidget QAbstractItemView { selection-background-color:#34645d; }

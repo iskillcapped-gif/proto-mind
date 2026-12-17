@@ -87,7 +87,8 @@ struct ModelSelectionChoices: View {
     private var selected: String { context.conversation?.model ?? "" }
     private var filter: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var connection: CodexAccountConnection { model.codexAccount(for: context.id) }
-    private var count: Int { isCodex ? context.models.count : claude.snapshot?.models.count ?? 0 }
+    private var external: ExternalAgent? { provider == "acp" ? model.externalAgents.find(context.conversation?.acpConnectionID) : nil }
+    private var count: Int { isCodex ? context.models.count : external?.models.count ?? claude.snapshot?.models.count ?? 0 }
     private var currentName: String { isCodex ? context.modelLabel : context.localLabel }
 
     var body: some View {
@@ -115,8 +116,8 @@ struct ModelSelectionChoices: View {
                             if model.cloudConsent && current.account.isNull { await model.refreshAccount(current) }
                         }
                 }
-                if isCodex || provider == "claude" {
-                    ModelTabs(effort: $effortTab)
+                if isCodex || provider == "claude" || external != nil {
+                    if external?.efforts.isEmpty != true { ModelTabs(effort: $effortTab) }
                     if !effortTab && (count > 7 || !filter.isEmpty) {
                         PanelSearch(prompt: L10n.pick("Найти модель", "Find a model"), query: $query)
                     }
@@ -126,6 +127,8 @@ struct ModelSelectionChoices: View {
                     else if provider == "claude" {
                         ClaudeModelChoices(app: model, account: claude, conversationID: context.id,
                                            effortTab: effortTab, filter: filter) { open = false }
+                    } else if provider == "acp", let chat = context.conversation {
+                        ExternalAgentChoices(app: model, chat: chat, connection: external, effort: effortTab, filter: filter) { open = false }
                     } else { otherChoices }
                 }.disabled(context.busy)
                 Divider().opacity(0.6)

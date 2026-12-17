@@ -166,6 +166,17 @@ def smoke_runtime(app: Path) -> None:
         # developer's environment. Keep bytecode and every output out of the app.
         run(python, "-c", """
 from proto_mind.native_documents import environment, make_document, inspect_bytes
+from proto_mind.automation_intent import parse
+from proto_mind.automation_schedule import schedule, next_slot, civil
+from proto_mind.automations import transition
+from proto_mind.native_acp import ACPTransport
+from proto_mind.acp_agents import agent_info
+from proto_mind.native_workspace_tools import HOME_CATALOG
+rule = schedule(parse("Check the news every weekday at 9 Kyiv time", 1797531000)["schedule"])
+assert rule["zone"] == "Europe/Kyiv" and civil(next_slot(rule, 1797531000), rule["zone"]).hour == 9
+assert "pm_create_thread" in HOME_CATALOG and "pm_run_report" in HOME_CATALOG
+assert agent_info("hermes").title and ACPTransport and transition
+print("Automation calendar, home tools and ACP runtime present")
 print('Document runtime:', environment()['packages'])
 samples = {'.docx': {'title':'Portable check','paragraphs':['Example']},
            '.xlsx': {'sheets':[{'name':'Example','rows':[['Value',42]]}]},
@@ -209,7 +220,9 @@ def package(root: Path, binaries: Path, output: Path, cache: Path, identity: str
         run(runtime / "python/bin/python3", root / "scripts/prepare_claude_runtime.py", "--python", runtime / "python/bin/python3",
             "--destination", resources / "core/claude_packages")
         files = source_inventory(root)
-        for required in ("native_local_profile.py", "native_chat_videos.py"):
+        for required in ("native_local_profile.py", "native_chat_videos.py", "acp_agents.py", "native_acp.py",
+                         "automation_intent.py", "automation_jobs.py", "automation_models.py",
+                         "automation_schedule.py", "automation_sources.py", "automations.py"):
             if Path("proto_mind", required) not in files:
                 raise ValueError(f"{required} missing from the tracked build inputs.")
         for relative in files:

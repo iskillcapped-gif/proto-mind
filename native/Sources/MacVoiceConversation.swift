@@ -140,7 +140,7 @@ final class MacVoiceConversation {
             model = chat.model
             effort = chat.reasoningEffort
             account = chat.codexAccountID
-            connection = chat.apiConnectionID
+            connection = chat.provider == "acp" ? chat.acpConnectionID : chat.apiConnectionID
             fullAccess = app.hasAgentAccessSelection(chat)
             apiTools = chat.apiWorkspaceToolsEnabled
             apiGeneration = chat.apiWorkspaceGeneration
@@ -443,6 +443,16 @@ final class MacVoiceConversation {
         operation = Task { [weak self, weak app] in
             guard let self, let app, self.call == token, self.phase == .waiting else { return }
             do {
+                if await app.automations.propose(text, in: app.conversations.first(where: { $0.id == destination.id }),
+                                                app: app, surface: app.presentations.currentDestination, voice: true,
+                                                authorized: { self.call == token && self.replyTicket == ticket && self.current }) {
+                    guard self.call == token, self.replyTicket == ticket, self.current else { return }
+                    self.replyTicket = nil
+                    self.say(self.localized("Проверьте расписание в ПМ. Для запуска сохраните и включите его.",
+                                            "Перевірте розклад у ПМ. Для запуску збережіть і ввімкніть його.",
+                                            "Review the schedule in PM. Save and enable it to start."))
+                    return
+                }
                 _ = try await app.sendExternalTaskMessage(text, id: destination.id, macVoice: true, authorized: { [weak self] in
                     guard let self else { return false }
                     return self.call == token && self.replyTicket == ticket && self.current

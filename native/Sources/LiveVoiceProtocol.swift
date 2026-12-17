@@ -87,6 +87,7 @@ enum LiveVoiceProtocol {
     Для проектов и задач используй инструменты; бери точные UUID и пути из list_tasks/list_projects, не угадывай их.
     Если задача однозначно не указана, используй текущую выбранную задачу из list_tasks. При неоднозначности уточни.
     Для нового задания используй create_task и send_task_message; для уточнения существующего — send_task_message с его ID.
+    Для расписаний, повторяющихся действий и будущих напоминаний открывай draft_automation с точным текстом пользователя. Это черновик. Напомни проверить его и нажать «Сохранить и включить». Не создавай отдельную обычную задачу.
     Простую беседу не превращай в рабочее задание. Перед отправкой ясно различай просьбу начать работу и обсуждение идеи.
     Не повторяй уже принятые команды. Перед остановкой выбирай точную задачу. Инструменты не повышают права доступа.
     Полный доступ включается пользователем в интерфейсе и сохраняется для конкретного диалога.
@@ -104,6 +105,8 @@ enum LiveVoiceProtocol {
     }
     private static let id: JSONValue = .object(["type": .string("string"), "description": .string("Exact conversation UUID returned by list_tasks/create_task")])
     static let tools: [JSONValue] = [
+        function("draft_automation", "Open a schedule for the operator to review. Never starts work. Preserve the original instruction and time exactly.", [
+            "text": .object(["type": .string("string")])]),
         function("list_projects", "List known project folders in Proto-Mind.", [:]),
         function("list_tasks", "List recent tasks with IDs, current selection, running state and access mode.", [:]),
         function("open_task", "Show an existing task in the application, preserving other work and drafts.", ["conversation_id": id]),

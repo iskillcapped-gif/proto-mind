@@ -123,15 +123,15 @@ def developer_source(mode: str) -> str:
             "chat": "chat_static_contract"}[mode]
 
 
-def claude_system_text(*, full_access: bool, workspace_tools: bool) -> str:
+def claude_system_text(*, full_access: bool, workspace_tools: bool, control=False) -> str:
     """The Claude system prompt: identical for every turn of one session."""
     from proto_mind.native_claude_contract import instructions
-    return OllamaReasoner.STATIC_PROMPT + instructions(full_access=full_access, workspace_tools=workspace_tools)
+    return OllamaReasoner.STATIC_PROMPT + instructions(full_access=full_access, workspace_tools=workspace_tools, control=control)
 
 
-def claude_session_contract(*, full_access: bool, workspace_tools: bool) -> str:
+def claude_session_contract(*, full_access: bool, workspace_tools: bool, control=False) -> str:
     """Session binding identity: a changed system prompt needs a new Claude session."""
-    return _text_hash(claude_system_text(full_access=full_access, workspace_tools=workspace_tools))
+    return _text_hash(claude_system_text(full_access=full_access, workspace_tools=workspace_tools, control=control))
 
 
 def _canonical(value: object) -> bytes:
@@ -169,9 +169,11 @@ def prepare_local_instructions(
     persona_activation: PersonaTurnActivation | None = None,
     claude_full_access: bool = False,
     claude_workspace_tools: bool = False,
+    control: bool = False,
+    api_tools: bool = False,
 ) -> PreparedLocalInstructions:
     """Build the production local instruction text for one supported provider."""
-    if provider not in {"codex", "ollama", "api", "claude"}:
+    if provider not in {"codex", "ollama", "api", "claude", "acp"}:
         raise NativeInstructionError("Only Codex and Ollama have a local instruction envelope.")
     memory = list(retrieved_memory)
     hints = list(correction_hints)
@@ -180,12 +182,16 @@ def prepare_local_instructions(
     legacy = reasoner.STATIC_PROMPT + turn
     if provider == "codex":
         legacy = legacy_subscription_instructions(legacy)
-    elif provider in {"api", "ollama"}:
+    elif provider in {"api", "ollama", "acp"}:
         legacy = _bounded(legacy, MAX_INSTRUCTION_CHARS)
+    if provider == "api" and control:
+        from proto_mind.native_workspace_tools import GUIDANCE, HOME_GUIDANCE, HOME_ONLY
+        appendix = GUIDANCE + HOME_GUIDANCE if api_tools else HOME_ONLY
+        legacy = _bounded(legacy, MAX_INSTRUCTION_CHARS - len(appendix)) + appendix
     if provider == "claude":
         if persona_activation is not None:
             raise NativeInstructionError("Brother Persona is not supported by the Claude route.")
-        system = claude_system_text(full_access=claude_full_access, workspace_tools=claude_workspace_tools)
+        system = claude_system_text(full_access=claude_full_access, workspace_tools=claude_workspace_tools, control=control)
         # The fingerprinted whole must fit one instruction layer, so only the
         # per-turn part is shortened when old memory records are very long.
         turn = _bounded(turn, MAX_INSTRUCTION_CHARS - len(system))
@@ -214,6 +220,10 @@ def prepare_local_instructions(
         source="brother_persona_current_projection",
         persona_receipt=prepared.receipt,
     )
+
+
+def _placement(provider):
+    return "acp_prompt_context" if provider == "acp" else provider + "_system_message"
 
 
 def _layer(
@@ -257,7 +267,7 @@ def build_instruction_preview(
     retrieval_performed: bool = False,
 ) -> dict[str, Any]:
     """Return a bounded current projection without dispatching or persisting it."""
-    if provider not in {"codex", "ollama", "mock", "api", "claude"} or mode not in {"chat", "full_access", "project"} or (mode == "project" and provider != "codex"):
+    if provider not in {"codex", "ollama", "mock", "api", "claude", "acp"} or mode not in {"chat", "full_access", "project"} or (mode == "project" and provider != "codex"):
         raise NativeInstructionError("Unknown provider or instruction mode.")
     if type(operator) is not bool or type(retrieval_performed) is not bool:
         raise NativeInstructionError("Instruction preview route flags are invalid.")
@@ -281,7 +291,7 @@ def build_instruction_preview(
         if prepared is None:
             raise NativeInstructionError("Supported provider instruction text is missing.")
         persona_state = "brother" if prepared.source == "brother_persona_current_projection" else "legacy"
-        placement = "codex_base_instructions" if provider == "codex" else provider + "_system_message"
+        placement = "codex_base_instructions" if provider == "codex" else _placement(provider)
         identifier = "base_instructions" if provider == "codex" else "system_instructions"
         layers.append(_layer(identifier, placement, prepared.source, prepared.text, dynamic=True))
         if provider == "codex":
@@ -313,6 +323,8 @@ def build_instruction_preview(
         )
         if retrieval_performed:
             notices.append("Shared-core memory retrieval ran locally in read-only mode for this projection; no usage telemetry or store write occurred.")
+        if provider == "acp":
+            notices.append("An ACP agent receives PM instructions as part of the text prompt. The agent controls its own login, tools, context, and billing.")
         if provider == "claude":
             notices.append("Claude receives the opening rules and the Claude contract as a session-stable system prompt. The Observer, memory and correction sections are sent inside each turn's message, because Claude Code keeps a session's first system prompt on resume.")
         if persona_state == "brother":
@@ -372,7 +384,7 @@ def validate_instruction_preview(value: object) -> dict[str, Any]:
     }.items():
         if value[field] is not expected:
             raise NativeInstructionError(f"Local instruction preview {field} is invalid.")
-    if value["provider"] not in {"codex", "ollama", "mock", "api", "claude"}:
+    if value["provider"] not in {"codex", "ollama", "mock", "api", "claude", "acp"}:
         raise NativeInstructionError("Local instruction preview provider is invalid.")
     if value["mode"] not in {"chat", "full_access", "project", "operator"} or (value["mode"] == "project" and value["provider"] != "codex"):
         raise NativeInstructionError("Local instruction preview mode is invalid.")
@@ -469,7 +481,7 @@ def validate_instruction_preview(value: object) -> dict[str, Any]:
         if (
             (value["mode"] != "chat" and value["provider"] != "claude")
             or identifiers != ["system_instructions"]
-            or layers[0]["placement"] != value["provider"] + "_system_message"
+            or layers[0]["placement"] != _placement(value["provider"])
             or layers[0]["source"] not in {"legacy_cognitive_core_current_projection", "brother_persona_current_projection"}
             or layers[0]["dynamic"] is not True
             or value["recomputed_on_send"] is not True
@@ -504,7 +516,7 @@ def build_instruction_receipt(
     correction_hints: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Fingerprint the production instruction assembly without retaining its text."""
-    if provider not in {"codex", "ollama", "api", "claude"}:
+    if provider not in {"codex", "ollama", "api", "claude", "acp"}:
         raise NativeInstructionError("Only a real supported provider can produce an instruction receipt.")
     memory = list(selected_memory)
     hints = list(correction_hints)
@@ -567,11 +579,11 @@ def validate_instruction_receipt(value: object) -> dict[str, Any]:
             raise NativeInstructionError(f"Native instruction receipt {field} is invalid.")
     if value["scope"] != "proto_mind_authored_instruction_metadata":
         raise NativeInstructionError("Native instruction receipt scope is invalid.")
-    if value["provider"] not in {"codex", "ollama", "api", "claude"}:
+    if value["provider"] not in {"codex", "ollama", "api", "claude", "acp"}:
         raise NativeInstructionError("Native instruction receipt provider is invalid.")
     if value["mode"] not in {"chat", "full_access", "project"} or (value["mode"] == "project" and value["provider"] != "codex"):
         raise NativeInstructionError("Native instruction receipt mode is invalid.")
-    if value["provider"] in {"ollama", "api"} and value["mode"] != "chat":
+    if value["provider"] in {"ollama", "api", "acp"} and value["mode"] != "chat":
         raise NativeInstructionError("Ollama instruction receipt cannot claim Full Mac mode.")
     if value["persona_state"] not in {"brother", "legacy"}:
         raise NativeInstructionError("Native instruction receipt Persona state is invalid.")
@@ -629,7 +641,7 @@ def validate_instruction_receipt(value: object) -> dict[str, Any]:
     else:
         if (
             identifiers != ["system_instructions"]
-            or layers[0]["placement"] != value["provider"] + "_system_message"
+            or layers[0]["placement"] != _placement(value["provider"])
             or layers[0]["source"] not in {"legacy_cognitive_core_current_projection", "brother_persona_current_projection"}
             or layers[0]["dynamic"] is not True
         ):

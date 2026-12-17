@@ -58,6 +58,10 @@ class Desktop(Features, QMainWindow):
         self.downloads = Downloads(self)
         self.maintenance = None
         self.tasks = Tasks(store, self)
+        from windows.automations import Automations
+        self.automations = Automations(self)
+        self.tray_automation = ""
+        self.quitting = False
         self.tasks.visible = self.chat_visible
         self.usage = {}
         self.pending_usage = set()
@@ -110,7 +114,8 @@ class Desktop(Features, QMainWindow):
             ("Ctrl+3", lambda: self.show_side(2)),
             ("Ctrl+Shift+V", lambda: self.voice_for(self.active_chat(), self.active_view())),
             ("Ctrl+Shift+S", lambda: self.export_chat(self.active_chat(), self)),
-            ("Ctrl+Q", self.close),
+            ("Ctrl+Q", self.quit_desktop),
+            ("Ctrl+Shift+J", lambda: self.automations.show(self)),
         ):
             shortcut = QShortcut(QKeySequence(k), self)
             shortcut.setContext(Qt.ApplicationShortcut)
@@ -183,6 +188,8 @@ class Desktop(Features, QMainWindow):
         else:
             self.show()
         self.restore_side_windows()
+        if not self.testing:
+            self.automations.start()
         self.focus_pane(self.panes[0])
         if self.store.get("cube", False):
             self.toggle_cube()
@@ -206,6 +213,7 @@ class Desktop(Features, QMainWindow):
         if self.isMinimized():
             self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
         if self.cube.enabled_mode:
+            self.cube.show()
             self.cube.hold()
         else:
             self.set_workspace_visible(True, True)
@@ -582,6 +590,8 @@ class Desktop(Features, QMainWindow):
         self.cube.refresh()
         for p in self.panes:
             p.refresh_title()
+            if p.chat.key == self.store.home_id():
+                p.chat.home.refresh_header()
 
     def refresh_visible(self):
         for pane in self.panes:
@@ -640,6 +650,10 @@ class Desktop(Features, QMainWindow):
             p.activateWindow()
         self.schedule_layout()
 
+    def open_home(self):
+        from windows.home import home_name
+        self.open_chat(self.store.home(home_name()), 0)
+
     def new_chat(self, project="", index=None, model=None):
         p = self.target(index)
         key = self.store.create(project, model)
@@ -672,7 +686,7 @@ class Desktop(Features, QMainWindow):
         if old.project == key:
             p.show_page(p.chat)
             return
-        if not old.has_messages and not old.attachments and old.id not in self.tasks.running:
+        if old.id != self.store.home_id() and not old.has_messages and not old.attachments and old.id not in self.tasks.running:
             if not p.index and old.project:
                 from windows.layouts import geometry
 
@@ -737,7 +751,7 @@ class Desktop(Features, QMainWindow):
         search.setFocus()
 
     def archive(self, key):
-        if key in self.tasks.running:
+        if key in self.tasks.running or key == self.store.home_id():
             return
         self.store.update(key, archived=True, full=False)
         for p in self.panes:
@@ -802,6 +816,7 @@ class Desktop(Features, QMainWindow):
         self.chat_changed(key)
 
     def provider_changing(self, provider, account):
+        self.tasks.forget_models(provider, account)
         shared = self.store.get("phone.shared", {})
         bot = self.telegram.basic().get("shared", {})
         for chat in self.store.chats():
@@ -875,9 +890,28 @@ class Desktop(Features, QMainWindow):
         w.raise_()
         QTimer.singleShot(6500, w, w.hide)
 
+    def quit_desktop(self):
+        self.quitting = True
+        try:
+            self.close()
+        finally:
+            self.quitting = False
+
     def closeEvent(self, e):
         if self.closing:
             e.accept()
+            return
+        if (not self.quitting and self.tray and self.automations.enabled
+                and self.store.get("automation_tray", False) and not self.maintenance):
+            self.stop_voice()
+            self.set_workspace_visible(False)
+            self.cube.hide()
+            e.ignore()
+            return
+        if self.automations.active:
+            self.toast(t("Wait for the automation or stop it before quitting.",
+                         "Дождитесь автоматизации или остановите её перед выходом."))
+            e.ignore()
             return
         if self.tasks.busy:
             self.toast(
@@ -908,6 +942,7 @@ class Desktop(Features, QMainWindow):
         self.update_timer.stop()
         QApplication.instance().focusChanged.disconnect(self.focus_changed)
         self.save_layout()
+        self.automations.shutdown()
         self.finish_features()
         self.cube.hide()
         self.cube.ticker.stop()

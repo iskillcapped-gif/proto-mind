@@ -117,6 +117,8 @@ class Cube(QWidget):
             label = t("Update", "Обновить") + " · " + self.host.update_release.version
             action(m, "download", label, self.update_app, color=MINT)
         action(m, "tasks", t("Tasks and replies", "Задачи и ответы"), self.host.show_tasks)
+        if hasattr(self.host, "automations"):
+            action(m, "schedule", t("Automations", "Автоматизации"), self.host.open_automations)
         action(m, "record", t("Show Me · Record or open", "Покажи мне · Записать или открыть"), self.capture)
         if self.enabled_mode:
             action(m, "pin", t("Keep open", "Оставить открытым"), self.pin, checked=self.pinned)
@@ -264,10 +266,12 @@ class Cube(QWidget):
         self.update()
 
     def refresh(self):
-        self.active_tasks = len(self.host.tasks.running)
+        automations = getattr(self.host, "automations", None)
+        self.active_tasks = len(self.host.tasks.running) + int(bool(automations and automations.active))
         self.unread = self.host.store.db.execute(
             "SELECT count(*) FROM chats WHERE unread=1 AND archived=0"
         ).fetchone()[0]
+        self.unread += automations.unread if automations else 0
         self.voice_busy = self.host.voice_active()
         self.sync_controls()
         self.update()

@@ -100,6 +100,7 @@ struct Conversation: Codable, Identifiable, Equatable {
     var workspaceQuestions: [WorkspaceAgentQuestion] = []
     var workspaceParentID: UUID?
     var workspaceContinuation: String?
+    var acpConnectionID: UUID?
     var apiConnectionID: UUID?
     var codexAccountID: UUID?
     var codexSessionResetPending: Bool?
@@ -125,7 +126,7 @@ struct Conversation: Codable, Identifiable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case pendingBranch, sessionGoal, nextTasks
-        case apiWorkspaceGeneration, workspaceParentID, workspaceContinuation, workspaceQuestions, apiWorkspaceToolsEnabled, apiConnectionID, codexAccountID, codexSessionResetPending
+        case apiWorkspaceGeneration, workspaceParentID, workspaceContinuation, workspaceQuestions, apiWorkspaceToolsEnabled, acpConnectionID, apiConnectionID, codexAccountID, codexSessionResetPending
         case id, title, createdAt, updatedAt, messages, provider, model, reasoningEffort, autoSkillsEnabled, autoProjectRecallEnabled, memorySuggestionsEnabled, archived, draft, workspacePath, pendingFiles, pendingImages, pendingPDFs, pendingVideos, pendingCriteria, draftContinuation, dismissedWorkSessionWarnings
     }
 
@@ -148,6 +149,7 @@ struct Conversation: Codable, Identifiable, Equatable {
               workspaceQuestions.allSatisfy({ !$0.text.isEmpty && $0.text.count <= 2000 && $0.requestID.count <= 200 && $0.options.count <= 4 && $0.options.allSatisfy { !$0.isEmpty && $0.count <= 200 } && ($0.answer?.count ?? 0) <= 4000 }) else {
             throw NativeError.message("Invalid saved task questions.")
         }
+        acpConnectionID = try values.decodeIfPresent(UUID.self, forKey: .acpConnectionID)
         apiConnectionID = try values.decodeIfPresent(UUID.self, forKey: .apiConnectionID)
         codexAccountID = try values.decodeIfPresent(UUID.self, forKey: .codexAccountID)
         codexSessionResetPending = try values.decodeIfPresent(Bool.self, forKey: .codexSessionResetPending)

@@ -3,7 +3,7 @@ import SwiftUI
 enum LearningMode: String, CaseIterable {
     case review, automatic
     static let algorithm = "local_hybrid_vectors_v4"
-    static func supports(_ provider: String) -> Bool { ["codex", "claude", "api", "ollama"].contains(provider) }
+    static func supports(_ provider: String) -> Bool { ["codex", "claude", "api", "ollama", "acp"].contains(provider) }
     static func validScope(_ note: JSONValue, allowLearned: Bool) -> Bool {
         let scope = note["workspace"]
         if scope.isNull {

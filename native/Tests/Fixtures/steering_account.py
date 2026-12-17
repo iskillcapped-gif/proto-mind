@@ -71,7 +71,9 @@ class FixtureSubscription(CodexSubscription):
         return self.rpc
 
     def _chat_answer(self, prompt, instructions, model, on_delta, progress, reasoning_effort, images,
-                     conversation, logical_workspace, history, media=None):
+                     conversation, logical_workspace, history, media=None, automation_owner=None):
+        if automation_owner is not None:
+            raise AssertionError("A foreground steering request must not run under an automation")
         if media is not None:
             raise AssertionError("A regular steering request must not include Show Me media")
         rpc = self.connect()

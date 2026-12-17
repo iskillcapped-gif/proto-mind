@@ -5,7 +5,7 @@ import Foundation
 extension AppModel {
     func newConversation() {
         guard canNavigateConversations else { return }
-        if let current = selected, current.isUntouched, !current.archived, current.workspacePath == nil, current.workspaceParentID == nil,
+        if let current = selected, current.id != homeChatID, current.isUntouched, !current.archived, current.workspacePath == nil, current.workspaceParentID == nil,
            current.autoSkillsEnabled, current.autoProjectRecallEnabled, current.memorySuggestionsEnabled,
            !current.apiWorkspaceToolsEnabled, !fullAccessEnabled {
             // The open chat is still new, empty and on default settings: keep it instead of adding another.
@@ -42,7 +42,7 @@ extension AppModel {
             // Like a panel conversation, keep the model the user was working with.
             // Mac access and tool permissions stay per conversation and are not copied.
             chat.provider = source.provider; chat.model = source.model; chat.reasoningEffort = source.reasoningEffort
-            chat.apiConnectionID = source.apiConnectionID
+            chat.apiConnectionID = source.apiConnectionID; chat.acpConnectionID = source.acpConnectionID
         } else if serviceClient.configuration.isPortable { chat.provider = "codex"; chat.model = "" }
         conversations.insert(chat, at: 0)
         selectedID = chat.id
@@ -109,13 +109,14 @@ extension AppModel {
     }
 
     func setProvider(_ value: String) {
-        guard !busy, ["ollama", "codex", "mock", "api", "claude"].contains(value), selected?.provider != value,
+        guard !busy, ["ollama", "codex", "mock", "api", "claude", "acp"].contains(value), selected?.provider != value,
               let index = conversations.firstIndex(where: { $0.id == selectedID }) else { return }
         discardAgentGrants(for: selectedID)
         invalidateSessionSpinePilot()
         pendingPersonaActivation = nil
         limitContinuations.cancel(conversations[index].id)
         conversations[index].provider = value
+        conversations[index].acpConnectionID = nil
         conversations[index].apiWorkspaceToolsEnabled = false; conversations[index].apiWorkspaceGeneration = nil
         conversations[index].model = ""
         conversations[index].reasoningEffort = ""
@@ -217,6 +218,7 @@ extension AppModel {
         defer { if selectedID == id { loadingCodexThreadStatus = false } }
         do {
             var params: [String: JSONValue] = ["conversation_id": .string(id.uuidString), "workspace_tools_version": .number(1)]
+            if homeControlsAvailable(conversation) { params["pm_control"] = .bool(true) }
             if let workspace { params["workspace_root"] = .string(workspace) }
             let value = try await codexAccount(for: id).client.request("codex_thread_status", params)
             guard selectedID == id, selected?.workspacePath == workspace, selected?.provider == "codex", selected?.codexAccountID == conversation.codexAccountID else { return }
@@ -260,6 +262,10 @@ extension AppModel {
 
     func renameConversation(_ id: UUID, title: String) {
         guard !operationBusy, let index = conversations.firstIndex(where: { $0.id == id }) else { return }
+        if id == homeChatID {
+            do { try nameHomeChat(title) } catch { report(error) }
+            return
+        }
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name.count <= 120 else { report(NativeError.message(L10n.text("Название должно содержать от 1 до 120 символов."))); return }
         conversations[index].title = name
@@ -268,6 +274,7 @@ extension AppModel {
 
     func archiveConversation(_ id: UUID, archived: Bool) {
         guard !operationBusy, !isRunning(id), let index = conversations.firstIndex(where: { $0.id == id }) else { return }
+        if archived && id == homeChatID { return }
         if archived { limitContinuations.cancel(id) }
         conversations[index].archived = archived
         if archived && selectedID == id {

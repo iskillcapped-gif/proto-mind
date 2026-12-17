@@ -74,14 +74,14 @@ class Model:
     connection: str = ""
 
     def __post_init__(self):
-        if self.provider not in {"codex", "api", "claude", "ollama", "mock"}:
+        if self.provider not in {"codex", "api", "claude", "ollama", "mock", "acp"}:
             raise ValueError("Unknown provider")
-        if self.account and self.provider != "codex" or self.connection and self.provider != "api":
+        if self.account and self.provider != "codex" or self.connection and self.provider not in ("api", "acp"):
             raise ValueError("Invalid account or connection")
 
     @property
     def cloud(self):
-        return self.provider in ("codex", "api", "claude")
+        return self.provider in ("codex", "api", "claude", "acp")
 
 
 @dataclass(frozen=True)
@@ -187,11 +187,11 @@ class Store:
                     {
                         row["id"]
                         for row in self.db.execute(
-                            "SELECT id FROM chats WHERE json_extract(model,'$.provider') IN ('codex','claude','api')"
+                            "SELECT id FROM chats WHERE json_extract(model,'$.provider') IN ('codex','claude','api','acp')"
                         )
                     }
                 )
-        if key in ("consent", "recall", "skills", "screen_tools"):
+        if key in ("consent", "recall", "skills", "screen_tools", "home.control"):
             self.invalidate("")
 
     def _unshare(self, keys):
@@ -256,6 +256,32 @@ class Store:
             raise ValueError("The project list changed.")
         with self.db:
             self.db.executemany("UPDATE projects SET position=? WHERE id=?", enumerate(ids))
+
+    def home_id(self):
+        return self.get("home.id", "")
+
+    def home(self, default_title):
+        """One named, projectless conversation per desktop, created only on opening."""
+        with self.db:
+            # Take a write claim before checking, including on a second application launch.
+            self.db.execute("INSERT OR IGNORE INTO prefs VALUES ('home.id', 'null')")
+            key = self.home_id()
+            if key and self.db.execute(
+                "SELECT 1 FROM chats JOIN named_chats ON id=chat WHERE id=? AND project IS NULL AND archived=0",
+                (key,),
+            ).fetchone():
+                return key
+            key = str(uuid4())
+            m = Model(**self.get("default_model", {}))
+            if m.provider not in ("codex", "claude", "api", "mock"):
+                m = Model()
+            self.db.execute(
+                "INSERT INTO chats(id,title,model,updated) VALUES (?,?,?,?)",
+                (key, default_title, encode(asdict(m)), timestamp()),
+            )
+            self.db.execute("INSERT INTO named_chats VALUES(?)", (key,))
+            self.db.execute("UPDATE prefs SET value=? WHERE key='home.id'", (encode(key),))
+            return key
 
     def create(self, project="", model: Model | None = None, *, title=""):
         key = str(uuid4())
@@ -331,6 +357,8 @@ class Store:
             {"title", "draft", "attachments", "pinned", "unread", "model", "archived", "full"}
         ):
             raise ValueError("Unsupported conversation change")
+        if fields.get("archived") and key == self.home_id():
+            raise ValueError("The home chat stays in the sidebar.")
         if "model" in fields:
             fields["model"] = encode(asdict(fields["model"]))
             fields["full"] = False

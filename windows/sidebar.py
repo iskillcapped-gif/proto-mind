@@ -359,9 +359,11 @@ class Sidebar(QFrame):
         l.addWidget(self.filter)
         for name, caption, callback in [
             ("new", t("New chat", "Новый чат"), lambda: host.new_chat()),
+            ("orbit", t("Home chat · Pulse", "Главный чат · Пульс"), host.open_home),
             ("folder", t("Project files", "Файлы проекта"), lambda: host.open_tool("files")),
             ("browser", t("Browser", "Браузер"), lambda: host.open_tool("browser")),
             ("memory", t("Memory", "Память"), lambda: host.memory(host.active_chat(), self)),
+            ("schedule", t("Automations", "Автоматизации"), lambda: host.automations.show(host)),
             ("library", t("Library", "Библиотека"), self.library),
         ]:
             b = button(
@@ -371,11 +373,15 @@ class Sidebar(QFrame):
                 label="   " + caption,
                 style="newChat" if name == "new" else "nav",
                 size=36,
-                color=MINT if name == "new" else SOFT,
+                color=MINT if name in ("new", "orbit") else SOFT,
                 pixels=18,
             )
             if name == "new":
                 b.setToolTip(caption + " · Ctrl+N")
+            if name == "orbit":
+                self.home_button = b
+            if name == "schedule":
+                self.automation_button = b
             if name == "library":
                 self.library_button = b
             l.addWidget(b)
@@ -437,6 +443,12 @@ class Sidebar(QFrame):
         self.quota.hide()
         l.addWidget(self.quota)
 
+    def automation_badge(self):
+        count = self.host.automations.unread
+        caption = t("Automations", "Автоматизации")
+        self.automation_button.setText("   " + caption + (f"  ·  {count}" if count else ""))
+        self.automation_button.setStyleSheet("color:#80e5d5;" if count else "")
+
     def search(self):
         if self.filter.isVisible() and self.filter.hasFocus():
             self.filter.clear()
@@ -453,6 +465,20 @@ class Sidebar(QFrame):
         query = self.filter.text()
         chats = self.store.chats(query)
         active = self.host.active_chat()
+        from windows.home import home_name
+        key = self.store.home_id()
+        pinned_home = next((c for c in chats if c.id == key), None)
+        if key and pinned_home is None:
+            try:
+                pinned_home = self.store.chat(key)
+            except KeyError:
+                pass
+        title = pinned_home.title if pinned_home else home_name()
+        suffix = "   ···" if key in self.host.tasks.running else "  ●" if pinned_home and pinned_home.unread else ""
+        self.home_button.setText("   " + self.fontMetrics().elidedText(title, Qt.ElideRight, max(88, self.width() - 89)).replace("&", "&&") + suffix)
+        self.home_button.setToolTip(t("Home chat · ", "Главный чат · ") + title)
+        self.home_button.setStyleSheet("color:#80e5d5;background:rgba(85,208,190,25);" if key and key == active else "")
+        chats = [row for row in chats if row.id != key]
 
         def add(chat):
             self.rows.add(

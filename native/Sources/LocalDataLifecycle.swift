@@ -40,6 +40,8 @@ enum LocalDataLifecycle {
             }
         }
         try HistoryKeySource.keychain(profile).remove()
+        try AutomationStore.keys(profile).remove()
+        try ExternalAgents.grants(profile).remove()
     }
 
     static func deleteGuestFolder(_ config: LaunchConfiguration) throws {

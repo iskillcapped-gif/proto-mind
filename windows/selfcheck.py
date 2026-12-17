@@ -85,6 +85,42 @@ def run(app, out):
             window.resize(1360, 820)
             pump()
             snap(window, "welcome")
+            schedules = window.automations
+            center = schedules.show(window)
+            snap(center, "automations")
+            schedules.propose(window.active_chat(), "Every Friday at 5 pm check GitHub example/project", window)
+            snap(center.editor, "automation-schedule")
+            center.editor.reject()
+            center.reject()
+            pump()
+            assert not schedules.records and not window.tasks.running
+            if sys.platform == "win32":
+                # Use a local, synthetic source and DPAPI in the disposable profile.
+                # This also exercises the shipped Python bridge, with no network calls.
+                schedules.start()
+                project = base / "Scheduled project"
+                project.mkdir()
+                (project / "metrics.csv").write_text("visits,downloads\n10,2", encoding="utf-8")
+                saved = []
+                schedules.save(None, dict(
+                    title="Daily metrics", instruction="Check the saved metrics", source="file",
+                    project=str(project), target="metrics.csv", provider="none", action="report",
+                    schedule=dict(kind="daily", zone="Europe/Kyiv", at="09:00")),
+                    "", lambda job, error: saved.append((job, error)))
+                pump(25, lambda: bool(saved))
+                job, issue = saved[0]
+                assert job and not issue, issue
+                schedules.start_run(job["id"], manual=True)
+                pump(25, lambda: not schedules.active)
+                job = schedules.records[job["id"]]
+                assert job["runs"][0]["state"] == "success", job["runs"][0]["code"]
+                assert Path(job["runs"][0]["file"]).read_text().strip().endswith("10,2")
+                journal = schedules.show(window, job["id"])
+                snap(journal.detail, "automation-result")
+                journal.detail.reject()
+                journal.reject()
+                schedules.control(job["id"], "delete")
+                pump()
             settings = window.settings(window)
             for i, (name, *_) in enumerate(settings.pages):
                 settings.tabs.setCurrentRow(i)
@@ -548,6 +584,38 @@ def run(app, out):
             assert s.chat(keys[0]).draft == "Draft in window 1"
             assert len(s.chats()) == 2
             s.close()
+            # A coordinator never exists in the customer's state until first opened.
+            from windows.external_agents import AgentSetup
+            from windows.home import rename
+            dedicated = Profile(base / "Coordinator")
+            dedicated.prepare()
+            home_store = Store(dedicated)
+            desk = Desktop(home_store, testing=True)
+            desk.start()
+            desk.resize(1200, 760)
+            pump()
+            assert not home_store.home_id()
+            desk.sidebar.home_button.click()
+            pump()
+            first = home_store.home_id()
+            assert first and desk.active_chat() == first and desk.active_view().home.isVisible()
+            snap(desk, "home")
+            rename(desk, first, "Nova")
+            desk.new_chat()
+            desk.open_home()
+            assert desk.active_chat() == first and home_store.chat(first).title == "Nova"
+            desk.resize(670, 512)
+            snap(desk, "home-small")
+            setup = AgentSetup(desk, desk, lambda: None)
+            setup.show()
+            snap(setup, "external-agents")
+            setup.reject()
+            desk.close()
+            pump()
+            home_store.close()
+            home_store = Store(dedicated)
+            assert home_store.home("Pulse") == first
+            home_store.close()
             # Fresh profile on a Russian PC, with no account or network service.
             # Exercise update entry points with a fixture that is never downloaded.
             language.use("ru")

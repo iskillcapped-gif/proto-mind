@@ -14,7 +14,7 @@ from proto_mind.native_memory_suggestions import explicit_statements, SENSITIVE,
 from proto_mind.native_private_records import digest
 
 MODES = {"review", "automatic"}
-PROVIDERS = {"codex", "claude", "api", "ollama"}
+PROVIDERS = {"codex", "claude", "api", "ollama", "acp"}
 FORMS = {"preference", "decision", "constraint", "project_fact", "lesson", "procedure"}
 EVIDENCE = {"statement", "answer", "checked", "accepted", "applied", "applied_checked"}
 FIELDS = ("symptom", "cause", "failed", "solution", "check", "limits")

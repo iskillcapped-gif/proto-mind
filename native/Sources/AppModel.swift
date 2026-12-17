@@ -61,6 +61,7 @@ final class AppModel: ObservableObject {
     @Published var claudeAuthenticating = false
     @Published var claudeAuthenticationTerminal: WorkspaceTerminal?
     @Published var claudeAccountError: String?
+    let externalAgents: ExternalAgents
     let apiConnections: ModelAPIConnections
     let workspaceServices: WorkspaceServices
     @Published var workspaceDelegationEnabled: Set<UUID> = []
@@ -149,6 +150,9 @@ final class AppModel: ObservableObject {
     @Published var historyPersistence = HistoryPersistenceState()
     @Published var showHistoryBackups = false
     let learningDefaults: UserDefaults
+    @Published var homeChatID: UUID?
+    @Published var homeControls = true
+    @Published var homeDownloads = false
     private let learningKey: String
     @Published var learningMode: LearningMode {
         didSet {
@@ -183,6 +187,8 @@ final class AppModel: ObservableObject {
     @Published var computerUsePermissionIssue = false
     @Published var showWorkSessions = false
     @Published var showConversationHistory = false
+    @Published var showAutomations = false
+    let automations: AutomationCenter
     @Published var transcriptDestination: TranscriptDestination?
     @Published var inspectedWorkSessionID: String?
     @Published var showContextDesk = false
@@ -299,11 +305,15 @@ final class AppModel: ObservableObject {
     init(configuration: LaunchConfiguration = .load(), historyStore: ChatStore? = nil,
          uiDefaults: UserDefaults = .standard, dictationSpeech: DictationRecognizing? = nil,
          telegram: TelegramRemoteModel? = nil, claudeAccount: ClaudeAccountModel? = nil,
-         macVoice: MacVoiceConversation? = nil, desktop: DesktopPresentation? = nil) {
+         macVoice: MacVoiceConversation? = nil, desktop: DesktopPresentation? = nil,
+         automationVault: AutomationStore? = nil) {
         self.claudeAccount = claudeAccount ?? ClaudeAccountModel()
         let modeKey = NativeUIPreference.key("projectLearning", stateDirectory: configuration.stateDirectory)
         learningKey = modeKey
         learningDefaults = uiDefaults
+        let homePreference = NativeUIPreference.key("homeChat", stateDirectory: configuration.stateDirectory)
+        homeChatID = uiDefaults.string(forKey: homePreference).flatMap(UUID.init(uuidString:))
+        homeControls = uiDefaults.object(forKey: homePreference + ".control") as? Bool ?? true
         learningMode = LearningMode(rawValue: uiDefaults.string(forKey: modeKey) ?? "") ?? .review
         appUpdate = AppUpdateMonitor(stateDirectory: configuration.stateDirectory, defaults: uiDefaults, automaticDefault: configuration.isPortable)
         bookmarks = ProjectBookmarks(directory: configuration.stateDirectory, defaults: uiDefaults)
@@ -312,6 +322,7 @@ final class AppModel: ObservableObject {
         projectLayouts = ProjectLayouts(directory: configuration.stateDirectory, defaults: uiDefaults)
         projectWindows = ProjectWindowMemory(directory: configuration.stateDirectory, defaults: uiDefaults)
         workspacePanels = WorkspacePanels(stateDirectory: configuration.stateDirectory, defaults: uiDefaults)
+        externalAgents = ExternalAgents(configuration: configuration, defaults: uiDefaults)
         apiConnections = ModelAPIConnections(stateDirectory: configuration.stateDirectory, defaults: uiDefaults)
         workspaceServices = WorkspaceServices(configuration: configuration, defaults: uiDefaults)
         messengers = MessengerConnections(profile: configuration.stateDirectory, temporary: configuration.isGuest)
@@ -326,6 +337,7 @@ final class AppModel: ObservableObject {
         attachmentLibrary = library
         AttachmentThumbnails.library = library.folder
         sidebarProjectOrder = SidebarProjectOrder(stateDirectory: configuration.stateDirectory, defaults: uiDefaults)
+        automations = AutomationCenter(configuration, vault: automationVault)
         serviceClient = BridgeClient(configuration: configuration)
         codexAccounts = CodexAccounts(configuration: configuration, defaults: uiDefaults, mainClient: serviceClient)
         store = historyStore ?? ChatStore(directory: configuration.stateDirectory)
@@ -402,7 +414,7 @@ final class AppModel: ObservableObject {
         let query = conversationSearch.trimmingCharacters(in: .whitespacesAndNewlines)
         return listedConversations.filter { chat in
             // An unused "New chat" is listed only while it is open; it reappears once it is used.
-            chat.archived == showArchived && (chat.id == selectedID || !chat.isUntouched)
+            chat.id != homeChatID && chat.archived == showArchived && (chat.id == selectedID || !chat.isUntouched)
                 && (query.isEmpty || chat.title.localizedCaseInsensitiveContains(query)
                 || chat.messages.contains { $0.searchableText.localizedCaseInsensitiveContains(query) })
         }.sorted { $0.updatedAt == $1.updatedAt ? $0.id.uuidString < $1.id.uuidString : $0.updatedAt > $1.updatedAt }
@@ -422,7 +434,7 @@ final class AppModel: ObservableObject {
         var params: [String: JSONValue] = [
             "text": .string(context.draft), "conversation_id": .string(conversation.id.uuidString),
             "provider": .string(conversation.provider), "model": .string(conversation.model),
-            "reasoning_effort": .string(["codex", "claude"].contains(conversation.provider) ? conversation.reasoningEffort : ""),
+            "reasoning_effort": .string(["codex", "claude", "acp"].contains(conversation.provider) ? conversation.reasoningEffort : ""),
             "history": .array(conversation.history), "files": .array(conversation.pendingFiles),
             "images": .array(conversation.pendingImages),
             "pdfs": .array(conversation.pendingPDFs),
@@ -438,6 +450,11 @@ final class AppModel: ObservableObject {
             "cloud_consent": .bool(cloudConsent), "access_mode": .string(accessMode(conversation))
         ]
         if let path = conversation.workspacePath { params["workspace_root"] = .string(path) }
+        if homeControlsAvailable(conversation) && !context.draft.hasPrefix("/") {
+            params["pm_control"] = .bool(true)
+            params["workspace_tools_version"] = .number(1)
+            if conversation.provider == "api" { params["api_workspace_tools"] = .bool(apiWorkspaceToolsAllowed(conversation)) }
+        }
         if let pendingSkillTask = preparedSkillTasks[id] { params["skill_task"] = pendingSkillTask.selection }
         if context.fullAccess, let grant = agentGrants[conversation.id] {
             params["access_token"] = .string(grant.token)
@@ -687,7 +704,7 @@ final class AppModel: ObservableObject {
     }
     var providerLabel: String {
         if selected?.provider == "detached" { return L10n.pick("Выберите модель", "Choose a model") }
-        switch selected?.provider { case "claude": return "Claude"; case "api": return L10n.text("Модель через API"); case "codex": return L10n.text("Codex · облако"); case "mock": return L10n.text("Mock · локальный тест"); default: return L10n.text("Ollama · локально") }
+        switch selected?.provider { case "acp": return externalAgents.find(selected?.acpConnectionID)?.name ?? "ACP"; case "claude": return "Claude"; case "api": return L10n.text("Модель через API"); case "codex": return L10n.text("Codex · облако"); case "mock": return L10n.text("Mock · локальный тест"); default: return L10n.text("Ollama · локально") }
     }
     var computerUseAvailable: Bool { bootstrap["agent"]["computer_use"]["available"].flag }
     var computerUseVersion: String { bootstrap["agent"]["computer_use"]["version"].text }
@@ -821,6 +838,7 @@ final class AppModel: ObservableObject {
             return
         }
         showFirstLaunch = FirstLaunch.shouldPresent(serviceClient.configuration)
+        Task { [weak self] in if let self { await self.automations.start(self) } }
         do {
             bootstrap = try await serviceClient.request("bootstrap"); status = "Готов"
             await refreshWorkSessions()
@@ -864,6 +882,11 @@ final class AppModel: ObservableObject {
 
     func bindWorkspace(_ path: String) async {
         guard !busy, !loadingWorkspace, let original = selected, !original.archived else { return }
+        if original.id == homeChatID {
+            newConversation()
+            if selectedID != original.id { await bindWorkspace(path) }
+            return
+        }
         let id = original.id
         loadingWorkspace = true; workspaceError = nil
         defer { loadingWorkspace = false }
@@ -1168,6 +1191,7 @@ final class AppModel: ObservableObject {
         let destination: String
         switch selected.provider {
         case "codex": destination = "OpenAI · Codex"
+        case "acp": destination = "ACP · " + (externalAgents.find(selected.acpConnectionID)?.name ?? "CLI")
         case "claude": destination = "Anthropic · Claude"
         case "api":
             guard let connection = apiConnections.items.first(where: { $0.id == selected.apiConnectionID }) else {
@@ -1288,7 +1312,7 @@ final class AppModel: ObservableObject {
     func resetWorkspaceView() { workspaceStatus = .null; filePreview = .null; workspaceError = nil }
 
     func showLibrary(_ collection: LibraryCollection) async {
-        guard !busy else { return }
+        guard !operationBusy else { return }
         section = collection.section
         libraryQuery = ""; libraryFilter = .current
         libraryPage = nil
@@ -1296,7 +1320,7 @@ final class AppModel: ObservableObject {
     }
 
     func loadLibraryPage(offset: Int = 0) async {
-        guard !busy, let collection = section.libraryCollection else { return }
+        guard !operationBusy, let collection = section.libraryCollection else { return }
         let request = UUID()
         libraryRequest = request; libraryDetailRequest = UUID()
         loadingLibrary = true; loadingLibraryDetail = false
@@ -1318,7 +1342,7 @@ final class AppModel: ObservableObject {
     }
 
     func inspectLibrary(_ item: LibraryItem) async {
-        guard !busy, let collection = section.libraryCollection,
+        guard !operationBusy, let collection = section.libraryCollection,
               libraryPage?.collection == collection, libraryPage?.items.contains(item) == true else { return }
         let request = UUID()
         libraryDetailRequest = request
@@ -1510,15 +1534,17 @@ final class AppModel: ObservableObject {
 
     private func localKnowledgeResult(capability: String, method: String, legacyMethod: String,
                                       params: [String: JSONValue]) async throws -> JSONValue {
+        // Read-only library views can coexist with a running dialogue, including Home.
+        let reader = serviceClient
         do {
-            let envelope = try await client.request(method, params)
+            let envelope = try await reader.request(method, params)
             return try LocalKnowledgeEnvelope.structured(envelope, capability: capability)
         } catch {
             // A newer app bundle can still open against an older bridge during
             // a rolling local rebuild. Only method absence gets the old direct
             // read path; malformed envelopes and store errors remain visible.
             guard error.localizedDescription.contains("Unknown native bridge method") else { throw error }
-            return try await client.request(legacyMethod, params)
+            return try await reader.request(legacyMethod, params)
         }
     }
 

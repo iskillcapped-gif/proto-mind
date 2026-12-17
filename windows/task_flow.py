@@ -63,6 +63,9 @@ class TaskFlow:
             chat.workspace,
             self.mode(chat),
             encode(api),
+            encode(self.store.get("acp_connections", {}).get(chat.model.connection, {}))
+            if chat.model.provider == "acp" else "",
+            self.store.get("home.control", True) if chat.id == self.store.home_id() else False,
             self.store.get("consent", False),
         )
 

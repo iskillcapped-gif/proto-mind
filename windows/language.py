@@ -20,6 +20,7 @@ def provider_name(key):
         "claude": "Claude",
         "ollama": "Ollama",
         "api": "API",
+        "acp": "ACP",
         "mock": t("Demo", "Демо"),
     }.get(key, key)
 

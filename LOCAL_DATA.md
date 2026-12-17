@@ -1,9 +1,25 @@
-# Downloads and local data in Proto-Mind 0.84.0
+# Downloads and local data in Proto-Mind
 
 On Mac, open **Settings → Data and backups**. On Windows, open
 **Settings → Privacy → Data center**. The space estimate covers local PM
 stores. Its categories vary by platform. macOS manages WebKit's storage
 separately, so the Mac total excludes website storage.
+
+## Automations and external agents in development builds from 0.85.0
+
+Schedules, their local run history and IMAP app passwords have a separate
+encrypted store on this device. Mac uses AES-GCM with a dedicated Keychain key.
+Windows uses per-user DPAPI. Deleting a schedule removes its stored mail
+credential. Files created by a report and results you sent to chats remain
+where you put them. A cloud model can receive selected source data and a short
+prior result. Conversation exports contain the conversation itself, including
+anything you chose to share there.
+
+The home chat is a conversation. With controls enabled its chosen model can
+request other chat results and reports. Use **…** in its header to review
+control. External agents use separate local programs. Removing a connection
+from PM does not sign you out of those programs or erase their files.
+[Workflow and access guide](AUTOMATIONS.md)
 
 ## Video in a message
 

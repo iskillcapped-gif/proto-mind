@@ -17,6 +17,8 @@ from shiboken6 import isValid
 from proto_mind.native_mcp import MCPSession
 from proto_mind.native_workspace_tools import (
     CATALOG,
+    HOME_BASE,
+    HOME_CATALOG,
     CLIP_FRAME,
     COMPUTER_CATALOG,
     RECORD_REPLAY,
@@ -158,6 +160,12 @@ class Invocation:
             and self.host.tasks.running.get(self.key) is self.run
             and not self.run.stopping
             and not self.run.done
+            and (not self.run.control or self.host.store.home_id() == self.key
+                 and self.host.store.get("home.control", True) is True
+                 and self.host.store.get("consent", False) is True
+                 and self.host.store.chat(self.key).model == self.chat.model
+                 and self.host.store.chat(self.key).full == self.chat.full
+                 and self.host.tasks.flow.scope(self.host.store.chat(self.key)) == self.run.scope)
             and self.run.turn == self.event["request_id"]
             and self.key == self.event["conversation_id"]
             and time.time() < self.event["expires_at"]
@@ -240,6 +248,7 @@ class Invocation:
         if chat.archived or (
             not chat.has_messages
             and key not in self.router.children(self.run)
+            and not (self.run.control and (key == self.key or key in self.host.store.get("home.threads", [])))
             and key != self.key
             and not chat.draft
             and not chat.attachments
@@ -315,16 +324,22 @@ class Workspace(QObject):
 
     def route(self, c):
         name = c.event["name"]
-        args = validate_arguments(name, c.event["arguments"], CATALOGUE)
+        catalog = CATALOGUE
+        if c.run.control:
+            catalog = HOME_CATALOG if c.run.restricted else {**CATALOGUE, **HOME_CATALOG}
+        args = validate_arguments(name, c.event["arguments"], catalog)
         chat = c.chat
         if not (
-            chat.full
+            c.run.control or chat.full
             or chat.model.provider == "api"
             and self.store.get("api_connections", {}).get(chat.model.connection, {}).get("tools")
         ):
             raise ValueError("This conversation does not allow workspace tools.")
         if not self.store.get("consent", False):
             raise ValueError("Cloud processing is off.")
+        if c.run.control and name in HOME_CATALOG and name not in HOME_BASE:
+            from windows.home import handle
+            return handle(self, c, name, args)
         if name == "pm_list_projects":
             return dict(projects=[dict(path=r["path"], name=r["title"]) for r in self.store.projects()][:200])
         if name == "pm_list_tasks":
@@ -487,7 +502,7 @@ class Workspace(QObject):
 
         preview(self.host, c.key, full, received, pages=[number] if number else None)
 
-    def create(self, c, args, isolated):
+    def create(self, c, args, isolated, model=None):
         title = args["title"].strip()
         if not title or len(title) > 160:
             raise ValueError("Use a short title.")
@@ -498,9 +513,13 @@ class Workspace(QObject):
         def add(project, extra=None):
             if len(children) >= 4:
                 raise ValueError("Subtask limit reached.")
-            key = self.store.create(project, c.chat.model)
+            key = self.store.create(project, model or c.chat.model, title=title if c.run.control else "")
             children[key] = bool(project == c.chat.project or isolated)
-            self.store.update(key, title=title)
+            if c.run.control:
+                from windows.home import remember_child
+                remember_child(self.store, key)
+            else:
+                self.store.update(key, title=title)
             self.host.refresh_nav()
             return {**task_info(self.store, self.tasks, key), **(extra or {})}
 
@@ -536,7 +555,7 @@ class Workspace(QObject):
             return task_info(self.store, self.tasks, key)
         if name == "pm_task_status":
             return task_info(self.store, self.tasks, key)
-        if key == c.key or key in c.run.ancestors:
+        if key == c.key or key in c.run.ancestors or key == self.store.home_id():
             raise ValueError("Recursive delegation and waiting on a parent are not allowed.")
         if name == "pm_wait_task":
             return c.wait_for(lambda: (key not in self.tasks.running, task_info(self.store, self.tasks, key)))
@@ -544,6 +563,7 @@ class Workspace(QObject):
         if not message or message.startswith("/"):
             raise ValueError("Send a regular task message.")
         expected = self.tasks.running.get(key)
+        binding = self.tasks.flow.scope(dest)
         delegated = (
             not expected
             and not dest.full
@@ -555,7 +575,8 @@ class Workspace(QObject):
         access = bool(delegated or dest.full)
 
         def send():
-            if self.tasks.running.get(key) is not expected or self.store.chat(key) != dest:
+            if (self.tasks.running.get(key) is not expected or self.store.chat(key) != dest
+                    or self.tasks.flow.scope(dest) != binding):
                 raise ValueError("The target changed. Review its state before continuing.")
             if expected:
                 if dest.model.provider == "codex":
@@ -575,6 +596,15 @@ class Workspace(QObject):
         description = (
             provider_name(dest.model.provider) + "  ·  " + (dest.model.model or t("Default", "По умолчанию"))
         )
+        if dest.model.provider == "acp":
+            label = self.store.get("acp_connections", {}).get(dest.model.connection, {}).get("name", "")
+            description += " · " + label + t(" · External app with its own permissions and billing",
+                                              " · Внешняя программа со своим доступом и тарифом")
+        elif dest.model.provider == "api":
+            api = self.store.get("api_connections", {}).get(dest.model.connection, {})
+            description += " · " + api.get("name", "") + t(" · Charges may apply", " · Возможна оплата")
+            if api.get("tools"):
+                description += t(" · PM tools", " · Инструменты ПМ")
         if access:
             description += t("  ·  Full PC access", "  ·  Полный доступ")
         description += "\n" + (dest.workspace or "") + "\n\n" + dest.title + "\n\n" + message

@@ -130,10 +130,19 @@ struct CoreQuestionBadge: View {
 
 struct CoreResponseBadge: View {
     @ObservedObject var app: AppModel
+    @ObservedObject private var center: AutomationCenter
+    init(app: AppModel) { self.app = app; self.center = app.automations }
     var body: some View {
         let unread = app.unreadConversations
-        if !unread.isEmpty {
+        let count = unread.count + center.unread
+        if count > 0 {
             Menu {
+                if center.unread > 0 {
+                    Button {
+                        app.desktop.revealWorkspace()
+                        app.openAutomations(focus: center.jobs.first(where: { $0["unread"].flag })?["id"].text ?? "")
+                    } label: { Label(AutomationCopy.title + " · " + String(center.unread), systemImage: "clock.badge.checkmark") }
+                }
                 ForEach(unread) { conversation in
                     if let entry = app.responseAttention.entry(for: conversation) {
                         Button { app.openUnreadResponse(conversation) } label: {
@@ -145,7 +154,7 @@ struct CoreResponseBadge: View {
             } label: { Image(systemName: "circle.fill").opacity(0) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 30, height: 30)
                 .overlay {
-                    Text(unread.count > 99 ? "99+" : String(unread.count))
+                    Text(count > 99 ? "99+" : String(count))
                         .font(.system(size: 10, weight: .semibold, design: .rounded)).foregroundStyle(.white)
                         .padding(.horizontal, 5).frame(minWidth: 20, minHeight: 20)
                         .background(unread.contains { app.responseAttention.entry(for: $0)?.needsAttention == true } ? Color.orange : .teal, in: Capsule())
@@ -154,7 +163,7 @@ struct CoreResponseBadge: View {
                 }
                 .help(L10n.pick("Непрочитанные результаты", "Unread results"))
                 .accessibilityLabel(L10n.pick("Непрочитанные результаты", "Unread results"))
-                .accessibilityValue(String(unread.count))
+                .accessibilityValue(String(count))
         }
     }
 }

@@ -180,6 +180,9 @@ struct NativeSettingsView: View {
                 Picker(L10n.text("Источник модели"), selection: Binding(get: { provider }, set: context.setProvider)) {
                     Text(L10n.text("ChatGPT · по подписке")).tag("codex")
                     Text("Claude · Claude Code").tag("claude")
+                    if !model.serviceClient.configuration.isGuest {
+                        Text(ConnectionKind.acp.title).tag("acp")
+                    }
                     Text(L10n.text("Ollama · на этом Mac")).tag("ollama")
                     Text(L10n.text("Модель через API")).tag("api")
                     Text(L10n.text("Тестовый режим · без модели")).tag("mock")
@@ -187,6 +190,8 @@ struct NativeSettingsView: View {
                 switch provider {
                 case "api":
                     APIConnectionPicker(app: model, connections: model.apiConnections, conversationID: context.id)
+                case "acp":
+                    ExternalAgentPicker(app: model, connections: model.externalAgents, id: context.id)
                 case "claude":
                     ClaudeModelControls(app: model, conversationID: context.id)
                 case "ollama":
@@ -239,6 +244,8 @@ struct NativeSettingsView: View {
                     Toggle(L10n.text("Разрешить облачную обработку"), isOn: $model.cloudConsent).disabled(model.globalBusy)
                 } header: { Text(L10n.pick("Доступ", "Access")) }
                 connectionLink(.claude)
+            case "acp":
+                connectionLink(.acp)
             case "ollama":
                 Section {
                     SettingsRow(title: L10n.pick("Ollama на этом Mac", "Ollama on this Mac"), symbol: "desktopcomputer") {

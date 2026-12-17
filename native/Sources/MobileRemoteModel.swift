@@ -234,7 +234,7 @@ final class MobileRemoteModel: ObservableObject {
                 guard !app.conversations.contains(where: { $0.id == command.id }), state.allowed.count < 500 else { throw MobileHTTPFailure(status: 409, code: "task_unavailable") }
                 var created = Conversation(); created.id = command.id; created.title = command.text
                 created.workspacePath = chat.workspacePath; created.provider = chat.provider; created.model = chat.model
-                created.reasoningEffort = chat.reasoningEffort; created.codexAccountID = chat.codexAccountID; created.apiConnectionID = chat.apiConnectionID
+                created.reasoningEffort = chat.reasoningEffort; created.codexAccountID = chat.codexAccountID; created.apiConnectionID = chat.apiConnectionID; created.acpConnectionID = chat.acpConnectionID
                 created.autoSkillsEnabled = chat.autoSkillsEnabled; created.autoProjectRecallEnabled = chat.autoProjectRecallEnabled
                 created.memorySuggestionsEnabled = chat.memorySuggestionsEnabled
                 try change { $0.allowed.append(created.id) }

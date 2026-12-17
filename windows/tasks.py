@@ -40,6 +40,7 @@ class Execution:
     unsaved: tuple | None = None
     log: list = field(default_factory=list)
     update_positions: dict = field(default_factory=dict)
+    handled_tools: set = field(default_factory=set, repr=False)
     ancestors: tuple = ()
     pane: int = 0
     media: dict | None = None
@@ -49,6 +50,8 @@ class Execution:
     prompt: str = ""
     selected: dict = field(default_factory=dict)
     screen: bool = False
+    control: bool = False
+    restricted: bool = False
     preview: Observation | None = field(default=None, repr=False)
     flow: dict = field(default_factory=dict, repr=False)
     scope: tuple = ()
@@ -146,6 +149,9 @@ class Tasks(QObject):
         self.renewals = Renewals(self)
         self.visible = lambda key: False
         self.last_usage = {}
+        # Only already fetched choices. Opening the home panel must never launch a CLI.
+        self.catalogs = {}
+        self._catalog_version = {}
         self.dirty = set()
         self.pulse = QTimer(self, interval=60)
         self.pulse.timeout.connect(self.flush)
@@ -193,9 +199,30 @@ class Tasks(QObject):
                 pipe.progress.connect(lambda e, key=owner: self._event(key, e))
         return pipe
 
+    def forget_models(self, provider, account):
+        self.catalogs.pop((provider, account), None)
+        self._catalog_version.pop((provider, account), None)
+
     def service(self, method, params, callback, *, account=""):
+        provider = {"models": "codex", "claude_metadata": "claude", "ollama_status": "ollama"}.get(method)
+        ready = callback
+        if provider:
+            key = (provider, account if provider == "codex" else "")
+            version = self._catalog_version[key] = object()
+
+            def remember(data, error):
+                if self._catalog_version.get(key) is version:
+                    valid = isinstance(data, dict) and not error and data.get("connected") is not False
+                    rows = data.get("models") if valid else []
+                    names = (x.get("id") if isinstance(x, dict) else x for x in (rows if isinstance(rows, list) else ()))
+                    self.catalogs[key] = tuple(dict.fromkeys(
+                        x for x in names if isinstance(x, str) and 0 < len(x) <= 160 and x.isprintable() and "@" not in x
+                    ))[:24]
+                callback(data, error)
+
+            ready = remember
         try:
-            return self._bridge(account, account, True).request(method, params, callback)
+            return self._bridge(account, account, True).request(method, params, ready)
         except (OSError, RuntimeError, ValueError) as exc:
             callback(None, {"message": str(exc)})
 
@@ -241,6 +268,9 @@ class Tasks(QObject):
             params["confirmed_text"] = text
         if criteria:
             params["criteria"] = criteria
+        if ms.provider == "acp" and is_cloud:
+            from windows.external_agents import approved
+            params["acp_program"] = approved(self, ms.connection)
         if ms.provider == "api" and is_cloud:
             connection = self.store.get("api_connections", {}).get(ms.connection)
             if not connection:
@@ -251,7 +281,7 @@ class Tasks(QObject):
                 key=self.vault.read("api." + ms.connection),
             )
             params["api_workspace_tools"] = bool(connection.get("tools"))
-        if ms.provider in ("codex", "claude", "api", "ollama") and not text.startswith("/"):
+        if ms.provider in ("codex", "claude", "api", "ollama", "acp") and not text.startswith("/"):
             mode = self.store.get("learning_mode", "review")
             params.update(
                 learning_mode=mode,
@@ -377,6 +407,12 @@ class Tasks(QObject):
                 raise ValueError(t("Switch to chat for media.", "Для медиа выберите режим чата."))
             params.pop("workspace_tools_version", None)
         mode = "project" if project else "full_access" if chat.full else "chat"
+        from windows.home import has_control
+        control = (has_control(self.store, chat) and not
+                   (project or chat_only or ancestors or delegated_by or text.startswith("/") or
+                    (preserve and queued is None) or self.store.get("branch." + key)))
+        if control:
+            params["pm_control"] = True
         if delegated_by and chat.model.provider == "codex":
             params["external_source"] = delegated_by
         if chat.model.provider == "claude":
@@ -413,6 +449,8 @@ class Tasks(QObject):
             project=project, scope=self.flow.scope(stored), branch=bool(branch), goal=goal, sender=delegated_by,
             media=media,
             screen=params.get("windows_screen_tools", False),
+            control=bool(control),
+            restricted=bool(control and not chat.full and not params.get("api_workspace_tools")),
             prompt=text,
             selected=specs(regular),
             video_stop=threading.Event() if videos else None,
@@ -555,11 +593,15 @@ class Tasks(QObject):
         elif name == "steering_ready" and e.get("conversation_id") == key:
             run.steering = e.get("token") or ""
         elif name == "workspace_tool":
+            call_id = e.get("call_id")
+            if not isinstance(call_id, str) or not 0 < len(call_id) <= 256 or call_id in run.handled_tools:
+                return
+            run.handled_tools.add(call_id)
             if (
                 not run.stopping
                 and e.get("conversation_id") == key
                 and e.get("expires_at", 0) > time.time()
-                and (run.chat.full or run.chat.model.provider == "api")
+                and (run.chat.full or run.chat.model.provider == "api" or run.control)
             ):
                 self.tool.emit(run, e)
             else:
@@ -698,6 +740,9 @@ class Tasks(QObject):
         if error:
             status = "unknown" if error.get("unknown") else "failed"
             text = error.get("message") or t("Check this turn.", "Проверьте этот ход.")
+            if run.chat.model.provider == "acp" and text.startswith("ACP: "):
+                from windows.external_agents import explanation
+                text = explanation(text[5:]) + t(" No automatic retry.", " Автоповтора не было.")
             if run.video_stop is not None and run.stopping and not run.sent:
                 status = "stopped"
                 text = t("Stopped before sending video.", "Остановлено до отправки видео.")

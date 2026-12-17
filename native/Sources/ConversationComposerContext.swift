@@ -35,6 +35,7 @@ struct ConversationComposerContext {
     var providerLabel: String {
         switch conversation?.provider {
         case "detached": return L10n.pick("Выберите модель", "Choose a model")
+        case "acp": return app.externalAgents.find(conversation?.acpConnectionID)?.name ?? "ACP"
         case "api": return L10n.text("Модель через API")
         case "codex": return L10n.text("Codex · облако")
         case "claude": return "Claude"
@@ -43,6 +44,11 @@ struct ConversationComposerContext {
         }
     }
     var localLabel: String {
+        if let chat = conversation, chat.provider == "acp", let item = app.externalAgents.find(chat.acpConnectionID) {
+            let name = item.models.first { $0["id"].text == chat.model }?["name"].text ?? chat.model
+            let effort = item.efforts.first { $0["id"].text == chat.reasoningEffort }?["name"].text ?? chat.reasoningEffort
+            return [item.name, name, effort].filter { !$0.isEmpty }.joined(separator: " · ")
+        }
         if conversation?.provider == "claude" { return app.claudeAccount.label(for: conversation?.model ?? "") }
         return conversation?.provider == "mock" || conversation?.model.isEmpty != false ? providerLabel : conversation!.model
     }

@@ -1,6 +1,6 @@
 # Proto-Mind for Windows
 
-**0.84.0 · Windows x64 preview** · [Первый запуск на русском](START_RU.md)
+**0.85.0 · Windows x64 preview** · [Первый запуск на русском](START_RU.md)
 
 The Windows desktop runs locally on the PC. It shares the Python engine and
 provider protocols with macOS. The Qt interface, floating cube, audio devices,
@@ -50,8 +50,8 @@ available. The preview does not grant screen access or save images in chat histo
 
 ## Install the preview
 
-Download the [Windows x64 installer](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.84.0-beta/Proto-Mind-0.84.0-Windows-x64-Setup.exe)
-and [SHA256SUMS](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.84.0-beta/SHA256SUMS).
+Download the [Windows x64 installer](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.85.0-beta/Proto-Mind-0.85.0-Windows-x64-Setup.exe)
+and [SHA256SUMS](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.85.0-beta/SHA256SUMS).
 This preview has no publisher signature. It has been tested on
 a hosted Windows Server x64 desktop. A Windows 11 PC with real audio devices
 is the recommended next testing environment. No ARM64 build has been tested.
@@ -60,7 +60,7 @@ is the recommended next testing environment. No ARM64 build has been tested.
    Compare against a checksum obtained through a trusted channel before running.
 
    ```powershell
-   $setup = 'Proto-Mind-0.84.0-Windows-x64-Setup.exe'
+   $setup = 'Proto-Mind-0.85.0-Windows-x64-Setup.exe'
    $rows = @(Get-Content -LiteralPath .\SHA256SUMS | Where-Object {
        $_ -match ('^[0-9a-f]{64}\s+\*?' + [regex]::Escape($setup) + '$')
    })
@@ -89,6 +89,20 @@ is the recommended next testing environment. No ARM64 build has been tested.
    network and file access with the Windows user's rights. The choice
    persists for that chat until revoked or the model changes. Desktop control
    has separate grants. Test only with a disposable window.
+
+## New in 0.85.0
+
+Open **Pulse** in the sidebar to name your home chat. Ask it to distribute
+work, or use the buttons to create a thread and check on existing tasks.
+Choose **Automations** to schedule a check. When available, **Keep PM in the
+system tray** leaves PM running on window close while schedules are active.
+Use **Ctrl+Q** to quit. Scheduled checks can catch up once on restart.
+
+The model settings also offer **External agent · ACP**. Use an installed
+native Windows executable with its own login. A .cmd launcher or a program
+inside WSL cannot be selected directly.
+
+[Full guide](../AUTOMATIONS.md) · [На русском](../AUTOMATIONS_RU.md)
 
 ## Work in parallel
 
@@ -123,7 +137,7 @@ is the recommended next testing environment. No ARM64 build has been tested.
   to a running Codex or Claude task that accepts steering. The active chat’s
   access and voice send policy apply. With GPT Live, ask for the task in
   your own words. Check the chat for the result.
-- In 0.84.0, drop videos on a chat or use **+ → Videos…**.
+- Drop videos on a chat or use **+ → Videos…**.
   Preview the clips, mute individual tracks and ask one question. Choose a
   Codex model with image input and, for unmuted clips, audio input. Up to six
   videos can total two hours, with a 2 GB limit per file. Check the model

@@ -56,6 +56,9 @@ final class ConversationExecution: ObservableObject {
 
     var workspaceToolCalls: Set<String> = []
     var workspaceToolsAllowed = false
+    var homeToolsActive = false
+    var homeOnly = false
+    @Published var pendingHomeAssignments: [HomeAssignment] = []
     /// Pixel-to-point mapping of this turn's latest computer-use screen capture.
     var computerCapture: ComputerCapture?
     var inputCalls: [String: Task<Void, Never>] = [:]
@@ -120,6 +123,7 @@ final class ConversationExecution: ObservableObject {
         for task in inputCalls.values { task.cancel() }
         inputCalls.removeAll()
         workspaceWorker?.shutdown(); workspaceWorker = nil; workspaceToolsAllowed = false
+        homeToolsActive = false; homeOnly = false; pendingHomeAssignments.removeAll()
         preparationID = nil; running = false; resetStream(); requestID = nil; agentItems = []
         agentReceipt = .null; workLog = .null; startedAt = nil
         autoSkillsReport = nil; sourceMessageID = nil; computerCapture = nil; needsFreshCapture = false
@@ -191,6 +195,7 @@ extension AppModel {
         projectWindows.stop(self)
         idleConnectionSweep?.cancel()
         limitContinuations.cancelAll()
+        automations.shutdown()
         appUpdate.stop()
         responseReader.stop()
         closeClaudeAuthentication()

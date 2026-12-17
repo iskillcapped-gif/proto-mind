@@ -7,7 +7,7 @@ import ssl
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from proto_mind.native_workspace_tools import TOOLS, GUIDANCE, validate_arguments
+from proto_mind.native_workspace_tools import CATALOG, TOOLS, GUIDANCE, validate_arguments
 from proto_mind.native_progress import WorkLog
 
 
@@ -18,18 +18,20 @@ def run_api_tools(transport, model, instructions, history, prompt, on_delta):
     seen = set()
     progress = WorkLog(transport.on_progress, "chat")
     outcome = "failed"
+    channel = transport.workspace_tools
+    guidance = "" if getattr(channel, "control", False) else GUIDANCE
     definitions = [{'type': 'function', 'name': row['name'], 'description': row['description'],
-                    'parameters': row['inputSchema'], 'strict': True} for row in TOOLS]
+                    'parameters': row['inputSchema'], 'strict': True} for row in getattr(channel, "definitions", TOOLS)]
     try:
         while not transport.cancelled.is_set():
             if len(json.dumps(conversation, ensure_ascii=False).encode()) > 4_000_000:
                 raise RuntimeError('API tool context is full. Review the saved work before continuing in a new turn.')
             payload = {'model': model, 'stream': True, 'parallel_tool_calls': False}
             if responses:
-                payload.update(instructions=instructions + GUIDANCE, input=conversation, tools=definitions,
+                payload.update(instructions=instructions + guidance, input=conversation, tools=definitions,
                                store=False, include=['reasoning.encrypted_content'])
             else:
-                payload.update(messages=[{'role':'system','content':instructions + GUIDANCE}, *conversation],
+                payload.update(messages=[{'role':'system','content':instructions + guidance}, *conversation],
                                tools=[{'type':'function','function':{k:v for k,v in row.items() if k!='type'}} for row in definitions])
             text, output, calls = exchange(transport, payload, responses, on_delta)
             if not calls:
@@ -50,7 +52,7 @@ def run_api_tools(transport, model, instructions, history, prompt, on_delta):
                 try:
                     if not isinstance(raw,str) or len(raw)>32_000: raise ValueError('Invalid tool arguments.')
                     args = json.loads(raw)
-                    validate_arguments(name,args)
+                    validate_arguments(name, args, getattr(channel, "catalog", CATALOG))
                     row = {'id': str(uuid4()), 'kind': 'dynamicToolCall', 'tool': name, 'status': 'inProgress'}
                     # Persist only the catalog name and lifecycle. Arguments, credentials,
                     # returned page text and document contents never enter the tool journal.

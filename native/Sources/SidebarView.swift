@@ -58,6 +58,9 @@ struct SidebarView: View {
                     }.font(Self.rowFont.weight(.medium)).padding(Self.rowPadding)
                         .frame(minHeight: 34).background(PanelDesign.tint.opacity(0.105), in: RoundedRectangle(cornerRadius: 9))
                 }.buttonStyle(.nativeHover).disabled(presentationLocked || !model.canNavigateConversations).padding(.horizontal, 12).padding(.bottom, 5)
+                HomeSidebarButton(app: model)
+                    .disabled(presentationLocked || !model.canNavigateConversations)
+                    .padding(.horizontal, 12).padding(.bottom, 3)
                 if searchVisible || !model.conversationSearch.isEmpty { HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField(L10n.text("Поиск диалогов"), text: $model.conversationSearch).textFieldStyle(.plain).focused($searchFocused)
@@ -76,6 +79,13 @@ struct SidebarView: View {
                             Label(L10n.text("История диалогов"), systemImage: "clock.arrow.circlepath").font(Self.rowFont)
                                 .frame(maxWidth: .infinity, alignment: .leading).padding(Self.rowPadding)
                         }.buttonStyle(.nativeHover).help(L10n.text("Найти прошлую работу и продолжить"))
+                        Button { model.openAutomations() } label: {
+                            HStack {
+                                Label(AutomationCopy.title, systemImage: "clock.badge.checkmark")
+                                Spacer()
+                                AutomationCount(center: model.automations)
+                            }.font(Self.rowFont).padding(Self.rowPadding)
+                        }.buttonStyle(.nativeHover).help(L10n.pick("Расписания и журнал проверок", "Schedules and run history"))
                         navigation(L10n.text("Файлы проекта"), icon: "folder", section: .workspace)
                         Button { navigate { model.workspacePanel.showBrowser() } } label: {
                             Label(L10n.text("Браузер"), systemImage: "globe").font(Self.rowFont)

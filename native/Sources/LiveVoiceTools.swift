@@ -30,6 +30,15 @@ extension AppModel {
         try PrivateStateAccess.requireAvailable(serviceClient.configuration.stateDirectory)
         let args = call.arguments
         switch call.name {
+        case "draft_automation":
+            let text = args["text"].text
+            guard (1...4000).contains(text.trimmingCharacters(in: .whitespacesAndNewlines).count),
+                  automations.editor == nil, automations.blocked.isEmpty else { throw AutomationError("busy") }
+            let shown = await automations.propose(text, in: selected, app: self,
+                surface: presentations.currentDestination, voice: true, force: true,
+                authorized: { session == self.liveVoice.generation })
+            guard session == liveVoice.generation, shown, automations.editor != nil else { throw AutomationError("invalid") }
+            return .object(["status": .string("draft_open"), "enabled": .bool(false)])
         case "list_projects":
             return .object(["status": .string("ok"), "projects": .array(liveVoiceProjects.map {
                 .object(["name": .string(URL(fileURLWithPath: $0).lastPathComponent), "path": .string($0)])
@@ -66,7 +75,7 @@ extension AppModel {
             conversation.provider = selected?.provider ?? "codex"; conversation.model = selected?.model ?? ""
             conversation.reasoningEffort = selected?.reasoningEffort ?? ""
             conversation.codexAccountID = selected?.codexAccountID
-            conversation.apiConnectionID = selected?.apiConnectionID
+            conversation.apiConnectionID = selected?.apiConnectionID; conversation.acpConnectionID = selected?.acpConnectionID
             conversations.insert(conversation, at: 0)
             guard persist() else { conversations.removeAll { $0.id == conversation.id }; throw NativeError.message(L10n.text("Не удалось сохранить новый диалог.")) }
             select(conversation.id)
@@ -81,6 +90,12 @@ extension AppModel {
             return .object(["status": .string("cancellation_requested"), "notice": notice, "conversation_id": .string(id.uuidString)])
         case "send_task_message":
             let id = try voiceConversationID(args)
+            if !isRunning(id), await automations.propose(args["text"].text, in: conversations.first { $0.id == id },
+                    app: self, surface: presentations.currentDestination, voice: true,
+                    authorized: { session == self.liveVoice.generation }) {
+                return .object(["status": .string(automations.editor != nil ? "draft_open" : "needs_attention"), "enabled": .bool(false)])
+            }
+            guard session == liveVoice.generation else { throw CancellationError() }
             return try await sendLiveVoiceTaskMessage(args["text"].text, id: id, session: session)
         case "list_browser_pages":
             return .object(["pages": .array(browserPages.map { item in
@@ -169,7 +184,7 @@ extension AppModel {
                     finished?(.object(["status": .string("needs_attention"), "answer": .string("")]))
                 }
             }
-            return .object(["status": .string("preparing"), "conversation_id": .string(id.uuidString)])
+            return .object(["status": .string("preparing"), "conversation_id": .string(id.uuidString), "completed": .bool(false)])
         } catch { state.finishPreparation(launch); throw error }
     }
 

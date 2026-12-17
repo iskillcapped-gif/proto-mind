@@ -98,14 +98,24 @@ def instruction_contract_hash(mode: str, developer_instructions: str) -> str:
     return hashlib.sha256(material).hexdigest()
 
 
-def current_instruction_contracts(*, workspace_tools: bool = False) -> dict[str, str]:
+def home_instructions(mode: str) -> str:
+    from proto_mind.native_agent import AGENT_INSTRUCTIONS
+    from proto_mind.native_workspace_tools import GUIDANCE, HOME_ONLY, HOME_GUIDANCE
+    if mode == "full_access":
+        return AGENT_INSTRUCTIONS + GUIDANCE + HOME_GUIDANCE
+    if mode != "chat":
+        raise ValueError("Coordinator is unavailable in a project session.")
+    return HOME_ONLY
+
+
+def current_instruction_contracts(*, workspace_tools: bool = False, control: bool = False) -> dict[str, str]:
     from proto_mind.native_agent import AGENT_INSTRUCTIONS
     from proto_mind.native_workspace_tools import GUIDANCE
 
     return {
-        "chat": instruction_contract_hash("chat", CHAT_DEVELOPER_INSTRUCTIONS),
+        "chat": instruction_contract_hash("chat", home_instructions("chat") if control else CHAT_DEVELOPER_INSTRUCTIONS),
         "project": instruction_contract_hash("project", PROJECT_INSTRUCTIONS),
-        "full_access": instruction_contract_hash("full_access", AGENT_INSTRUCTIONS + (GUIDANCE if workspace_tools else "")),
+        "full_access": instruction_contract_hash("full_access", home_instructions("full_access") if control else AGENT_INSTRUCTIONS + (GUIDANCE if workspace_tools else "")),
     }
 
 
@@ -450,7 +460,7 @@ class CodexRPC:
         self.reader.start()
         try:
             self.request("initialize", {"clientInfo": {
-                "name": "proto_mind_native", "title": "Proto-Mind Native", "version": "0.84.0",
+                "name": "proto_mind_native", "title": "Proto-Mind Native", "version": "0.85.0",
             }, "capabilities": {"experimentalApi": True}})
             self.notify("initialized", {})
             if sys.platform == "win32" and (project or review):
@@ -711,11 +721,11 @@ class CodexSubscription:
             self.on_main_turn(value, self.rpc)
         self.active_turn = value
 
-    def thread_status(self, conversation: object, workspace: object, *, mode: str | None = None, workspace_tools: bool = False) -> dict:
+    def thread_status(self, conversation: object, workspace: object, *, mode: str | None = None, workspace_tools: bool = False, control: bool = False) -> dict:
         try:
             return self.threads.status(
                 conversation, workspace, mode=mode,
-                instruction_contracts=current_instruction_contracts(workspace_tools=workspace_tools),
+                instruction_contracts=current_instruction_contracts(workspace_tools=workspace_tools, control=control),
             )
         except CodexThreadStoreError as exc:
             raise CodexConnectionError(str(exc)) from None
@@ -767,9 +777,14 @@ class CodexSubscription:
     def _provider_thread(self, rpc: CodexRPC, *, conversation: str, logical_workspace: dict | None,
                          runtime_workspace: Path, model: str, instructions: str,
                          developer_instructions: str, mode: str) -> tuple[str, bool]:
-        if mode == "full_access" and self.workspace_tools is not None:
+        control = getattr(self.workspace_tools, "control", False)
+        enabled = self.workspace_tools is not None and (mode == "full_access" or control)
+        if enabled:
             from proto_mind.native_workspace_tools import GUIDANCE
-            developer_instructions += GUIDANCE
+            if control:
+                developer_instructions = home_instructions(mode)
+            else:
+                developer_instructions += GUIDANCE
             if os.name == "nt":
                 # Tools live with the server thread. An old thread cannot be
                 # resumed under a different set of optional desktop tools.
@@ -788,9 +803,9 @@ class CodexSubscription:
         if mode == "project":
             common.update(sandbox="workspace-write", approvalPolicy="on-request", approvalsReviewer="user")
         start = {**common, "ephemeral": False}
-        if mode == "full_access" and self.workspace_tools is not None:
+        if enabled:
             from proto_mind.native_workspace_tools import TOOLS
-            start["dynamicTools"] = TOOLS + getattr(self.workspace_tools, "media_tools", [])
+            start["dynamicTools"] = getattr(self.workspace_tools, "definitions", TOOLS) + getattr(self.workspace_tools, "media_tools", [])
             if os.name == "nt":
                 start["dynamicTools"] += getattr(self.workspace_tools, "windows_tools", [])
         if self.controls and self.controls.expected_owner is not None and self.account_key != self.controls.expected_owner:
@@ -863,12 +878,12 @@ class CodexSubscription:
     def answer(self, prompt: str, instructions: str, model: str, on_delta: Callable[[str], None],
                *, conversation: str, logical_workspace: dict | None, history: list[dict] | None = None,
                on_progress=None, reasoning_effort: str = "", images: list[SelectedImage] | None = None,
-               media: ShowMe | ChatVideos | None = None) -> str:
+               media: ShowMe | ChatVideos | None = None, automation_owner: str | None = None) -> str:
         progress = WorkLog(on_progress, "chat")
         status = "failed"
         try:
             answer = self._chat_answer(prompt, instructions, model, on_delta, progress, reasoning_effort, images or [],
-                                       conversation, logical_workspace, history or [], media)
+                                       conversation, logical_workspace, history or [], media, automation_owner)
             status = "completed"
             return answer
         except TurnCancelled:
@@ -1036,7 +1051,7 @@ class CodexSubscription:
 
     def _chat_answer(self, prompt: str, instructions: str, model: str, on_delta, progress: WorkLog, reasoning_effort: str,
                      images: list[SelectedImage], conversation: str, logical_workspace: dict | None,
-                     history: list[dict], media: ShowMe | ChatVideos | None = None) -> str:
+                     history: list[dict], media: ShowMe | ChatVideos | None = None, automation_owner: str | None = None) -> str:
         if self.cancelled.is_set():
             raise TurnCancelled("Turn stopped before cloud processing.")
         if not self.account()["connected"]:
@@ -1051,12 +1066,29 @@ class CodexSubscription:
         rpc = self.connect()
         if self.cancelled.is_set():
             raise TurnCancelled("Turn stopped before cloud processing.")
-        thread_id, first_turn = self._provider_thread(
-            rpc, conversation=conversation, logical_workspace=logical_workspace,
-            runtime_workspace=self.workspace, model=model, instructions=instructions,
-            developer_instructions=CHAT_DEVELOPER_INSTRUCTIONS,
-            mode="chat",
-        )
+        channel = self.workspace_tools if getattr(self.workspace_tools, "restricted", False) else None
+        if channel is not None:
+            rpc.workspace_tools = channel
+        if automation_owner is not None:
+            if (not automation_owner or automation_owner != self.account_key or history or image_input
+                    or self.controls is not None or self.workspace_tools is not None):
+                raise CodexConnectionError("The selected account or automation scope changed.")
+            result = rpc.request("thread/start", {
+                "cwd": str(self.workspace), "model": model, "sandbox": "read-only", "approvalPolicy": "never",
+                "ephemeral": True, "baseInstructions": instructions, "allowProviderModelFallback": False,
+                "developerInstructions": CHAT_DEVELOPER_INSTRUCTIONS,
+            })
+            thread_id = self._validate_thread_policy(result, None, self.workspace, "chat")
+            if not model or result.get("model") != model:
+                raise CodexConnectionError("Codex did not confirm the scheduled model. No turn was started.")
+            first_turn = True
+        else:
+            thread_id, first_turn = self._provider_thread(
+                rpc, conversation=conversation, logical_workspace=logical_workspace,
+                runtime_workspace=self.workspace, model=model, instructions=instructions,
+                developer_instructions=CHAT_DEVELOPER_INSTRUCTIONS,
+                mode="chat",
+            )
         prompt = self._bootstrap_prompt(prompt, history, first_turn)
         if self.cancelled.is_set():
             raise TurnCancelled("Turn stopped before cloud processing.")
@@ -1080,6 +1112,10 @@ class CodexSubscription:
                     raise TurnCancelled("Turn stopped; no completed answer was sent to memory evaluation.")
                 event = rpc.next_event(timeout=0.2)
                 method, params = event.get("method", ""), event.get("params") or {}
+                if method == "proto_mind/workspace_call" and channel is not None:
+                    result = channel.codex_call(params.get("params"))
+                    rpc._send({"id": params["id"], "result": result})
+                    continue
                 if method == "proto_mind/tool_refused":
                     raise CodexConnectionError("A tool request was refused: this provider is chat-only.")
                 if params.get("threadId") != thread_id or params.get("turnId") not in {None, self.active_turn[1]}:
@@ -1088,6 +1124,14 @@ class CodexSubscription:
                     self.controls.observe(method, params)
                 if method in {"item/started", "item/completed"}:
                     item = params.get("item") or {}
+                    if (channel is not None and item.get("type") == "dynamicToolCall"
+                            and item.get("tool") in channel.catalog):
+                        progress.tool(item)
+                        continue
+                    if (channel is not None and item.get("type") == "functionCallOutput"
+                            and item.get("namespace") is None and item.get("name") in channel.catalog
+                            and channel.codex_calls.get((self.active_turn, item.get("id"))) == item.get("name")):
+                        continue
                     if self.controls and self.controls.external and item.get("type") == "functionCallOutput":
                         continue
                     if item.get("type") not in {"userMessage", "agentMessage", "reasoning", "contextCompaction"}:
@@ -1108,6 +1152,8 @@ class CodexSubscription:
             raise
         finally:
             self._set_main_turn(None)
+            if channel is not None:
+                rpc.workspace_tools = None
 
     def agent_answer(self, prompt: str, instructions: str, model: str, on_delta,
                      *, conversation: str, logical_workspace: dict | None, history: list[dict] | None = None,
@@ -1259,6 +1305,8 @@ class SubscriptionReasoner(BaseReasoner):
             developer_instructions = AGENT_INSTRUCTIONS
         else:
             developer_instructions = CHAT_DEVELOPER_INSTRUCTIONS
+        if getattr(getattr(self.subscription, "workspace_tools", None), "control", False):
+            developer_instructions = home_instructions(mode)
         self.last_instruction_receipt = build_instruction_receipt(
             provider="codex",
             mode=mode,

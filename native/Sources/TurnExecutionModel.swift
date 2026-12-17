@@ -9,7 +9,7 @@ extension AppModel {
         await submit(conversationID: conversationID, supplied: supplied)
     }
 
-    func submit(conversationID: UUID, supplied: String? = nil) async {
+    func submit(conversationID: UUID, supplied: String? = nil, detectSchedule: Bool = true) async {
         if supplied == nil { dictation.stop(for: conversationID) }
         guard let conversation = conversations.first(where: { $0.id == conversationID }) else { return }
         let videos = conversation.pendingVideos
@@ -45,6 +45,13 @@ extension AppModel {
             || conversation.provider != "codex" || branch.link.mode != accessMode(conversation)) {
             execution(for: conversationID).flow.summary = L10n.pick("Выберите исходный аккаунт, папку и режим доступа для ветки.", "Select the original account, folder and access mode to branch.")
             return
+        }
+        if detectSchedule && supplied == nil && !hasAttachments && conversation.pendingBranch == nil &&
+            AutomationCenter.mightSchedule(text) {
+            let surface = presentations.currentDestination
+            if await automations.propose(text, in: conversation, app: self, surface: surface) { return }
+            guard conversations.first(where: { $0.id == conversationID }) == conversation,
+                  !isRunning(conversationID), !operationBusy else { return }
         }
         guard beginPanelConversation(conversationID, text: text) else { return }
         let state = execution(for: conversationID)
@@ -203,7 +210,7 @@ extension AppModel {
         if !operatorInput && useDraft {
             conversations[index].pendingFiles = []; conversations[index].pendingImages = []; conversations[index].pendingPDFs = []; conversations[index].pendingVideos = []
         }
-        if conversations[index].title == "Новый диалог" {
+        if conversation.id != homeChatID && conversations[index].title == "Новый диалог" {
             conversations[index].title = String(AppModel.delegatedTaskBody(text).split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(54))
         }
         conversations[index].updatedAt = Date()
@@ -217,7 +224,13 @@ extension AppModel {
         }
         state.workspaceQuestions = conversation.workspaceQuestions
         state.workspaceCreatedTasks = []
-        state.workspaceToolCalls = []; state.workspaceToolsAllowed = !operatorInput && (grant != nil || conversation.provider == "api" && apiWorkspaceToolsAllowed(conversation))
+        let control = !operatorInput && project == nil && delegatedBy == nil && (useDraft || queued != nil)
+            && homeControlsAvailable(conversation) && cloudConsent && conversation.pendingBranch == nil
+        let broad = grant != nil || conversation.provider == "api" && apiWorkspaceToolsAllowed(conversation)
+        state.homeToolsActive = control
+        state.homeOnly = control && !broad
+        state.workspaceToolCalls = []
+        state.workspaceToolsAllowed = !operatorInput && (control || broad)
         state.workspaceToolBinding = workspaceToolBinding(conversation)
         state.resetStream(); state.agentItems = []; state.agentReceipt = .null; state.workLog = .null; state.autoSkillsReport = nil
         state.startedAt = Date()
@@ -244,10 +257,17 @@ extension AppModel {
             var params: [String: JSONValue] = [
                 "text": .string(text), "conversation_id": .string(conversationID.uuidString),
                 "provider": .string(conversation.provider), "model": .string(conversation.model),
-                "reasoning_effort": .string(["codex", "claude"].contains(conversation.provider) ? conversation.reasoningEffort : ""),
+                "reasoning_effort": .string(["codex", "claude", "acp"].contains(conversation.provider) ? conversation.reasoningEffort : ""),
                 "cloud_consent": .bool(cloudConsent), "history": .array(history),
                 "persona_enabled": .bool(usePersona),
             ]
+            if control {
+                params["pm_control"] = .bool(true)
+                params["workspace_tools_version"] = .number(1)
+            }
+            if conversation.provider == "acp" && !operatorInput {
+                params["acp_program"] = try externalAgents.approved(conversation.acpConnectionID)
+            }
             if conversation.provider == "api" && !operatorInput {
                 params["api_connection"] = try apiConnections.parameters(for: conversation)
                 if apiWorkspaceToolsAllowed(conversation) {
@@ -369,7 +389,7 @@ extension AppModel {
                 throw NativeError.message(L10n.text("Результат не подтвердил выбранные страницы PDF. Запрос не повторялся; проверьте журнал работы."))
             }
             var turnReference: JSONValue?
-            if !operatorInput && ["codex", "ollama", "api", "claude"].contains(conversation.provider) {
+            if !operatorInput && ["codex", "ollama", "api", "claude", "acp"].contains(conversation.provider) {
                 let run = try NativeWorkSession(result["work_session"])
                 guard run.id == requestedRunID?.uuidString.lowercased(), let receipt = run.turnReceipt else {
                     throw NativeError.message(L10n.text("Завершённый ответ не содержит проверяемую квитанцию связи с запуском. Запрос не повторялся."))
@@ -414,7 +434,9 @@ extension AppModel {
                 conversations[current].messages[failed].isError = true
             }
             let caution = grant == nil && project == nil && !apiWorkspaceToolsAllowed(conversation) ? "" : L10n.text("\nДействия могли уже изменить файлы. Проверьте журнал и результат перед повтором; автоматического отката нет.")
-            let failure = ChatMessage(role: "report", text: error.localizedDescription + caution, isError: true,
+            let detail = error.localizedDescription
+            let reason = conversation.provider == "acp" && detail.hasPrefix("ACP: ") ? ExternalAgents.message(String(detail.dropFirst(5))) : detail
+            let failure = ChatMessage(role: "report", text: reason + caution, isError: true,
                                agentRun: state.agentReceipt.isNull ? nil : state.agentReceipt,
                                workLog: state.workLog.isNull ? nil : state.workLog, autoSkills: state.autoSkillsReport?.value,
                                limitResetsAt: (error as? ClaudeLimitError)?.resetsAt,

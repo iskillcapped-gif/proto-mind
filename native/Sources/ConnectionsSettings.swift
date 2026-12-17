@@ -3,12 +3,13 @@ import SwiftUI
 /// A service PM connects to. Settings → Connections lists them by purpose with their state; each
 /// opens its own page.
 enum ConnectionKind: String, CaseIterable, Identifiable {
-    case claude, api, mcp, github, iphone, telegramBot, messengers
+    case claude, api, acp, mcp, github, iphone, telegramBot, messengers
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .claude: return "Claude · Claude Code"
+        case .acp: return L10n.pick("Внешние агенты · ACP", "External agents · ACP")
         case .api: return L10n.pick("Модели через API", "Models via API")
         case .mcp: return L10n.pick("MCP-сервисы", "MCP services")
         case .github: return "GitHub"
@@ -20,6 +21,7 @@ enum ConnectionKind: String, CaseIterable, Identifiable {
 
     var summary: String {
         switch self {
+        case .acp: return L10n.pick("Cursor, Hermes, Grok, Antigravity, Copilot и другие.", "Cursor, Hermes, Grok, Antigravity, Copilot and more.")
         case .claude: return L10n.pick("Подписка Claude через официальный Claude Code.", "Your Claude subscription through official Claude Code.")
         case .api: return L10n.pick("OpenAI и совместимые серверы по вашим ключам.", "OpenAI and compatible servers with your keys.")
         case .mcp: return L10n.pick("Инструменты ваших сервисов для задач PM.", "Your services' tools for PM tasks.")
@@ -32,6 +34,7 @@ enum ConnectionKind: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
+        case .acp: return "terminal"
         case .claude: return "sparkle"
         case .api: return "server.rack"
         case .mcp: return "puzzlepiece.extension.fill"
@@ -44,6 +47,7 @@ enum ConnectionKind: String, CaseIterable, Identifiable {
 
     var tint: Color {
         switch self {
+        case .acp: return .teal
         case .claude: return Color(red: 0.84, green: 0.46, blue: 0.33)
         case .api: return .indigo
         case .mcp: return .teal
@@ -69,7 +73,7 @@ enum ConnectionGroup: CaseIterable, Identifiable {
     }
     var kinds: [ConnectionKind] {
         switch self {
-        case .models: return [.claude, .api]
+        case .models: return [.claude, .acp, .api]
         case .tools: return [.mcp, .github]
         case .phone: return [.iphone, .telegramBot]
         case .chat: return [.messengers]
@@ -130,6 +134,7 @@ struct ConnectionDetailSections: View {
 
     var body: some View {
         switch kind {
+        case .acp: ExternalAgentSetup(app: app, connections: app.externalAgents)
         case .claude: ClaudeConnectionSettings(app: app)
         case .api: ModelAPIConnectionSettings(app: app, connections: app.apiConnections)
         case .mcp: WorkspaceServiceSettings(app: app, services: app.workspaceServices)
@@ -210,6 +215,7 @@ private struct ConnectionStateReader<Content: View>: View {
     var body: some View {
         switch kind {
         case .claude: ClaudeConnectionState(account: app.claudeAccount, content: content)
+        case .acp: ExternalConnectionState(connections: app.externalAgents, content: content)
         case .api: ModelsConnectionState(connections: app.apiConnections, content: content)
         case .mcp: ServicesConnectionState(services: app.workspaceServices, content: content)
         case .github: GitHubConnectionState(github: app.github, content: content)
@@ -238,6 +244,16 @@ private struct ClaudeConnectionState<Content: View>: View {
             content(ConnectionState(text: account.refreshing ? L10n.pick("Проверяем…", "Checking…") : L10n.pick("Не проверено", "Not checked"), tone: .off,
                                     detail: L10n.pick("Вход через Claude Code", "Sign in through Claude Code")))
         }
+    }
+}
+
+private struct ExternalConnectionState<Content: View>: View {
+    @ObservedObject var connections: ExternalAgents
+    let content: (ConnectionState) -> Content
+    var body: some View {
+        content(connections.items.isEmpty
+            ? ConnectionState(text: L10n.pick("Не настроено", "Not set up"), tone: .off, detail: ConnectionKind.acp.summary)
+            : ConnectionState(text: L10n.pick("Сохранено", "Saved"), tone: .on, detail: names(connections.items.map(\.name))))
     }
 }
 

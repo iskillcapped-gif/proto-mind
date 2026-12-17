@@ -161,7 +161,7 @@ def validate_auto_skills(value: dict, record: dict | None = None) -> None:
     if record is not None and (value["conversation_id"] != record.get("conversation_id")
             or value["workspace"] != record.get("workspace") or value["access_mode"] != record.get("access_mode")
             or value["goal_sha256"] != record.get("input_sha256") or (record.get("provider") != "codex" and not (
-                record.get("provider") in {"claude", "ollama", "api"} and not value["selector_attempted"]
+                record.get("provider") in {"claude", "ollama", "api", "acp"} and not value["selector_attempted"]
                 and value["state"] in {"empty", "unavailable", "local_selected", "local_no_match"}))):
         raise ValueError("Automatic skill evidence belongs to another task or scope.")
 

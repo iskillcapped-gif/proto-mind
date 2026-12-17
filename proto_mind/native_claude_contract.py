@@ -1,6 +1,6 @@
 """PM-authored Claude instructions; the provider's own preset remains opaque."""
 import os
-from proto_mind.native_workspace_tools import GUIDANCE
+from proto_mind.native_workspace_tools import GUIDANCE, HOME_GUIDANCE, HOME_ONLY
 
 # Claude Code records a session's first system prompt and reuses it on resume,
 # so per-turn memory travels in each user message instead.
@@ -9,7 +9,10 @@ TURN_CONTEXT_OPEN = ("<proto_mind_turn_context>\nRefreshed by Proto-Mind for thi
 TURN_CONTEXT_CLOSE = "\n</proto_mind_turn_context>\n\n"
 
 
-def instructions(*, full_access: bool, workspace_tools: bool) -> str:
+def instructions(*, full_access: bool, workspace_tools: bool, control=False) -> str:
+    suffix = GUIDANCE if workspace_tools else ""
+    if control:
+        suffix = GUIDANCE + HOME_GUIDANCE if full_access else HOME_ONLY
     return """
 You are running inside Proto-Mind through the official Claude Agent SDK.
 Only tools actually supplied in this turn are available. Do not claim access to
@@ -25,7 +28,7 @@ message includes a <proto_mind_turn_context> block with PM's current Observer
 labels, selected core memory and correction hints for that turn.
 """ + ("\nThe user enabled Full Mac: tools run with their user permissions. The initial directory is not an access boundary.\n".replace(
             "Full Mac", "full PC access" if os.name == "nt" else "Full Mac")
-        if full_access else "\nThis is a text conversation. No file, command, network or workspace tools are enabled.\n") + (GUIDANCE if workspace_tools else "")
+        if full_access else "\n" if control else "\nThis is a text conversation. No file, command, network or workspace tools are enabled.\n") + suffix
 
 
 def turn_context_message(context: str) -> str:

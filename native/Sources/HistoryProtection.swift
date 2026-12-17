@@ -7,11 +7,12 @@ struct HistoryKeySource {
     let load: (_ create: Bool) throws -> Data
     let remove: () throws -> Void
 
-    static func keychain(_ directory: URL) -> Self {
+    static func keychain(_ directory: URL, service: String = "local.proto-mind.chat-history.v1",
+                         label: String = "Proto-Mind · Chat history") -> Self {
         let account = ChatHistoryFormat.hash(Data(directory.standardizedFileURL.path.utf8))
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "local.proto-mind.chat-history.v1",
+            kSecAttrService as String: service,
             kSecAttrAccount as String: account
         ]
         return Self(load: { create in
@@ -24,7 +25,7 @@ struct HistoryKeySource {
             let secret = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
             var add = query
             add[kSecValueData as String] = secret
-            add[kSecAttrLabel as String] = "Proto-Mind · Chat history"
+            add[kSecAttrLabel as String] = label
             add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
             guard SecItemAdd(add as CFDictionary, nil) == errSecSuccess else { throw HistoryProtection.unavailable }
             return secret

@@ -418,6 +418,51 @@ The Claude worker advertises readiness after writing the prompt, writes updates 
 session and tracks the echoed message ID. If an update arrives after a final answer, wait for the
 follow-up turn that Claude Code starts.
 
+## Pulse, schedules and external agents
+
+See [the user guide](../AUTOMATIONS.md). The home chat is a normal conversation with one
+per-profile identity, outside the project groups. `HomeChat.swift` handles pinning, naming, routing,
+approval and the home-only commands. `HomeChatView.swift` owns the controls. Windows uses
+`windows/home.py` and `windows/agent.py`. Keep `AppModel` as the only Mac conversation writer.
+Home routes contain a local reference to the saved connection. A tool gets an opaque route ID,
+display label and model, with no connection secret. Check the current map again at creation.
+A new thread has its own permissions. Validate the target, active request and current grants
+again after any handoff review. Do not report an accepted or preparing request as completed.
+
+`proto_mind/native_workspace_tools.py` owns the shared schemas and the two home catalogs.
+Both the bridge and desktop enforce the effective tool set. The narrower catalog lets a
+chat-only Codex or Claude coordinator work with PM tasks without enabling computer use.
+`pm_control` cannot be inferred from text, a task title, an ACP message, a project or a
+delegated input. Any change to tools must also update instruction contracts, durable thread
+reuse and each provider's actual tool list.
+
+`AutomationCenter.swift` and `windows/automations.py` drive the same bridge protocol in
+`proto_mind/automations.py`. Calendar math is in `automation_schedule.py`, local RU/EN intent
+recognition in `automation_intent.py` and pure state changes in `automation_jobs.py`. Persist
+each revision before proceeding to the next step. The dedicated bridge holds a single-use
+ticket, then a bounded sample. Sources never return login material to the model. The scheduler
+rechecks the connection and owns a separate inference with no PM tools or conversation
+state. Record the attempted call before dispatch. A lost response pauses the job for review.
+Writes use a new, fixed-name report and compare its bytes on disk before success.
+
+Mac protects the schedule book with a dedicated Keychain key, AES-GCM, a writer lease and a
+snapshot check in `AutomationStore.swift`. Windows uses the profile lock, a checked snapshot
+and one atomic DPAPI envelope. Keep IMAP credentials outside the spec, job and chat. Keep the
+book out of conversation exports and automatic restore. Fresh profiles start with no jobs.
+
+`proto_mind/acp_agents.py` defines launch presets, file checks and discovery. Only an
+operator-reviewed program can be passed to `native_acp.py`. Each turn creates an ACP session
+in a temporary directory, streams public reply text and closes the stdio process. The CLI
+uses its own login and local authority. `ExternalAgents.swift` and
+`windows/external_agents.py` bind the verified program identity to the profile. Review
+the file again after an update. Do not silently fall back to a different executable.
+
+Run `bash scripts/test_native.sh --automations-only` for both new native suites and
+`python3 -m unittest windows.tests.test_automation_core windows.tests.test_acp proto_mind.tests.test_home_tools`
+for the platform-independent contracts. The Windows Qt environment also runs
+`windows.tests.test_automation_desktop` and `windows.tests.test_home`. Both desktop suites
+exercise real bridge processes against local HTTP fixtures. No paid model is needed.
+
 ## Workspace tools and external input
 
 ### Tools and Computer Use
