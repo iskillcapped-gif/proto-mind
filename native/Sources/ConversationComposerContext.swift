@@ -8,17 +8,17 @@ struct ConversationComposerContext {
     var state: ConversationExecution? { id.flatMap { app.executions[$0] } }
     var busy: Bool { app.operationBusy || state?.running == true }
     var draft: String { id == app.selectedID ? app.composer : conversation?.draft ?? "" }
-    var hasAttachments: Bool { conversation.map { !$0.pendingFiles.isEmpty || !$0.pendingImages.isEmpty || !$0.pendingPDFs.isEmpty } ?? false }
+    var hasAttachments: Bool { conversation.map { !$0.pendingFiles.isEmpty || !$0.pendingImages.isEmpty || !$0.pendingPDFs.isEmpty || !$0.pendingVideos.isEmpty } ?? false }
     var hasInput: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasAttachments }
     var canUpdate: Bool { state.map(app.canUpdateTask) == true }
     var showsStop: Bool { state?.running == true && (state?.preparationID != nil || state?.flow.maintaining == true || !hasInput || !AppModel.updatableProviders.contains(conversation?.provider ?? "")) }
     var canEditAttachments: Bool {
-        conversation?.archived == false && !app.operationBusy && (canUpdate || (state?.running != true && state?.client.turnOutstanding != true))
+        conversation?.archived == false && id.flatMap { app.videoImports[$0] } == nil && !app.operationBusy && (canUpdate || (state?.running != true && state?.client.turnOutstanding != true))
     }
     var canSend: Bool {
         hasInput && conversation?.provider != "detached" && conversation?.archived == false && !app.operationBusy && (!busy || canUpdate)
             && !app.historyPersistence.blocksSubmission && !app.store.writeBlocked
-            && !app.loadingDroppedAttachments && !app.loadingImagePreview && !app.loadingPDFPreview
+            && !app.checkingAttachments(id) && !app.loadingImagePreview && !app.loadingPDFPreview
             && app.imagePreview == nil && app.pdfPreview == nil && app.attachmentDropPreview == nil
     }
     var fullAccess: Bool { conversation.map(app.hasAgentAccessSelection) == true }

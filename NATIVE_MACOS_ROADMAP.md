@@ -4,6 +4,18 @@ Decision date: 2026-08-31. This is post-contest work for the operator's personal
 
 For the current priority map, see [Current Direction](PROTO_MIND_EVOLUTION_ROADMAP.md). This file preserves release contracts and historical evidence; a limitation or proposal in an older section is scoped to that release.
 
+## Chat video attachments — Native 0.84.0 (157)
+
+The main and side composers now accept up to six local movies per message.
+Each attachment has a numbered thumbnail, a local player and its own audio
+setting. Both desktops support a two-hour combined timeline. Before sending,
+check how many Codex requests the clips will need. PM checks the original
+files again and reports progress through preparation and analysis. Longer
+tasks return one answer using timestamped observations of earlier parts.
+
+The separate Show Me window retains its interval, recording and repair tools.
+Codex CLI is pinned at 0.178.0 and Claude Code at 2.1.351 (Agent SDK 0.2.198).
+
 ## Downloads and local data — Native 0.83.0 (156)
 
 WebKit and Windows WebEngine share the same user workflow for saving files

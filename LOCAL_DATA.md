@@ -1,9 +1,21 @@
-# Downloads and local data in Proto-Mind 0.83.0
+# Downloads and local data in Proto-Mind 0.84.0
 
 On Mac, open **Settings → Data and backups**. On Windows, open
 **Settings → Privacy → Data center**. The space estimate covers local PM
 stores. Its categories vary by platform. macOS manages WebKit's storage
 separately, so the Mac total excludes website storage.
+
+## Video in a message
+
+A video card refers to the original file on your computer. Chat history can
+include its local path and a checksum. Keep the file in place if you want to
+play it again. Removing a card leaves the original file intact.
+
+When you send a message, a compatible Codex model receives sampled frames
+with timestamps and the audio you enabled for each video. Check the speaker
+on the card before sending. Muting the preview player changes only playback.
+A long recording can use several requests. The composer shows the count.
+[See how video attachments work](native/SHOW_ME.md).
 
 ## Receive a file and prepare a draft
 

@@ -36,6 +36,19 @@ ID-signed and notarized release is a separate distribution step. This beta has
 been checked locally with a disposable profile; a second-Mac trial is still
 pending.
 
+## Compare two videos
+
+Drop both files onto the chat, or choose **+ → Videos…**. Check their order
+and click each speaker icon to choose which audio to send. Select a Codex
+model that accepts images and, for sound, audio. Try asking “At what point
+does the second recording differ from the first?”
+
+You can attach up to six files of 2 GB each, up to two hours in total. PM
+shows the request count before you send. Each request uses your account
+quota. The model receives sampled frames with timestamps and the selected
+audio. It can miss brief changes. For a closer look, use Show Me to select
+a short interval. Keep the originals in place to replay them.
+
 ## Try an interactive answer
 
 Select **+ → Interactive demo** in an empty chat to try the wave controls without
@@ -153,7 +166,7 @@ no account, API key or pre-generated answer.
   the conversation. API/local routes do not inherit those screen tools.
 - **Claude:** uses the unmodified Claude Code sign-in and the account's available
   models and usage limits. PM supports one Claude login; multiple ChatGPT
-  accounts remain independent. See [Claude setup](https://github.com/iskillcapped-gif/proto-mind/blob/v0.83.0-beta/CLAUDE_CONNECTION.md).
+  accounts remain independent. See [Claude setup](https://github.com/iskillcapped-gif/proto-mind/blob/v0.84.0-beta/CLAUDE_CONNECTION.md).
 - **Connected tools:** add your own MCP connections in Settings → Connections.
   Enabled services can perform actions on your behalf in authorized tasks.
 - **Saved attachments:** Library → Images / Files keeps copies of sent pictures,
@@ -162,7 +175,7 @@ no account, API key or pre-generated answer.
 - **iPhone preview:** the optional PM Remote connection starts off. PM Remote 0.2.0 supports replies to active questions in shared chats. The separate
   iOS project needs Xcode installation and private Tailscale pairing; no iPhone
   app is included in this DMG or published on the App Store. Physical-phone
-  verification is still pending. See [PM Remote setup](https://github.com/iskillcapped-gif/proto-mind/blob/v0.83.0-beta/ios/README.md).
+  verification is still pending. See [PM Remote setup](https://github.com/iskillcapped-gif/proto-mind/blob/v0.84.0-beta/ios/README.md).
 - **GitHub:** connect your own account in Settings → Connections. GitHub CLI
   (`gh`) is currently a separate prerequisite; follow the connection screen.
 - **Local models:** install and run Ollama separately, then select it in

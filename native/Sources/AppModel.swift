@@ -208,8 +208,17 @@ final class AppModel: ObservableObject {
     @Published var loadingImagePreview = false
     @Published private(set) var imageThumbnails: [String: NSImage] = [:]
     @Published var attachmentDropPreview: NativeAttachmentDropPreview?
-    @Published var attachmentDropTargeted = false
-    @Published var loadingDroppedAttachments = false
+    @Published var attachmentDropTarget: UUID?
+    @Published var checkingAttachmentID: UUID?
+    @Published var videoImports: [UUID: Task<Void, Never>] = [:]
+    var loadingDroppedAttachments: Bool { checkingAttachmentID != nil || !videoImports.isEmpty }
+    func checkingAttachments(_ id: UUID?) -> Bool {
+        checkingAttachmentID != nil || id.flatMap { videoImports[$0] } != nil
+    }
+    func targetDrop(_ id: UUID?, active: Bool) {
+        if active { attachmentDropTarget = id }
+        else if attachmentDropTarget == id { attachmentDropTarget = nil }
+    }
     @Published var contextPreview: NativeContextPreview?
     @Published var contextPreviewError: String?
     @Published private(set) var loadingContextPreview = false
@@ -938,7 +947,7 @@ final class AppModel: ObservableObject {
     /// `sent`: a picture of a sent message, which falls back to its library copy; a draft's picture never does.
     func previewImage(_ path: String, expectedSHA: String? = nil, canAttach: Bool = true, inWorkspacePanel: Bool = false, targetPanel: WorkspacePanelModel? = nil, conversationID requestedID: UUID? = nil, in source: WorkspacePresentations? = nil, sent: Bool = false) async {
         let panel = targetPanel ?? workspacePanel
-        guard let conversationID = requestedID ?? selectedID, canEditAttachments(for: conversationID), !loadingImagePreview, !loadingDroppedAttachments, !loadingPDFPreview,
+        guard let conversationID = requestedID ?? selectedID, canEditAttachments(for: conversationID), !loadingImagePreview, !checkingAttachments(conversationID), !loadingPDFPreview,
               pdfPreview == nil, attachmentDropPreview == nil else { return }
         let destination = source ?? targetPanel?.presentations ?? presentations.currentDestination
         loadingImagePreview = true
@@ -968,7 +977,7 @@ final class AppModel: ObservableObject {
     /// Attaches a chosen image without a confirmation sheet, which the operator found redundant:
     /// the composer shows the attachment and nothing is sent before Send.
     func attachImageFile(_ path: String, conversationID requestedID: UUID? = nil, in source: WorkspacePresentations? = nil) async {
-        guard let conversationID = requestedID ?? selectedID, canEditAttachments(for: conversationID), !loadingImagePreview, !loadingDroppedAttachments,
+        guard let conversationID = requestedID ?? selectedID, canEditAttachments(for: conversationID), !loadingImagePreview, !checkingAttachments(conversationID),
               !loadingPDFPreview, pdfPreview == nil, attachmentDropPreview == nil else { return }
         let destination = source ?? presentations.currentDestination
         loadingImagePreview = true
@@ -1020,20 +1029,22 @@ final class AppModel: ObservableObject {
 
     var canReceiveAttachments: Bool {
         selected != nil && selected?.archived != true && canEditMessageAttachments
-            && !loadingDroppedAttachments && !loadingImagePreview && !loadingPDFPreview
+            && !checkingAttachments(selectedID) && !loadingImagePreview && !loadingPDFPreview
             && imagePreview == nil && pdfPreview == nil && attachmentDropPreview == nil
             && pendingAction == nil && pendingAgentAccess == nil
     }
 
-    func receiveAttachmentDrop(_ providers: [NSItemProvider]) -> Bool {
-        guard canReceiveAttachments, let conversation = selected else { return false }
+    func receiveAttachmentDrop(_ providers: [NSItemProvider], conversationID: UUID? = nil, in source: WorkspacePresentations? = nil) -> Bool {
+        guard let id = conversationID ?? selectedID, canReceiveAttachments(for: id),
+              let conversation = conversations.first(where: { $0.id == id }) else { return false }
+        let destination = source ?? presentations.currentDestination
         guard (1...NativeAttachmentDrop.maximumItems).contains(providers.count),
               providers.allSatisfy({ $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }) else {
-            error = L10n.text("Перетащите до 6 локальных файлов. Черновик не изменён."); return false
+            reportAttachmentError(NativeError.message(L10n.text("Перетащите до 6 локальных файлов. Черновик не изменён.")), in: destination); return false
         }
-        loadingDroppedAttachments = true
+        checkingAttachmentID = conversation.id
         Task {
-            await finishAttachmentDrop(conversation) {
+            await finishAttachmentDrop(conversation, in: destination, requiresSelection: conversationID == nil) {
                 var urls: [URL] = []
                 for provider in providers { urls.append(try await NativeAttachmentDrop.loadURL(provider)) }
                 return urls
@@ -1045,14 +1056,14 @@ final class AppModel: ObservableObject {
     func receiveAttachmentDrop(_ urls: [URL], conversationID: UUID? = nil, in source: WorkspacePresentations? = nil) -> Bool {
         guard let id = conversationID ?? selectedID, canReceiveAttachments(for: id), let conversation = conversations.first(where: { $0.id == id }) else { return false }
         let destination = source ?? presentations.currentDestination
-        loadingDroppedAttachments = true
+        checkingAttachmentID = conversation.id
         Task { await finishAttachmentDrop(conversation, in: destination, requiresSelection: conversationID == nil) { urls } }
         return true
     }
 
     func previewDroppedAttachments(_ urls: [URL]) async {
         guard canReceiveAttachments, let conversation = selected else { return }
-        loadingDroppedAttachments = true
+        checkingAttachmentID = conversation.id
         await finishAttachmentDrop(conversation, attach: false) { urls }
     }
 
@@ -1063,11 +1074,16 @@ final class AppModel: ObservableObject {
                                       attach: Bool = true, load: () async throws -> [URL]) async {
         let destination = source ?? presentations.currentDestination
         let client = execution(for: conversation.id).client
-        defer { loadingDroppedAttachments = false; attachmentDropTargeted = false }
+        defer { checkingAttachmentID = nil; targetDrop(conversation.id, active: false) }
         do {
             let urls = try NativeAttachmentDrop.selection(await load())
-            if urls.contains(where: ShowMeClip.isMedia) {
-                guard urls.count == 1 else { throw NativeError.message(L10n.pick("Перетащите одну запись отдельно.", "Drop one clip at a time.")) }
+            if attach && urls.allSatisfy(ChatVideo.accepts) {
+                guard !isRunning(conversation.id), !conversation.archived else { throw NativeError.message(ChatVideo.normalOnly) }
+                importChatVideos(urls, for: conversation, in: destination)
+                return
+            }
+            if urls.contains(where: { ShowMeClip.isMedia($0) && !ChatVideo.accepts($0) }) {
+                guard urls.count == 1 else { throw NativeError.message(L10n.pick("Перетащите аудиозапись отдельно для Show Me.", "Drop audio separately for Show Me.")) }
                 guard !requiresSelection || selectedID == conversation.id else { return }
                 showMe.open(conversation.id, file: urls[0])
                 return
@@ -1080,13 +1096,20 @@ final class AppModel: ObservableObject {
                 return
             }
             guard urls.filter(NativeAttachmentDrop.isImage).count <= 3,
-                  urls.filter({ !NativeAttachmentDrop.isImage($0) }).count <= 3 else {
+                  urls.filter({ !NativeAttachmentDrop.isImage($0) && !ChatVideo.accepts($0) }).count <= 3 else {
                 throw NativeError.message(L10n.text("Допускается до 3 изображений и 3 текстовых файлов. Черновик не изменён."))
             }
-            var images: [NativeImagePreview] = [], files: [NativeDroppedFile] = []
+            var images: [NativeImagePreview] = [], files: [NativeDroppedFile] = [], videos: [ChatVideo] = []
             for url in urls {
                 guard (!requiresSelection || selectedID == conversation.id), conversations.first(where: { $0.id == conversation.id })?.workspacePath == conversation.workspacePath, canEditAttachments(for: conversation.id) else { return }
-                if NativeAttachmentDrop.isImage(url) {
+                if ChatVideo.accepts(url) {
+                    guard !isRunning(conversation.id) else {
+                        throw NativeError.message(L10n.pick("Дождитесь завершения задачи, чтобы прикрепить видео.",
+                                                           "Wait for the current task to finish before adding video."))
+                    }
+                    videos.append(try await ChatVideo.read(url))
+                    try ChatVideo.validate(videos)
+                } else if NativeAttachmentDrop.isImage(url) {
                     let value = try await client.request("image_preview", ["path": .string(url.path)])
                     let preview = try NativeImagePreview(value, conversationID: conversation.id, canAttach: true)
                     guard preview.source.path == url.path else { throw NativeError.message(L10n.text("Предпросмотр относится к другому изображению.")) }
@@ -1098,10 +1121,14 @@ final class AppModel: ObservableObject {
                 }
             }
             guard (!requiresSelection || selectedID == conversation.id), let current = conversations.first(where: { $0.id == conversation.id }), canEditAttachments(for: conversation.id) else { return }
-            let preview = NativeAttachmentDropPreview(conversationID: conversation.id, workspace: conversation.workspacePath, images: images, files: files, requiresSelectedConversation: requiresSelection)
+            guard videos.isEmpty || (!isRunning(conversation.id) && ShowMeOrigin(current) == ShowMeOrigin(conversation)) else {
+                throw NativeError.message(L10n.pick("Чат изменился. Добавьте видео заново.", "Chat changed. Reattach the videos."))
+            }
+            let preview = NativeAttachmentDropPreview(conversationID: conversation.id, workspace: conversation.workspacePath,
+                                                      images: images, files: files, requiresSelectedConversation: requiresSelection, videos: videos)
             _ = try preview.merged(with: current)
             if attach {
-                loadingDroppedAttachments = false
+                checkingAttachmentID = nil
                 try attachDrop(preview)
             } else {
                 presentations.prepare(preview.id, in: destination); attachmentDropPreview = preview
@@ -1112,12 +1139,14 @@ final class AppModel: ObservableObject {
     }
 
     func attachDrop(_ preview: NativeAttachmentDropPreview) throws {
-        guard (!preview.requiresSelectedConversation || selectedID == preview.conversationID), canEditAttachments(for: preview.conversationID), !loadingDroppedAttachments,
+        guard (!preview.requiresSelectedConversation || selectedID == preview.conversationID), canEditAttachments(for: preview.conversationID), checkingAttachmentID != preview.conversationID,
               let index = conversations.firstIndex(where: { $0.id == preview.conversationID }) else {
             throw NativeError.message(L10n.text("Диалог изменился или занят. Файлы не прикреплены."))
         }
         let previous = conversations[index]
+        guard preview.videos.isEmpty || !isRunning(preview.conversationID) else { throw ChatVideo.changed }
         let next = try preview.merged(with: previous)
+        conversations[index].pendingVideos = next.videos
         conversations[index].pendingImages = next.images
         conversations[index].pendingFiles = next.files
         do {
@@ -1233,7 +1262,7 @@ final class AppModel: ObservableObject {
 
     func attachPDF(_ preview: NativePDFPreview) throws {
         guard preview.canAttach, preview.hasText, (!preview.requiresSelectedConversation || selectedID == preview.conversationID), canEditAttachments(for: preview.conversationID), !loadingPDFPreview,
-              !loadingDroppedAttachments, conversations.first(where: { $0.id == preview.conversationID })?.workspacePath == preview.workspace,
+              !checkingAttachments(preview.conversationID), conversations.first(where: { $0.id == preview.conversationID })?.workspacePath == preview.workspace,
               let index = conversations.firstIndex(where: { $0.id == preview.conversationID }) else {
             throw NativeError.message(L10n.text("PDF не готов, диалог изменился или занят. Ничего не прикреплено."))
         }

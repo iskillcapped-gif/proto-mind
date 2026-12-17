@@ -1,6 +1,6 @@
 # Proto-Mind for Windows
 
-**0.83.0 · Windows x64 preview** · [Первый запуск на русском](START_RU.md)
+**0.84.0 · Windows x64 preview** · [Первый запуск на русском](START_RU.md)
 
 The Windows desktop runs locally on the PC. It shares the Python engine and
 provider protocols with macOS. The Qt interface, floating cube, audio devices,
@@ -50,8 +50,8 @@ available. The preview does not grant screen access or save images in chat histo
 
 ## Install the preview
 
-Download the [Windows x64 installer](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.83.0-beta/Proto-Mind-0.83.0-Windows-x64-Setup.exe)
-and [SHA256SUMS](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.83.0-beta/SHA256SUMS).
+Download the [Windows x64 installer](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.84.0-beta/Proto-Mind-0.84.0-Windows-x64-Setup.exe)
+and [SHA256SUMS](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.84.0-beta/SHA256SUMS).
 This preview has no publisher signature. It has been tested on
 a hosted Windows Server x64 desktop. A Windows 11 PC with real audio devices
 is the recommended next testing environment. No ARM64 build has been tested.
@@ -60,7 +60,7 @@ is the recommended next testing environment. No ARM64 build has been tested.
    Compare against a checksum obtained through a trusted channel before running.
 
    ```powershell
-   $setup = 'Proto-Mind-0.83.0-Windows-x64-Setup.exe'
+   $setup = 'Proto-Mind-0.84.0-Windows-x64-Setup.exe'
    $rows = @(Get-Content -LiteralPath .\SHA256SUMS | Where-Object {
        $_ -match ('^[0-9a-f]{64}\s+\*?' + [regex]::Escape($setup) + '$')
    })
@@ -123,7 +123,13 @@ is the recommended next testing environment. No ARM64 build has been tested.
   to a running Codex or Claude task that accepts steering. The active chat’s
   access and voice send policy apply. With GPT Live, ask for the task in
   your own words. Check the chat for the result.
-- Use **+ → Video or audio** with Codex to review a recording or direct HTTPS
+- In 0.84.0, drop videos on a chat or use **+ → Videos…**.
+  Preview the clips, mute individual tracks and ask one question. Choose a
+  Codex model with image input and, for unmuted clips, audio input. Up to six
+  videos can total two hours, with a 2 GB limit per file. Check the model
+  request count before sending. Each group uses quota. Only sampled frames
+  and selected audio are sent as media. Keep originals to play them later.
+- Use **+ → Show Me · record or trim…** with Codex to review a recording or direct HTTPS
   media file. Select a segment, inspect the preview and decide whether to
   include sound. Repair mode needs a Git repository and a separate checkout.
   Review the changes and verification results before applying them.

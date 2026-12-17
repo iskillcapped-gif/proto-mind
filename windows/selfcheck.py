@@ -173,6 +173,31 @@ def run(app, out):
             snap(preview, "clip")
             preview.reject()
             pump()
+            from PySide6.QtWidgets import QPushButton
+            from windows.fixture import make_video
+            from windows.video_view import Player
+            view = window.active_view()
+            a, b = base / "Prototype A.avi", base / "Prototype B.avi"
+            make_video(a, audio=True)
+            make_video(b, frames=185, fps=1)
+            window.attach(view.key, view, [str(a), str(b)])
+            pump(45, lambda: view.key not in window.tasks.importing_videos)
+            assert len(s.chat(view.key).attachments) == 2
+            controls = lambda: view.videos.itemAt(0).widget().findChildren(QPushButton)
+            next(c for c in controls() if c.toolTip() == "Exclude audio").click()
+            pump()
+            assert not s.chat(view.key).attachments[0]["spec"]["sound"]
+            snap(view, "chat-videos")
+            next(c for c in controls() if "Prototype A" in c.toolTip()).click()
+            pump(25, lambda: view.findChild(Player) and view.findChild(Player).player.duration() > 0)
+            player = view.findChild(Player)
+            assert player.audio.isMuted()
+            player.reject()
+            pump()
+            for _ in range(2):
+                next(c for c in controls() if c.toolTip() == "Remove video").click()
+                pump()
+            assert not s.chat(view.key).attachments
             keys = []
             for name, task in [("Northstar Studio", "Review a proposal"), ("VIRENCORE", "Plan a website")]:
                 project = base / name

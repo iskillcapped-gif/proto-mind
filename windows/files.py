@@ -252,8 +252,15 @@ class Attachments:
             paths, _ = QFileDialog.getOpenFileNames(
                 parent, t("Select attachments", "Выбор вложений"), self.store.chat(key).workspace
             )
+        from windows import video_files, video_view
+
+        videos = [Path(raw) for raw in paths if Path(raw).suffix.lower() in video_files.EXTENSIONS]
+        if videos:
+            video_view.add(self, key, parent, videos)
         for raw in paths:
             path = Path(raw)
+            if path in videos:
+                continue
 
             def ready(data, error, path=path):
                 if not isValid(parent) or self.closing:

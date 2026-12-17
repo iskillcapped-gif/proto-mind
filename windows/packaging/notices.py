@@ -28,11 +28,11 @@ EXTRA_NOTICES = {
         "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
     ),
     "Codex-NOTICE.txt": (
-        "https://raw.githubusercontent.com/openai/codex/rust-v0.177.4/NOTICE",
+        "https://raw.githubusercontent.com/openai/codex/rust-v0.178.0/NOTICE",
         "9d71575ecfd9a843fc1677b0efb08053c6ba9fd686a0de1a6f5382fd3c220915",
     ),
     "Codex-LICENSE.txt": (
-        "https://raw.githubusercontent.com/openai/codex/rust-v0.177.4/LICENSE",
+        "https://raw.githubusercontent.com/openai/codex/rust-v0.178.0/LICENSE",
         "d17f227e4df5da1600391338865ce0f3055211760a36688f816941d58232d8dc",
     ),
     "Vosk-LICENSE.txt": (
@@ -53,8 +53,8 @@ https://github.com/sqlcipher/sqlcipher
 Python 3.13.17    runtime/LICENSE.txt
 https://www.python.org/downloads/release/python-31317/
 
-OpenAI Codex CLI 0.177.4    notices/Codex-LICENSE.txt and notices/Codex-NOTICE.txt
-https://github.com/openai/codex/tree/rust-v0.177.4
+OpenAI Codex CLI 0.178.0    notices/Codex-LICENSE.txt and notices/Codex-NOTICE.txt
+https://github.com/openai/codex/tree/rust-v0.178.0
 Bundled voice components include codex/codex-resources/voice/NOTICE.md.
 
 Claude Agent SDK and Claude Code

@@ -113,6 +113,7 @@ class CodexControls:
         self.last_total = 0
         self.spent = 0
         self.has_images = False
+        self.has_audio = False
         self.models = []
         self.switched = None
 
@@ -255,6 +256,9 @@ class CodexControls:
             )
             if self.has_images:
                 require_image_model(self.models, model)
+            if self.has_audio and not any(option["id"] == model and "audio" in option["input_modalities"]
+                                          for option in self.models):
+                raise CodexConnectionError("This turn includes audio. Choose a model with audio input.")
             if effort:
                 target["effort"] = effort
             target.update(turnId=turn, model=model)

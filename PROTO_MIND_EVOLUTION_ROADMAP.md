@@ -1,5 +1,12 @@
 # Proto-Mind: Current Direction
 
+## Video in a regular conversation — December 17
+
+In **0.84.0** for both desktops, attach multiple videos
+directly to a main or side chat. Review each file and its audio setting before
+sending. Long recordings are split locally, with the planned request count
+shown in advance. [Details and limits](native/SHOW_ME.md).
+
 ## Downloads and local data — December 16
 
 In **0.83.0** on Mac and Windows, save a file from a browser or messenger

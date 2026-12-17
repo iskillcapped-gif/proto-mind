@@ -4,30 +4,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-import av
 from PySide6.QtGui import QImage
 
 from proto_mind.native_show_me import ShowMe
+from windows.fixture import make_video
 from windows.clip import container, packet, selection, wave_bytes
 from windows.media import decode, frame_at, validate_media_url
-
-
-def make_video(file):
-    with av.open(str(file), "w", format="avi") as dest:
-        stream = dest.add_stream("mpeg4", rate=10)
-        stream.codec_context.width = 320
-        stream.codec_context.height = 180
-        stream.codec_context.pix_fmt = "yuv420p"
-        for i in range(24):
-            pic = av.VideoFrame(320, 180, "rgb24")
-            stride = pic.planes[0].line_size
-            line = bytes((200, i * 10, 90)) * 320
-            pic.planes[0].update((line + bytes(stride - len(line))) * 180)
-            pic.pts = i
-            for part in stream.encode(pic):
-                dest.mux(part)
-        for part in stream.encode():
-            dest.mux(part)
 
 
 class ClipTests(unittest.TestCase):
@@ -44,6 +26,8 @@ class ClipTests(unittest.TestCase):
             self.assertTrue(info["video"])
         clip = selection(movie, 200, 1790, False, info["fingerprint"])
         rows = clip["frames"]
+        covered = selection(movie, 0, info["duration"], False, info["fingerprint"], cover_end=True)
+        self.assertEqual((covered["frames"][0]["ms"], covered["frames"][-1]["ms"]), (0, 2300))
         self.assertGreater(len(rows), 2)
         self.assertEqual(sorted(set(r["ms"] for r in rows)), [r["ms"] for r in rows])
         for row in rows:

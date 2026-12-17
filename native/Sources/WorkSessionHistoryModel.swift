@@ -178,7 +178,7 @@ extension AppModel {
     private func requireEmptyContinuationDraft(_ chat: Conversation) throws {
         guard chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               chat.id != selectedID || composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              chat.pendingFiles.isEmpty, chat.pendingImages.isEmpty, chat.pendingPDFs.isEmpty,
+              chat.pendingFiles.isEmpty, chat.pendingImages.isEmpty, chat.pendingPDFs.isEmpty, chat.pendingVideos.isEmpty,
               chat.pendingCriteria.isEmpty, projectNoteSelections[chat.id, default: []].isEmpty,
               preparedSkillTasks[chat.id] == nil else {
             throw NativeError.message(L10n.text("В этом диалоге уже есть черновик или выбранный контекст. Откройте его: продолжение не заменит ваш ввод и вложения."))

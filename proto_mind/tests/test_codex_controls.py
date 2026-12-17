@@ -137,6 +137,13 @@ class CodexControlsTests(unittest.TestCase):
             self.controls.action(self.params)
         self.rpc.request.assert_not_called()
 
+    def test_no_switch_to_vision_only_during_video_with_sound(self):
+        self.controls.has_images = self.controls.has_audio = True
+        self.controls.models[0]["input_modalities"] = ["text", "image"]
+        with self.assertRaisesRegex(CodexConnectionError, "audio"):
+            self.controls.action(self.params)
+        self.rpc.request.assert_not_called()
+
     def test_temporary_switch_no_duplicate_on_success_or_uncertainty(self):
         self.rpc.request.return_value = dict(status="applied")
         self.assertEqual(self.controls.action(self.params)["status"], "applied")

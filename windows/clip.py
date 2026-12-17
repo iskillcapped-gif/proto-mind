@@ -140,7 +140,7 @@ def wave_bytes(pcm):
     return out.getvalue()
 
 
-def selection(file, start, end, with_audio=True, fingerprint=None):
+def selection(file, start, end, with_audio=True, fingerprint=None, *, cover_end=False):
     import av
 
     if type(start) != int or type(end) != int or start < 0 or not 0 < end - start <= MAX_DURATION_MS:
@@ -151,8 +151,10 @@ def selection(file, start, end, with_audio=True, fingerprint=None):
         audio = audio if with_audio else None
         if not video and not audio:
             raise ValueError("Select audio for this file.")
-        count = min(MAX_FRAMES, max(1, (end - start + 499) // 500))
-        every = (end - start) / count
+        step = 150 if cover_end else 500
+        count = min(MAX_FRAMES, max(2 if cover_end else 1, (end - start + step - 1) // step))
+        every = ((end - start - 1) / (count - 1) if cover_end else (end - start) / count)
+        last = None
         budget = min(240000, MAX_JPEG_BYTES // count)
         frames = []
         offset = src.start_time or 0
@@ -191,6 +193,8 @@ def selection(file, start, end, with_audio=True, fingerprint=None):
                     done.add(packet.stream.index)
                     break
                 if isinstance(frame, av.VideoFrame):
+                    if cover_end and ms >= start:
+                        last = ms, frame
                     if ms < next_time or len(frames) >= count:
                         continue
                     frames.append(dict(ms=ms, jpeg=encode_frame(frame, budget)))
@@ -200,6 +204,10 @@ def selection(file, start, end, with_audio=True, fingerprint=None):
                         add_audio(chunk)
             if len(done) == len(picked):
                 break
+        if last and (not frames or last[0] > frames[-1]["ms"]):
+            if len(frames) == count:
+                frames.pop()
+            frames.append(dict(ms=last[0], jpeg=encode_frame(last[1], budget)))
         if audio:
             for chunk in resampler.resample(None):
                 add_audio(chunk)
@@ -211,12 +219,14 @@ def selection(file, start, end, with_audio=True, fingerprint=None):
         return result
 
 
-def packet(state, key, clip, mode="chat", replay=False):
+def packet(state, key, clip, mode="chat", replay=False, *, video=None):
     folder = state / "ShowMePackets"
     folder.mkdir(exist_ok=True)
     if folder.is_symlink() or getattr(folder, "is_junction", lambda: False)():
         raise ValueError("Invalid media folder.")
     data = dict(version=1, conversation=key, mode=mode, replay=replay, **clip)
+    if video is not None:
+        data["video"] = video
     encoded = json.dumps(data, separators=(",", ":"), allow_nan=False).encode("utf-8")
     if len(encoded) > MAX_PACKET_BYTES:
         raise ValueError("Choose a shorter media selection.")
@@ -224,7 +234,7 @@ def packet(state, key, clip, mode="chat", replay=False):
     path = folder / (ref["id"] + ".json")
     atomic_write(path, encoded)
     try:
-        ShowMe.read(state, ref, conversation=key, mode=mode)
+        ShowMe.read(state, ref, conversation=key, mode=mode, video=video)
     except Exception:
         path.unlink(missing_ok=True)
         raise
@@ -238,7 +248,8 @@ def main():
             with container(args["file"]) as (_, _, _, info):
                 result = info
         elif args["operation"] == "select":
-            result = selection(args["file"], args["start"], args["end"], args["audio"], args["fingerprint"])
+            result = selection(args["file"], args["start"], args["end"], args["audio"], args["fingerprint"],
+                               cover_end=args.get("cover_end") is True)
         else:
             raise ValueError()
         sys.stdout.buffer.write(json.dumps(result, separators=(",", ":")).encode("ascii"))

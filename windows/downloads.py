@@ -245,7 +245,10 @@ class DownloadSheet(Sheet):
             except KeyError:
                 warn(self, t("Choose a chat first.", "Сначала выберите чат."))
                 return
-            if path.suffix.lower() in MEDIA:
+            from windows.video_files import EXTENSIONS
+            if path.suffix.lower() in EXTENSIONS:
+                host.attach(key, self, [str(path)])
+            elif path.suffix.lower() in MEDIA:
                 host.media(key, self, path=path)
             elif (path.suffix.lower() in {".png", ".jpg", ".jpeg", ".pdf"}
                   or (chat.workspace and path.resolve().is_relative_to(Path(chat.workspace).resolve()))):

@@ -74,6 +74,34 @@ struct ComposerView: View {
                 if let id = context.id, !(model.projectNoteSelections[id] ?? []).isEmpty { PendingProjectNotesView(model: model, conversationID: id) }
                 if sourceIsMain && model.pendingSkillTask != nil { PendingSkillTaskView(model: model) }
                 if context.conversation?.pendingImages.isEmpty == false { PendingImageAttachmentsView(model: model, conversationID: context.id) }
+                if let id = context.id, let task = model.videoImports[id] {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(L10n.pick("Проверяю видео на Mac", "Checking video on this Mac")).font(.callout).foregroundStyle(.secondary)
+                        Spacer()
+                        Button(L10n.pick("Отмена", "Cancel")) { task.cancel() }.buttonStyle(.nativeHover)
+                    }.padding(.horizontal, 14).padding(.top, 9)
+                }
+                if let chat = context.conversation, !chat.pendingVideos.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ChatVideoStrip(videos: chat.pendingVideos, editable: !context.busy && !model.checkingAttachments(chat.id)) { item, remove in
+                            model.editVideo(item, in: chat.id, remove: remove)
+                        }
+                        Text(ChatVideo.label(chat.pendingVideos)).monospacedDigit()
+                            .foregroundStyle(ChatVideo.requests(chat.pendingVideos) > 1 ? Color.orange : Color.secondary)
+                            .help(L10n.pick("При отправке Codex получит выборочные кадры и включённый звук. Каждый запрос расходует лимит.", "Sampled frames and enabled audio go to Codex when you send. Each request uses quota."))
+                        if let notice = ChatVideo.notice(for: chat, cloud: model.cloudConsent, model: context.selectedModel) {
+                            Text(notice).foregroundStyle(.orange)
+                        }
+                    }.font(.caption).padding(.horizontal, 14).padding(.top, 9)
+                }
+                if let phase = context.state?.videoPhase {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(phase).font(.callout).monospacedDigit().foregroundStyle(.secondary)
+                        Spacer()
+                    }.padding(.horizontal, 14).padding(.top, 9)
+                }
                 if context.conversation?.pendingPDFs.isEmpty == false { PendingPDFAttachmentsView(model: model, conversationID: context.id) }
                 if let files = context.conversation?.pendingFiles, !files.isEmpty { fileAttachments(files) }
                 ZStack(alignment: .topLeading) {
@@ -92,7 +120,7 @@ struct ComposerView: View {
                                    canDrop: context.canEditAttachments, onDrop: { urls in
                                        return model.receiveAttachmentDrop(urls, conversationID: sourceIsMain ? nil : context.id, in: presentations)
                                    },
-                                   onDropHover: { model.attachmentDropTargeted = $0 }, onDropError: { model.error = $0 }) { submit() }
+                                   onDropHover: { model.targetDrop(context.id, active: $0) }, onDropError: { model.error = $0 }) { submit() }
                         .nativeEditorPointer()
                         .frame(height: min(160, max(66, CGFloat(context.draft.components(separatedBy: "\n").count) * 23 + 30)))
                 }
@@ -172,6 +200,9 @@ struct ComposerView: View {
             }
             Divider().padding(.vertical, 4)
             attachment(L10n.text("Изображение…"), icon: "photo", action: { chooseAttachment(.image) })
+            attachment(L10n.pick("Видео…", "Videos…"), icon: "film") {
+                if let id = context.id { model.chooseVideos(id, in: presentations) }
+            }.disabled(context.busy)
             attachment(L10n.text("Страницы PDF…"), icon: "doc.richtext", action: { chooseAttachment(.pdf) })
             attachment(L10n.text("Файл проекта…"), icon: "doc.text") { chooseAttachment(.file) }
             attachment(L10n.text("Заметка проекта…"), icon: "brain.head.profile") { openMemory() }

@@ -503,7 +503,7 @@ struct ChatView: View {
             ComposerView(model: model, conversationID: conversationID, panel: panel, showInteractiveDemo: { exampleID = UUID() })
                 .padding(.horizontal, inset).padding(.top, 7).padding(.bottom, desktopGlass ? 18 : 8).background(desktopGlass ? Color.clear : canvas)
         }
-        }.modifier(MainChatAttachmentDrop(model: model, enabled: panel == nil))
+        }.modifier(AttachmentDropTarget(model: model, conversationID: conversationID))
         .background(ConversationInteractionRegion(routing: model.conversationRouting, panel: panel,
             enabled: (panel?.visible ?? true) && (presentations?.pages.isEmpty ?? true)))
     }
@@ -604,14 +604,6 @@ private struct LiveTurnSection: View {
     }
 }
 
-private struct MainChatAttachmentDrop: ViewModifier {
-    let model: AppModel
-    let enabled: Bool
-    @ViewBuilder func body(content: Content) -> some View {
-        if enabled { content.modifier(AttachmentDropTarget(model: model)) } else { content }
-    }
-}
-
 private struct ChatBottomKey: PreferenceKey {
     static var defaultValue: CGFloat = .infinity
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
@@ -662,6 +654,9 @@ struct MessageView: View {
                         Label(L10n.format("От задачи «\(origin.task)» · \(origin.model)"), systemImage: "arrow.turn.down.right")
                             .font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(2)
                             .help(L10n.text("Это сообщение отправила модель другой задачи через инструменты PM, а не вы."))
+                    }
+                    if let videos = message.videoContext, !videos.isEmpty {
+                        ChatVideoStrip(videos: videos).frame(maxWidth: CGFloat(videos.count) * 212, alignment: .leading)
                     }
                     if !(message.imageContext ?? []).isEmpty { imageThumbnails }
                     marked(origin?.body ?? BrowserReferencePresentation(message.text)?.instruction ?? message.text).font(NativeTheme.messageFont).lineSpacing(6).textSelection(.enabled)

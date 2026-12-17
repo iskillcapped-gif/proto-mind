@@ -2,7 +2,32 @@
 
 [Руководство на русском](SHOW_ME_RU.md)
 
-Use the video button on the floating cube or **+ → Show Me** in the composer. The source chat determines the project and the Codex account. You can also drop a single supported audio or video file into the composer.
+Use the video button on the floating cube or **+ → Show Me** in the composer. The source chat determines the project and the Codex account. Use Show Me for screen capture, direct HTTPS media links, a selected interval or a repair in a separate checkout.
+
+## Video in a regular chat (0.84.0)
+
+Drop one or more videos on a main or side chat, or use **+ → Videos…**.
+Click a thumbnail to play it. The speaker on the card changes what you send.
+Volume and mute inside the player affect only the preview. Remove a clip with
+**×**. The numbered cards show the order used in the answer.
+
+- Choose up to six local files, 2 GB each and two hours combined. Keep the
+  originals for playback. PM stores local references and file hashes in chat
+  history, and checks the files again before playback and before sending.
+- Pick Codex with image input. For sound the model must also accept audio.
+  Ask one question or leave the text empty to get a timestamped overview.
+  Dragging a file into the composer does not send it.
+- PM prepares groups of up to three minutes and shows the request count.
+  A request can carry up to 48 timestamped frames across its clips and the
+  selected audio. Each group uses model quota. A quick event may fall between
+  frames. For close inspection choose a short interval in Show Me.
+- The final response combines earlier observations and the last group.
+  Only that final step can use the tools enabled for this chat. Stop cancels
+  the remaining work. It cannot reclaim quota already used. PM does not
+  automatically retry an interrupted selection.
+
+**Example.** “Compare videos 1 and 2. At what time does the button disappear
+in each? Quote any spoken error message and flag parts you can't confirm.”
 
 ## Try the example
 

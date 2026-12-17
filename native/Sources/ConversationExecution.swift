@@ -19,6 +19,8 @@ final class ConversationExecution: ObservableObject {
     let conversationID: UUID
     let client: BridgeClient
     var showMeTurn: ShowMeTurn?
+    var videoPreparation: Task<ChatVideoBatch, Error>?
+    @Published var videoPhase: String?
     var observation: AnyCancellable?
     @Published var running = false
     let live = LiveTurnOutput()
@@ -75,6 +77,9 @@ final class ConversationExecution: ObservableObject {
 
     func finishPreparation(_ id: String) {
         guard preparationID == id else { return }
+        videoPreparation?.cancel()
+        videoPreparation = nil
+        videoPhase = nil
         preparationID = nil
         running = false
     }
@@ -126,7 +131,7 @@ extension AppModel {
     var anyTaskRunning: Bool { executions.values.contains { $0.running || $0.client.turnOutstanding } || serviceClient.turnOutstanding }
     var globalBusy: Bool { operationBusy || anyTaskRunning || executions.values.contains { $0.sendingUpdate } }
     var canNavigateConversations: Bool {
-        !operationBusy && !loadingDroppedAttachments && !loadingImagePreview && !loadingPDFPreview && !presentations.locked
+        !operationBusy && checkingAttachmentID == nil && !loadingImagePreview && !loadingPDFPreview && !presentations.locked
     }
     var busy: Bool {
         get { operationBusy || selectedExecution?.running == true }
@@ -181,6 +186,8 @@ extension AppModel {
     }
 
     func shutdown() {
+        for pending in videoImports.values { pending.cancel() }
+        videoImports.removeAll()
         projectWindows.stop(self)
         idleConnectionSweep?.cancel()
         limitContinuations.cancelAll()
@@ -199,6 +206,7 @@ extension AppModel {
         restoringAgentAccess.values.forEach { $0.cancel() }; restoringAgentAccess.removeAll()
         for state in executions.values {
             stopWorkspaceTools(for: state)
+            state.videoPreparation?.cancel()
             state.client.shutdown()
         }
         serviceClient.shutdown()
@@ -208,6 +216,13 @@ extension AppModel {
     func receiveExecutionEvent(_ event: JSONValue, state: ConversationExecution) {
         guard state.running, event["request_id"].text == state.requestID else { return }
         switch event["event"].text {
+        case "video_progress":
+            let index = event["index"].integer, count = event["count"].integer
+            guard UUID(uuidString: event["conversation_id"].text) == state.conversationID,
+                  state.videoPhase != nil, (1...45).contains(count), (1...count).contains(index) else { return }
+            state.videoPhase = index == count && count > 1
+                ? L10n.pick("Собираю общий ответ · \(index)/\(count)", "Combining findings · \(index)/\(count)")
+                : L10n.pick("Разбираю видео · \(index)/\(count)", "Analyzing video · \(index)/\(count)")
         case "queue_owner":
             guard UUID(uuidString: event["conversation_id"].text) == state.conversationID,
                   conversations.contains(where: { $0.id == state.conversationID && $0.provider == "claude" }),

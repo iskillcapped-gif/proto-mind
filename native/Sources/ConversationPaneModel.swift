@@ -145,7 +145,7 @@ extension AppModel {
 extension Conversation {
     var hasDraftOrMessages: Bool {
         !messages.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            || !pendingFiles.isEmpty || !pendingImages.isEmpty || !pendingPDFs.isEmpty
+            || !pendingFiles.isEmpty || !pendingImages.isEmpty || !pendingPDFs.isEmpty || !pendingVideos.isEmpty
             || !pendingCriteria.isEmpty || draftContinuation != nil
     }
 }

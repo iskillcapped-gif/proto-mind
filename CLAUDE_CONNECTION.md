@@ -1,7 +1,7 @@
 # Claude in Proto-Mind
 
-Proto-Mind **0.78.0 (146)** runs Anthropic's
-official **Claude Agent SDK 0.2.193 / Claude Code 2.1.346** (updated 2026-12-13). PM is an independent
+Proto-Mind **0.84.0 (157)** runs Anthropic's
+official **Claude Agent SDK 0.2.198 / Claude Code 2.1.351** (updated 2026-12-17). PM is an independent
 application, not an Anthropic product. No account is included.
 
 ## Connect

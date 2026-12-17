@@ -25,6 +25,7 @@ class ClipRPC(AgentRPC):
 
     def request(self, method, params=None, **kwargs):
         if method == "turn/start":
+            self.reset_events()
             assert any(i["type"] == "image" for i in params["input"])
             if self.full_access:
                 directory = Path(self.workspace).resolve()

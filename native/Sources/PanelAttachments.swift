@@ -12,7 +12,7 @@ extension AppModel {
 
     func clearPanelAttachments(_ id: UUID) {
         guard !operationBusy, let index = conversations.firstIndex(where: { $0.id == id }), !conversations[index].archived else { return }
-        conversations[index].pendingFiles = []; conversations[index].pendingImages = []; conversations[index].pendingPDFs = []
+        conversations[index].pendingFiles = []; conversations[index].pendingImages = []; conversations[index].pendingPDFs = []; conversations[index].pendingVideos = []
         persist()
     }
 
@@ -70,7 +70,7 @@ extension AppModel {
 extension AppModel {
     func canEditAttachments(for id: UUID) -> Bool { ConversationComposerContext(app: self, id: id).canEditAttachments }
     func canReceiveAttachments(for id: UUID) -> Bool {
-        canEditAttachments(for: id) && !loadingDroppedAttachments && !loadingImagePreview && !loadingPDFPreview
+        canEditAttachments(for: id) && !checkingAttachments(id) && !loadingImagePreview && !loadingPDFPreview
             && imagePreview == nil && pdfPreview == nil && attachmentDropPreview == nil && pendingAction == nil && pendingAgentAccess == nil
     }
     func removeConversationAttachment(_ path: String, kind: PanelAttachmentKind, conversationID: UUID?) {

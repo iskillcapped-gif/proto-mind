@@ -215,6 +215,6 @@ struct PendingPDFAttachmentsView: View {
             }.font(.caption).padding(10).frame(height: 42)
                 .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
                 .padding(.horizontal, 12).padding(.top, 10)
-        }.buttonStyle(.nativeHover).disabled(!context.canEditAttachments || model.loadingPDFPreview || model.loadingDroppedAttachments)
+        }.buttonStyle(.nativeHover).disabled(!context.canEditAttachments || model.loadingPDFPreview || model.checkingAttachments(context.id))
     }
 }

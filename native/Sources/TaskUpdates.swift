@@ -73,13 +73,13 @@ extension AppModel {
 
     var canEditMessageAttachments: Bool { (!busy && !client.turnOutstanding) || canUpdateTask }
     var hasPendingMessageAttachments: Bool {
-        selected.map { !$0.pendingFiles.isEmpty || !$0.pendingImages.isEmpty || !$0.pendingPDFs.isEmpty } ?? false
+        selected.map { !$0.pendingFiles.isEmpty || !$0.pendingImages.isEmpty || !$0.pendingPDFs.isEmpty || !$0.pendingVideos.isEmpty } ?? false
     }
     var hasComposerInput: Bool { !composer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasPendingMessageAttachments }
     var composerShowsStop: Bool { busy && (!hasComposerInput || !Self.updatableProviders.contains(selected?.provider ?? "")) }
     var canSendComposer: Bool {
         hasComposerInput && (!busy || canUpdateTask) && selected?.archived != true
-            && !loadingDroppedAttachments && !loadingImagePreview && !loadingPDFPreview
+            && !checkingAttachments(selectedID) && !loadingImagePreview && !loadingPDFPreview
             && imagePreview == nil && pdfPreview == nil && attachmentDropPreview == nil
             && !historyPersistence.blocksSubmission && !store.writeBlocked
     }
@@ -101,6 +101,10 @@ extension AppModel {
         guard text.unicodeScalars.count <= 20_000, !text.contains("\0"),
               (conversations[index].messages[message].taskUpdates?.count ?? 0) < 32 else {
             error = L10n.text("Можно отправить до 32 уточнений по 20 000 символов в одной задаче.")
+            return
+        }
+        guard conversations[index].pendingVideos.isEmpty else {
+            error = L10n.pick("Отправьте видео отдельным сообщением после завершения задачи.", "Send video as a new message after this task finishes.")
             return
         }
         let previous = conversations[index]

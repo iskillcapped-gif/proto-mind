@@ -10,15 +10,15 @@ jump in a screen recording and checks the total. Try the same
 [eight-second clip](https://virencore.com/assets/show-me/seat-picker.mp4)
 in **+ → Show Me → Analyze clip**. [Walkthrough and privacy notes](native/SHOW_ME.md).
 
-## Download 0.83.0
+## Download 0.84.0
 
 | Platform | Package | First launch |
 | --- | --- | --- |
-| macOS 14+ · Apple Silicon | [Mac beta · DMG](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.83.0-beta/Proto-Mind-0.83.0-arm64-beta.dmg) | [Mac instructions](INSTALL_MACOS.md) · Ad-hoc signed, without Apple notarization |
-| Windows x64 | [Windows preview · EXE](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.83.0-beta/Proto-Mind-0.83.0-Windows-x64-Setup.exe) | [Windows instructions](windows/README.md) · [Первый запуск](windows/START_RU.md) · Unsigned |
+| macOS 14+ · Apple Silicon | [Mac beta · DMG](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.84.0-beta/Proto-Mind-0.84.0-arm64-beta.dmg) | [Mac instructions](INSTALL_MACOS.md) · Ad-hoc signed, without Apple notarization |
+| Windows x64 | [Windows preview · EXE](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.84.0-beta/Proto-Mind-0.84.0-Windows-x64-Setup.exe) | [Windows instructions](windows/README.md) · [Первый запуск](windows/START_RU.md) · Unsigned |
 
-[Checksums for both installers](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.83.0-beta/SHA256SUMS)
-· [Release notes](https://github.com/iskillcapped-gif/proto-mind/releases/tag/v0.83.0-beta)
+[Checksums for both installers](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.84.0-beta/SHA256SUMS)
+· [Release notes](https://github.com/iskillcapped-gif/proto-mind/releases/tag/v0.84.0-beta)
 · [Send private feedback](https://virencore.com/feedback/) · [Оставить отзыв](https://virencore.com/ru/feedback/)
 
 Both packages include their own runtimes and use per-user profiles. The Windows
@@ -26,6 +26,22 @@ preview works directly on your PC. Its automated checks run on Windows Server
 x64. Physical microphone and speaker testing on a personal PC is still pending.
 The [portable Mac installation](native/Distribution/README.md) keeps the
 development profile separate.
+
+## Video attachments in 0.84.0
+
+Drop a recording onto a Mac or Windows chat, or choose **+ → Videos…**.
+Play a clip from its thumbnail and use the speaker on each card to decide
+whether to send its audio. Ask a question such as “Compare the two recordings.
+Where does the checkout flow first differ?” Send without text for a timestamped
+overview. Keep the original files in place for playback.
+
+Attach up to six videos, 2 GB each and two hours combined. Choose a Codex
+model that accepts images and, if needed, audio. The composer shows the
+number of model requests before sending. PM groups short clips, splits long
+ones and produces one reply. Each group consumes quota. The model receives
+sampled frames, timestamps and enabled audio. It can miss brief changes.
+Use [Show Me](native/SHOW_ME.md) to focus on a specific moment, record the
+screen or review a proposed repair. [На русском](native/SHOW_ME_RU.md).
 
 ## Downloads and local data in 0.83.0
 
@@ -78,7 +94,7 @@ For current development guidance, see [`AGENTS.md`](AGENTS.md). The [current pri
 
 ## Native macOS Direction
 
-The current development workspace is **Native 0.83.0 / PM Remote 0.2.0 Preview**, built with SwiftUI/AppKit over the existing Python cognitive core. Models can work with PM projects, conversations, browser pages, documents and explicitly connected services. This development line is separate from the earlier submitted Build Week baseline.
+The current development workspace is **Native 0.84.0 / PM Remote 0.2.0 Preview**, built with SwiftUI/AppKit over the existing Python cognitive core. Models can work with PM projects, conversations, browser pages, documents and explicitly connected services. This development line is separate from the earlier submitted Build Week baseline.
 
 **[Project memory and experience](native/LEARNING.md)** in 0.81.0 lets you
 choose **Review first** or **Automatic** under Settings → Memory. A new chat
@@ -120,8 +136,8 @@ The address bar suggests sites locally. Each file panel keeps its own project,
 folder and filter. Portable users get a sidebar **Update** offer when GitHub
 lists a newer Mac installer. The offer is also visible with the sidebar
 closed. When the app has already been replaced, the same control offers to restart
-after active work ends. The current pins are Codex 0.177.4 and Claude Code
-2.1.346 (SDK 0.2.193). **Persistent** appears in violet only when Codex advertises
+after active work ends. The current pins are Codex 0.178.0 and Claude Code
+2.1.351 (SDK 0.2.198). **Persistent** appears in violet only when Codex advertises
 it for the selected model.
 
 **PM Remote for iPhone (development):** a native iOS client and optional Mac connection for selected projects/chats, reading replies, sending tasks and live updates, exact-turn Stop and new chats. It uses private HTTPS with local pairing approval, preserves Mac drafts and never automatically retries an uncertain command. [Build, setup and verification boundaries](ios/README.md). iOS installation is a separate step from building the Mac app.

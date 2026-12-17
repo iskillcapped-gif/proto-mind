@@ -8,6 +8,7 @@ import os
 import subprocess
 import tempfile
 import threading
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -105,31 +106,43 @@ def download(url, path, stop):
         ) from None
 
 
-def decode(path, operation="probe", **kw):
+def decode(path, operation="probe", *, stop=None, **kw):
     data = encode(dict(file=str(path), operation=operation, **kw)).encode("utf-8")
     extra = {}
     if os.name == "nt":
         from proto_mind.windows_process import base_environment
 
         extra = dict(creationflags=subprocess.CREATE_NO_WINDOW, env=base_environment())
-    p = subprocess.run(
+    if stop is not None and stop.is_set():
+        raise InterruptedError("Video preparation cancelled.")
+    with subprocess.Popen(
         [runtime(), "-X", "utf8", "-s", "-B", "-m", "windows.clip"],
-        cwd=ROOT,
-        input=data,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        check=False,
-        timeout=125,
-        **extra,
-    )
-    if p.returncode or len(p.stdout) > MAX_PACKET_BYTES:
+        cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **extra,
+    ) as proc:
+        deadline = time.monotonic() + 125
+        try:
+            while True:
+                if stop is not None and stop.is_set():
+                    raise InterruptedError("Video preparation cancelled.")
+                try:
+                    output, _ = proc.communicate(input=data, timeout=0.25 if stop is not None else 125)
+                    break
+                except subprocess.TimeoutExpired:
+                    if time.monotonic() >= deadline:
+                        raise ValueError(t("Video decoding timed out.", "Время чтения видео истекло."))
+                    data = None  # already written, do not replay input
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate()
+    if proc.returncode or len(output) > MAX_PACKET_BYTES:
         raise ValueError(
             t(
                 "Cannot decode this selection. Check the source file and interval.",
                 "Не удалось прочитать фрагмент. Проверьте исходный файл и границы.",
             )
         )
-    return json.loads(p.stdout)
+    return json.loads(output)
 
 
 def show_time(ms):

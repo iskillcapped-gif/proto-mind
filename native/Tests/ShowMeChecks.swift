@@ -4,7 +4,7 @@ import CryptoKit
 
 extension NativeChecks {
     /// Synthetic fixtures. No screen, microphone, account or personal state.
-    static func showMeMovie(_ url: URL) async throws {
+    static func showMeMovie(_ url: URL, frames: Int = 20, fps: Int32 = 10) async throws {
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 160, AVVideoHeightKey: 96
@@ -15,7 +15,7 @@ extension NativeChecks {
         writer.add(input)
         guard writer.startWriting() else { throw ShowMeClip.invalid }
         writer.startSession(atSourceTime: .zero)
-        for frame in 0..<20 {
+        for frame in 0..<frames {
             let deadline = ContinuousClock.now.advanced(by: .seconds(3))
             while !input.isReadyForMoreMediaData {
                 guard ContinuousClock.now < deadline else { throw ShowMeClip.invalid }
@@ -27,7 +27,7 @@ extension NativeChecks {
             CVPixelBufferLockBaseAddress(buffer, [])
             memset(CVPixelBufferGetBaseAddress(buffer), Int32(25 + 9 * frame), CVPixelBufferGetBytesPerRow(buffer) * 96)
             CVPixelBufferUnlockBaseAddress(buffer, [])
-            guard adaptor.append(buffer, withPresentationTime: CMTime(value: Int64(frame), timescale: 10)) else { throw ShowMeClip.invalid }
+            guard adaptor.append(buffer, withPresentationTime: CMTime(value: Int64(frame), timescale: fps)) else { throw ShowMeClip.invalid }
         }
         input.markAsFinished()
         await writer.finishWriting()
@@ -56,6 +56,9 @@ extension NativeChecks {
         try await showMeMovie(movieURL)
         let movie = try await ShowMeClip.copy(movieURL, to: dir)
         let slice = ShowMeSelection(clip: movie, start: 250, end: 1470, sound: false)
+        let sampled = try await ShowMeSelection(clip: movie, start: 0, end: movie.duration, sound: false).frames(coverEnd: true)
+        try check(sampled.first?.ms == 0 && sampled.last?.ms == 1900,
+                  "Ordinary video attachments include the last displayed state")
         let id = UUID()
         let packet = try await ShowMePacket.prepare(slice, state: state, conversation: id, repair: true, replay: true)
         let bytes = try Data(contentsOf: packet.file)
@@ -200,5 +203,58 @@ extension NativeChecks {
         studio.forget()
         try check(ShowMeReview.recent(state).isEmpty && FileManager.default.fileExists(atPath: movie.path),
                   "Forgetting a comparison preserves the original video")
+
+        // Exercise real AVFoundation encoding, the drop handler, normal submit and the
+        // Python bridge. Only the network transport is replaced with a local fixture.
+        app.select(chat.id)
+        let long = root.appendingPathComponent("recording.mov")
+        try await showMeMovie(long, frames: 184, fps: 1)
+        await app.previewDroppedAttachments([long, movie])
+        try check(app.selected?.pendingVideos.isEmpty == true && app.attachmentDropPreview?.videos.count == 2,
+                  "A video preview alone never edits the draft")
+        app.attachmentDropPreview = nil
+        let other = app.conversations.first { $0.id != chat.id && !$0.archived } ?? Conversation()
+        if !app.conversations.contains(where: { $0.id == other.id }) { app.conversations.append(other) }
+        app.importChatVideos([movie], for: chat, in: app.presentations)
+        try check(app.checkingAttachments(chat.id) && !app.checkingAttachments(other.id)
+                  && app.canNavigateConversations && !app.canReceiveAttachments(for: chat.id),
+                  "A video import keeps other chats usable")
+        app.videoImports[chat.id]?.cancel()
+        for _ in 0..<200 where app.loadingDroppedAttachments { try await Task.sleep(for: .milliseconds(25)) }
+        try check(!app.loadingDroppedAttachments && app.selected?.pendingVideos.isEmpty == true,
+                  "Stopping a video import leaves the original draft untouched")
+        app.select(other.id)
+        try check(app.receiveAttachmentDrop([long, movie], conversationID: chat.id), "A movie drop targets its own chat")
+        for _ in 0..<200 where app.loadingDroppedAttachments { try await Task.sleep(for: .milliseconds(50)) }
+        try check(app.selectedID == other.id && app.selected?.pendingVideos.isEmpty == true,
+                  "Background import leaves the active chat untouched")
+        app.select(chat.id)
+        let videos = app.selected?.pendingVideos ?? []
+        guard videos.count == 2 else { throw NativeError.message(app.error ?? "Missing ordinary video attachments") }
+        try check(videos[0].intervals.count == 2 && ChatVideo.requests(videos) == 2 && app.composer == "Keep the draft",
+                  "Long videos are split automatically and short companions can share the final group")
+        let copy = try JSONDecoder().decode(Conversation.self, from: JSONEncoder().encode(app.selected!))
+        try check(copy.pendingVideos == videos && ChatVideoPosters.shared.get(videos[0].sha256) != nil,
+                  "Draft order survives history decoding and the local poster is available")
+        app.editVideo(videos[1], in: chat.id, remove: true)
+        try check(app.selected?.pendingVideos == [videos[0]], "A single video can be removed")
+        let corrupt = root.appendingPathComponent("changed.mov")
+        try FileManager.default.copyItem(at: movie, to: corrupt)
+        let beforeChange = try await ChatVideo.read(corrupt)
+        try Data([0,1,2]).write(to: corrupt)
+        let rejected = try? await beforeChange.open()
+        try check(rejected == nil, "A changed source cannot be silently reattached")
+        try check(app.receiveAttachmentDrop([movie], conversationID: chat.id), "Append another video")
+        for _ in 0..<200 where app.loadingDroppedAttachments { try await Task.sleep(for: .milliseconds(50)) }
+        app.setComposer("Compare the clips")
+        await app.submit()
+        guard let result = app.selected?.messages.last, result.role == "assistant" else {
+            throw NativeError.message("Missing video result \(app.error ?? app.selected?.messages.last?.text ?? "no report")")
+        }
+        try check(app.selected?.pendingVideos.isEmpty == true && app.selected?.messages.dropLast().last?.videoContext == videos
+                  && !app.anyTaskRunning && app.executions[chat.id]?.videoPhase == nil,
+                  "The regular chat gets one final answer and ordered, playable video metadata")
+        let remaining = try FileManager.default.contentsOfDirectory(atPath: state.appendingPathComponent("ShowMePackets").path)
+        try check(remaining.isEmpty, "Sent video packet files have been removed")
     }
 }

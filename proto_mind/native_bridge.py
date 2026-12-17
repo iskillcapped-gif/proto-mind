@@ -32,6 +32,7 @@ from proto_mind.memory_store import MemoryStore
 from proto_mind.native_codex import (
     CHAT_DEVELOPER_INSTRUCTIONS, PROJECT_INSTRUCTIONS,
     CodexSubscription,
+    TurnCancelled,
     SubscriptionReasoner,
     validate_reasoning_effort,
     resolve_model_selection,
@@ -619,6 +620,9 @@ class NativeBackend:
                 raise ValueError("Выберите точный ID модели API.")
             if persona_enabled:
                 raise ValueError("Brother Persona пока поддерживается через Codex и Ollama. API использует базовую память ядра.")
+        from proto_mind.native_chat_videos import ChatVideos, VIDEO_SCHEMA
+        video_ref = params.get("show_me")
+        videos = isinstance(video_ref, dict) and video_ref.get("schema") == VIDEO_SCHEMA
         agent_workspace = None
         mode = "chat"
         if not description["operator"]:
@@ -626,7 +630,7 @@ class NativeBackend:
             if mode not in {"chat", "full_access", "project"}:
                 raise ValueError("Unknown model access mode.")
             if mode == "project" and (provider != "codex" or tools_version or persona_enabled
-                    or not params.get("workspace_root") or params.get("show_me") is not None):
+                    or not params.get("workspace_root") or (video_ref is not None and not videos)):
                 raise ValueError("Project edits require Codex, a selected folder and no desktop tools, Persona or Show Me.")
             if mode in {"full_access", "project"}:
                 if provider not in {"codex", "claude"}:
@@ -646,7 +650,15 @@ class NativeBackend:
         if not description["operator"] and "files" in params:
             files = self.workspace(params).context_files(params["files"])
         media = None
-        if "show_me" in params:
+        if videos:
+            if provider != "codex" or description["operator"] or branch is not None:
+                raise ValueError("Attach videos to a regular Codex message, outside a branch operation.")
+            def video_progress(index, count):
+                emit({"event": "video_progress", "conversation_id": session_id, "request_id": request_id,
+                      "index": index, "count": count})
+            media = ChatVideos.read(self.state_dir, video_ref, conversation=session_id, mode=mode,
+                                    question=text, progress=video_progress, verify=False)
+        elif "show_me" in params:
             from proto_mind.native_show_me import ShowMe
             if (provider != "codex" or description["operator"] or files or params.get("images") or params.get("pdfs")):
                 raise ValueError("Show Me requires one reviewed media selection and the Codex provider.")
@@ -782,13 +794,19 @@ class NativeBackend:
                     allow_screen = (mode == "full_access" and provider in {"claude","codex"}
                                     and agent_contract_version == 3 and params.get("windows_screen_tools") is True)
                 self.workspace_tools = WorkspaceTools(
-                    request_id, session_id, emit, computer_use=allow_screen, media=media,
+                    request_id, session_id, emit, computer_use=allow_screen, media=None if videos else media,
                     live_preview=(sys.platform == "darwin" and provider == "codex" and mode == "full_access"
                                   and params.get("live_preview") is True))
                 self.subscription.workspace_tools = self.workspace_tools
             self.active_request, self.active_provider = request_id, provider if not description["operator"] else "operator"
             if self.closing.is_set():
                 raise ValueError("Native disconnected before processing; no new work started.")
+            if videos:
+                def checkpoint():
+                    if self.closing.is_set() or (isinstance(self.subscription, CodexSubscription)
+                                                 and self.subscription.cancelled.is_set()):
+                        raise TurnCancelled("Stopped before sending video.")
+                media.verify(checkpoint)
             coordinator = self._coordinator(session_id)
             scope = memory_scope(logical_workspace)
             if coordinator.memory_keeper.context_scope != scope:

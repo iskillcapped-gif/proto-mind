@@ -12,18 +12,27 @@ extension AppModel {
     func submit(conversationID: UUID, supplied: String? = nil) async {
         if supplied == nil { dictation.stop(for: conversationID) }
         guard let conversation = conversations.first(where: { $0.id == conversationID }) else { return }
-        let hasAttachments = !conversation.pendingFiles.isEmpty || !conversation.pendingImages.isEmpty || !conversation.pendingPDFs.isEmpty
+        let videos = conversation.pendingVideos
+        if !videos.isEmpty, supplied != nil || isRunning(conversationID) || conversation.provider != "codex"
+            || !cloudConsent || conversation.pendingBranch != nil {
+            report(NativeError.message(ChatVideo.notice(for: conversation, cloud: cloudConsent,
+                                                       busy: isRunning(conversationID)) ?? ChatVideo.normalOnly))
+            return
+        }
+        let videoMode = accessMode(conversation)
+        let hasAttachments = !videos.isEmpty || !conversation.pendingFiles.isEmpty || !conversation.pendingImages.isEmpty || !conversation.pendingPDFs.isEmpty
         let draftText = (supplied ?? conversation.draft).trimmingCharacters(in: .whitespacesAndNewlines)
         let text = draftText.isEmpty && hasAttachments
-            ? (isRunning(conversationID) ? L10n.text("Учти вложения в текущей задаче.") : L10n.text("Посмотри вложения.")) : draftText
+            ? (videos.isEmpty ? (isRunning(conversationID) ? L10n.text("Учти вложения в текущей задаче.") : L10n.text("Посмотри вложения."))
+                               : L10n.pick("Разбери видео. Отметь важные моменты с таймкодами.", "Analyze the videos and highlight key moments with timestamps.")) : draftText
         if isRunning(conversationID) {
-            if !text.isEmpty && !loadingDroppedAttachments && !loadingImagePreview && !loadingPDFPreview
+            if !text.isEmpty && !checkingAttachments(conversationID) && !loadingImagePreview && !loadingPDFPreview
                 && imagePreview == nil && pdfPreview == nil && attachmentDropPreview == nil {
                 await enqueueTaskUpdate(text, conversationID: conversationID)
             }
             return
         }
-        guard !text.isEmpty, !operationBusy, !loadingDroppedAttachments, !loadingImagePreview, !loadingPDFPreview,
+        guard !text.isEmpty, !operationBusy, !checkingAttachments(conversationID), !loadingImagePreview, !loadingPDFPreview,
               imagePreview == nil, pdfPreview == nil, attachmentDropPreview == nil,
               !conversation.archived else { return }
         guard !historyPersistence.blocksSubmission, !store.writeBlocked else {
@@ -46,6 +55,7 @@ extension AppModel {
             let description = try await state.client.request("describe", ["text": .string(text)])
             guard state.preparationID == launch else { return }
             guard !description["blocked"].flag else { throw NativeError.message(description["notice"].text) }
+            if !videos.isEmpty && description["operator"].flag { throw NativeError.message(ChatVideo.normalOnly) }
             if description["operator"].flag && executions.values.contains(where: { $0 !== state && $0.running }) {
                 throw NativeError.message(L10n.text("Дождитесь завершения задач перед выполнением команды ядра."))
             }
@@ -55,10 +65,50 @@ extension AppModel {
                 state.finishPreparation(launch)
                 return
             }
+            func validateVideos() throws {
+                guard !videos.isEmpty else { return }
+                guard state.preparationID == launch, executions[conversationID] === state,
+                      let now = conversations.first(where: { $0.id == conversationID && !$0.archived }),
+                      cloudConsent, now.pendingBranch == nil, ShowMeOrigin(now) == ShowMeOrigin(conversation),
+                      now.pendingVideos == videos, accessMode(now) == videoMode,
+                      now.pendingImages == conversation.pendingImages, now.pendingPDFs == conversation.pendingPDFs,
+                      now.pendingFiles == conversation.pendingFiles else {
+                    throw NativeError.message(L10n.pick("Чат, доступ или вложения изменились. Проверьте черновик.",
+                                                       "Chat, permissions or attachments changed. Check your draft."))
+                }
+            }
+            var batch: ChatVideoBatch?
+            defer { batch?.remove() }
+            if !videos.isEmpty {
+                try validateVideos()
+                state.videoPhase = L10n.pick("Проверяю поддержку видео", "Checking model inputs")
+                let client = codexAccounts.connection(conversation.codexAccountID).client
+                let models = try await client.request("models")["models"].items.compactMap(CodexModelOption.init)
+                try validateVideos()
+                let selected = models.first { conversation.model.isEmpty ? $0.isDefault : $0.id == conversation.model }
+                guard let selected else { throw NativeError.message(ChatVideo.visionRequired) }
+                if let problem = ChatVideo.notice(for: conversation, cloud: cloudConsent, model: selected) {
+                    throw NativeError.message(problem)
+                }
+                let profile = state.client.configuration.stateDirectory
+                state.videoPhase = L10n.pick("Проверяю видео на Mac", "Checking video on this Mac")
+                let task = Task { [weak state] in
+                    try await ChatVideoBatch.prepare(videos, state: profile, conversation: conversationID, mode: videoMode) { [weak state] part, total in
+                        guard let state, state.preparationID == launch else { return }
+                        state.videoPhase = L10n.pick("Готовлю видео · \(part)/\(total)", "Preparing video · \(part)/\(total)")
+                    }
+                }
+                state.videoPreparation = task
+                defer { if state.preparationID == launch { state.videoPreparation = nil } }
+                batch = try await withTaskCancellationHandler(operation: { try await task.value }, onCancel: { task.cancel() })
+                try validateVideos()
+                state.videoPhase = L10n.pick("Передаю видео в Codex", "Sending video to Codex")
+            }
             if !description["operator"].flag { try await ensureAgentAccess(for: state) }
             guard state.preparationID == launch else { return }
             try Task.checkCancellation()
-            await perform(text, execution: state, confirmed: false, operatorInput: description["operator"].flag)
+            try validateVideos()
+            await perform(text, execution: state, confirmed: false, operatorInput: description["operator"].flag, videoBatch: batch)
         } catch {
             guard state.preparationID == launch else { return }
             state.finishPreparation(launch)
@@ -79,8 +129,9 @@ extension AppModel {
         await perform(action.text, execution: state, confirmed: true, operatorInput: true)
     }
 
-    func perform(_ text: String, execution state: ConversationExecution, confirmed: Bool, operatorInput: Bool, useDraft: Bool = true, showMe: ShowMeTurn? = nil, queued: NextTask? = nil, delegatedBy: String? = nil) async {
+    func perform(_ text: String, execution state: ConversationExecution, confirmed: Bool, operatorInput: Bool, useDraft: Bool = true, showMe: ShowMeTurn? = nil, queued: NextTask? = nil, delegatedBy: String? = nil, videoBatch: ChatVideoBatch? = nil) async {
         let launch = state.takePreparation()
+        defer { if videoBatch != nil && (state.activeRunID == nil || state.activeRunID == launch) { state.videoPhase = nil } }
         let conversationID = state.conversationID
         guard let index = conversations.firstIndex(where: { $0.id == conversationID }) else { state.running = false; return }
         if conversations[index].provider == "detached" {
@@ -117,6 +168,12 @@ extension AppModel {
             && state.client.connected && agentGrants[conversationID]?.workspace == conversation.workspacePath
             ? agentGrants[conversationID] : nil
         let mode = project != nil ? "project" : grant == nil ? "chat" : "full_access"
+        let videos = operatorInput || !useDraft ? [] : conversation.pendingVideos
+        guard videos == (videoBatch?.videos ?? []), videoBatch == nil || (videoBatch?.mode == mode && showMe == nil && cloudConsent) else {
+            state.running = false
+            report(NativeError.message(L10n.pick("Доступ изменился. Проверьте вложения.", "Access changed. Check your attachments.")))
+            return
+        }
         let requestedRunID = operatorInput ? nil : UUID()
         let link = conversation.provider == "codex" ? requestedRunID.map {
             CodexTurnLink(runID: $0, accountID: conversation.codexAccountID, workspace: conversation.workspacePath, mode: mode)
@@ -141,10 +198,10 @@ extension AppModel {
             workspace: conversation.workspacePath, mode: mode) == true
             ? reviewedRecall?.value["source_snapshot_hash"] : nil
         let continuation = operatorInput || !useDraft ? nil : conversation.draftContinuation
-        let userMessage = ChatMessage(role: "user", text: text, operatorInput: operatorInput, fileContext: files, imageContext: images, pdfContext: pdfs, codexLink: link)
+        let userMessage = ChatMessage(role: "user", text: text, operatorInput: operatorInput, fileContext: files, imageContext: images, pdfContext: pdfs, videoContext: videoBatch?.videos, codexLink: link)
         conversations[index].messages.append(userMessage)
         if !operatorInput && useDraft {
-            conversations[index].pendingFiles = []; conversations[index].pendingImages = []; conversations[index].pendingPDFs = []
+            conversations[index].pendingFiles = []; conversations[index].pendingImages = []; conversations[index].pendingPDFs = []; conversations[index].pendingVideos = []
         }
         if conversations[index].title == "Новый диалог" {
             conversations[index].title = String(AppModel.delegatedTaskBody(text).split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(54))
@@ -202,6 +259,7 @@ extension AppModel {
                 guard showMe.repair == (grant != nil), state.showMeTurn === showMe else { throw ShowMeClip.invalid }
                 params["show_me"] = showMe.packet.ref
             }
+            if let videoBatch { params["show_me"] = videoBatch.ref }
             if confirmed { params["confirmed_text"] = .string(text) }
             if let requestedRunID {
                 params["run_id"] = .string(requestedRunID.uuidString)
@@ -254,7 +312,7 @@ extension AppModel {
                 params["files"] = .array(files)
             }
             let result = try await providerClient.request("process", params, id: launch, onID: { state.requestID = $0 })
-            if let showMe, result["show_me"] != showMe.packet.ref {
+            if let mediaRef = videoBatch?.ref ?? showMe?.packet.ref, result["show_me"] != mediaRef {
                 throw NativeError.message(L10n.pick("Ответ не подтвердил вложение. Проверьте журнал перед повтором.", "Media receipt missing. Check the log before retrying."))
             }
             if usePersona {
@@ -367,13 +425,14 @@ extension AppModel {
             if grant != nil { discardAgentGrants(for: conversationID, forgetSelection: false) }
             if useDraft, let current = conversations.firstIndex(where: { $0.id == conversationID }),
                conversations[current].pendingFiles.isEmpty, conversations[current].pendingImages.isEmpty,
-               conversations[current].pendingPDFs.isEmpty,
+               conversations[current].pendingPDFs.isEmpty, conversations[current].pendingVideos.isEmpty,
                conversations[current].draft.isEmpty || conversations[current].draft == conversation.draft {
                 // Restore the failed request's selection without adding its files
                 // to a different message the user has started drafting meanwhile.
                 conversations[current].pendingFiles = files
                 conversations[current].pendingImages = images
                 conversations[current].pendingPDFs = pdfs
+                conversations[current].pendingVideos = videos
             }
             if useDraft, let current = conversations.firstIndex(where: { $0.id == conversationID }), conversations[current].draft.isEmpty {
                 conversations[current].draftContinuation = continuation

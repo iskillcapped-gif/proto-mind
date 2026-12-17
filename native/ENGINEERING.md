@@ -284,6 +284,12 @@ thumbnails and picture/PDF previews can use the verified copy if the original mo
 disappears. Reattaching goes through a temporary copy and normal checks so the bridge never reads
 PM's state as an attachment. The library is excluded from private backups.
 
+### Videos in a chat
+
+- `ChatVideo.swift` and `ChatVideoView.swift` handle local identity, preview and per-chat preparation on Mac. `windows/video_files.py` and `windows/video_view.py` implement the same flow on Windows. History stores references and hashes. Only open a source on explicit import, play or send.
+- `proto_mind/native_chat_videos.py` owns time ranges and grouping. Keep Swift's integer split and quota estimate in sync. The `show_me` field can carry either one legacy Show Me selection or a `proto_mind.chat_videos.v1` reference. Every video part binds the batch, position, duration, conversation, access mode and packet hash. Validate all parts before sending. Delete temporary packets on every exit.
+- Earlier groups use ephemeral read-only threads. Only the last group uses the selected conversation and its tools. A video attachment never enables Show Me repair tools. See `test_chat_videos.py` in both Python test suites and `ShowMeChecks.swift`.
+
 ### Show Me
 
 - [Usage and limits](SHOW_ME.md). `ShowMeStudio` owns the one active recording or preview. `ShowMeLinks`, `ShowMeMedia` and `ShowMeRecording` handle imports, time bounds, audio, sampled frames and display/window capture. `ShowMeTurn` captures the origin and short-lived permission. Keep replay identity and response ID bound to the original task.

@@ -341,3 +341,38 @@ def user_capture_fixture(pump, folder):
     color = shot.pixelColor(shot.width() // 2, shot.height() * 3 // 4)
     assert color.green() > 100 and color.green() > color.red() + 35, "Windows capture is not the test field"
     print("Record window button: verified decoded video frames", flush=True)
+
+
+def make_video(file, frames=24, fps=10, audio=False):
+    """Small synthetic test movie for the packaged desktop and decoder tests."""
+    import av
+
+    with av.open(str(file), "w", format="avi") as dest:
+        stream = dest.add_stream("mpeg4", rate=fps)
+        stream.codec_context.width = 320
+        stream.codec_context.height = 180
+        stream.codec_context.pix_fmt = "yuv420p"
+        sound = dest.add_stream("pcm_s16le", rate=16000) if audio else None
+        if sound:
+            sound.layout = "mono"
+        for i in range(frames):
+            pic = av.VideoFrame(320, 180, "rgb24")
+            stride = pic.planes[0].line_size
+            line = bytes((200, i * 10 % 256, 90)) * 320
+            pic.planes[0].update((line + bytes(stride - len(line))) * 180)
+            pic.pts = i
+            for part in stream.encode(pic):
+                dest.mux(part)
+            if sound:
+                samples = 16000 // fps
+                chunk = av.AudioFrame(format="s16", layout="mono", samples=samples)
+                chunk.planes[0].update(bytes(samples * 2))
+                chunk.sample_rate = 16000
+                chunk.pts = i * samples
+                for part in sound.encode(chunk):
+                    dest.mux(part)
+        if sound:
+            for part in sound.encode():
+                dest.mux(part)
+        for part in stream.encode():
+            dest.mux(part)

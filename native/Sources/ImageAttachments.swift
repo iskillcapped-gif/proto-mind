@@ -175,7 +175,7 @@ struct PendingImageAttachmentsView: View {
 
     var body: some View {
         let destination = model.imageDestination(for: context.id)
-        let editable = context.canEditAttachments && !model.loadingImagePreview && !model.loadingDroppedAttachments
+        let editable = context.canEditAttachments && !model.loadingImagePreview && !model.checkingAttachments(context.id)
         VStack(alignment: .leading, spacing: 6) {
             ScrollView(.horizontal) {
                 HStack(spacing: 8) {

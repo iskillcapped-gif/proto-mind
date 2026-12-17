@@ -137,6 +137,9 @@ class Store:
                 role TEXT NOT NULL, text TEXT NOT NULL, time TEXT NOT NULL,
                 pending INTEGER NOT NULL DEFAULT 0);
             CREATE INDEX IF NOT EXISTS timeline ON messages(chat, seq);
+            CREATE TABLE IF NOT EXISTS video_attachments(
+                message INTEGER PRIMARY KEY REFERENCES messages(seq) ON DELETE CASCADE,
+                metadata TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS sent_files(
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 message INTEGER NOT NULL REFERENCES messages(seq) ON DELETE CASCADE,
@@ -367,6 +370,7 @@ class Store:
         rows = self.db.execute(
             """
             SELECT m.*, t.status,t.model,t.full,CASE WHEN m.role='user' THEN '{}' ELSE t.detail END AS detail,
+             (SELECT metadata FROM video_attachments WHERE message=m.seq) AS videos,
              (SELECT group_concat(name, '  ·  ') FROM sent_files WHERE message=m.seq) AS filenames
             FROM messages m JOIN turns t ON t.id=m.turn
             WHERE m.chat=? AND m.seq<=? ORDER BY m.seq DESC LIMIT ?""",
@@ -376,7 +380,9 @@ class Store:
 
     def history(self, chat, limit=-1):
         rows = self.db.execute(
-            """SELECT m.role,m.text AS content FROM messages m JOIN turns t ON t.id=m.turn
+            """SELECT m.role,CASE WHEN EXISTS(SELECT 1 FROM video_attachments WHERE message=m.seq)
+                    THEN '[Earlier video is not reattached. Ask for the file to re-examine it.]' || char(10) || m.text
+                    ELSE m.text END AS content FROM messages m JOIN turns t ON t.id=m.turn
             WHERE m.chat=? AND t.status='complete' AND NOT m.pending AND m.role IN ('user','assistant')
             ORDER BY m.seq DESC LIMIT ?""",
             (chat, limit),
@@ -420,6 +426,10 @@ class Store:
                 from windows.shelf import record
 
                 record(self.db, receipt.lastrowid, chat.attachments)
+                videos = [item["spec"] for item in chat.attachments if item.get("kind") == "videos"]
+                if videos:
+                    self.db.execute("INSERT INTO video_attachments(message,metadata) VALUES(?,?)",
+                                    (receipt.lastrowid, encode(videos)))
             self.db.execute(
                 "UPDATE chats SET title=?,updated=?,unread=0,draft=?,attachments=? WHERE id=?",
                 (
@@ -455,7 +465,7 @@ class Store:
                 "UPDATE messages SET pending=? WHERE seq=? AND pending=1", (0 if confirmed else -1, seq)
             )
 
-    def finish(self, chat, turn, status, text="", detail=None, unread=False, *, goal=None, branched=False):
+    def finish(self, chat, turn, status, text="", detail=None, unread=False, *, goal=None, branched=False, restore=None):
         if status not in {"complete", "stopped", "failed", "unknown"}:
             raise ValueError("Invalid task state.")
         now = timestamp()
@@ -476,6 +486,10 @@ class Store:
                 self.db.execute("UPDATE prefs SET value=? WHERE key=?", (encode(goal), "goal." + chat))
             if branched:
                 self.db.execute("DELETE FROM prefs WHERE key=?", ("branch." + chat,))
+            if restore is not None and status != "complete" and restore.id == chat:
+                # A failed video must never be mixed into a newer draft.
+                self.db.execute("UPDATE chats SET draft=?,attachments=? WHERE id=? AND draft='' AND attachments='[]'",
+                                (restore.draft, encode(restore.attachments), chat))
             self.db.execute("UPDATE chats SET updated=?,unread=? WHERE id=?", (now, unread, chat))
         return True
 

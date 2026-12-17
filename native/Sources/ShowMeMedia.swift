@@ -63,6 +63,12 @@ struct ShowMeClip: Equatable, Sendable {
     /// Stream from disk outside the main actor, including when reopening an old review.
     func digest() async throws -> String {
         try verify()
+        let digest = try await Self.fileDigest(url, size: size)
+        try verify()
+        return digest
+    }
+
+    static func fileDigest(_ url: URL, size: Int) async throws -> String {
         let reader = try FileHandle(forReadingFrom: url)
         defer { try? reader.close() }
         var hash = SHA256(), length = 0
@@ -73,7 +79,6 @@ struct ShowMeClip: Equatable, Sendable {
             hash.update(data: chunk)
         }
         guard length == size else { throw Self.invalid }
-        try verify()
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
@@ -144,10 +149,10 @@ struct ShowMeSelection: Sendable {
         return result
     }
 
-    private func frame(_ generator: AVAssetImageGenerator, at ms: Int, budget: Int) async throws -> Frame {
+    private func frame(_ generator: AVAssetImageGenerator, at ms: Int, budget: Int, tolerance: Int = 120) async throws -> Frame {
         guard clip.video, (start..<end).contains(ms) else { throw ShowMeClip.invalid }
-        generator.requestedTimeToleranceBefore = CMTime(value: Int64(min(120, ms - start)), timescale: 1000)
-        generator.requestedTimeToleranceAfter = CMTime(value: Int64(min(120, end - ms - 1)), timescale: 1000)
+        generator.requestedTimeToleranceBefore = CMTime(value: Int64(min(tolerance, ms - start)), timescale: 1000)
+        generator.requestedTimeToleranceAfter = CMTime(value: Int64(min(tolerance, end - ms - 1)), timescale: 1000)
         let (image, time) = try await generator.image(at: CMTime(value: Int64(ms), timescale: 1000))
         guard time.isNumeric, time >= CMTime(value: Int64(start), timescale: 1000),
               time < CMTime(value: Int64(end), timescale: 1000) else { throw ShowMeClip.invalid }
@@ -174,25 +179,49 @@ struct ShowMeSelection: Sendable {
         throw ShowMeClip.invalid
     }
 
+    func poster() async throws -> Data {
+        try validate()
+        let reader = generator(maximum: 280)
+        for time in [start + min(duration / 4, 500), start, start + duration / 2] {
+            try Task.checkCancellation()
+            if let image = try? await frame(reader, at: time, budget: 56_000) { return image.jpeg }
+        }
+        throw ShowMeClip.invalid
+    }
+
     func detail(at ms: Int) async throws -> Frame {
         try validate()
         return try await frame(generator(maximum: 1920), at: ms, budget: 295_000)
     }
 
-    func frames() async throws -> [Frame] {
-        let times = sampleTimes
+    func frames(coverEnd: Bool = false) async throws -> [Frame] {
+        var times = sampleTimes
+        if coverEnd, clip.video, duration > 1 {
+            // Give the last on-screen state a sample even when a clip ends during a pause.
+            let count = max(2, times.count)
+            times = (0..<count).map { start + $0 * (duration - 1) / (count - 1) }
+        }
         guard !times.isEmpty else { return [] }
         let reader = generator(maximum: 1440)
         var result = [Frame](), budget = 3_500_000
         for (index, ms) in times.enumerated() {
             try Task.checkCancellation()
-            let item: Frame
-            do { item = try await frame(reader, at: ms, budget: min(300_000, budget / (times.count - index))) }
-            catch is CancellationError { throw CancellationError() }
-            catch { continue } // Trim boundaries or variable-frame-rate gaps can have no presentation.
-            if let last = result.last, last.ms >= item.ms { continue }
-            result.append(item)
-            budget -= item.jpeg.count
+            let allowance = min(300_000, budget / (times.count - index))
+            // Start near the target. A wide tolerance alone can keep returning
+            // the same keyframe for adjacent samples, especially at low FPS.
+            // Retry within this slice for long stills or variable-rate gaps.
+            let spacing = duration / times.count
+            let tolerances = coverEnd ? [min(120, spacing / 4), max(120, spacing)] : [120]
+            for tolerance in tolerances {
+                do {
+                    let item = try await frame(reader, at: ms, budget: allowance, tolerance: tolerance)
+                    if let last = result.last, last.ms >= item.ms { continue }
+                    result.append(item)
+                    budget -= item.jpeg.count
+                    break
+                } catch is CancellationError { throw CancellationError() }
+                catch { continue }
+            }
         }
         guard !result.isEmpty else { throw ShowMeClip.invalid }
         return result
@@ -266,18 +295,20 @@ struct ShowMePacket: Sendable {
         let start, end: Int
         let frames: [ShowMeSelection.Frame]
         let audio: Data?
+        let video: String?
     }
 
-    static func prepare(_ selection: ShowMeSelection, state: URL, conversation: UUID, repair: Bool, replay: Bool) async throws -> Self {
+    static func prepare(_ selection: ShowMeSelection, state: URL, conversation: UUID, repair: Bool, replay: Bool,
+                        video: String? = nil, mode: String? = nil) async throws -> Self {
         try selection.validate()
-        let frames = try await selection.frames()
+        let frames = try await selection.frames(coverEnd: video != nil)
         let audio = try await selection.wave()
         try Task.checkCancellation()
         try selection.validate()
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.withoutEscapingSlashes]
-        let bytes = try encoder.encode(Payload(conversation: conversation.uuidString.lowercased(), mode: repair ? "full_access" : "chat",
-                                               replay: repair && replay, start: selection.start, end: selection.end, frames: frames, audio: audio))
+        let bytes = try encoder.encode(Payload(conversation: conversation.uuidString.lowercased(), mode: mode ?? (repair ? "full_access" : "chat"),
+                                               replay: repair && replay, start: selection.start, end: selection.end, frames: frames, audio: audio, video: video))
         guard bytes.count <= 12_600_000 else { throw ShowMeClip.invalid }
         let id = UUID().uuidString.lowercased()
         let file = try ShowMeClip.folder(in: state, "ShowMePackets").appendingPathComponent(id + ".json")

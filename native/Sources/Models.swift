@@ -58,6 +58,7 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     var fileContext: [JSONValue]? = nil
     var imageContext: [JSONValue]? = nil
     var pdfContext: [JSONValue]? = nil
+    var videoContext: [ChatVideo]? = nil
     var agentRun: JSONValue? = nil
     var workLog: JSONValue? = nil
     var autoSkills: JSONValue? = nil
@@ -84,7 +85,7 @@ struct Conversation: Codable, Identifiable, Equatable {
     /// A chat nobody has used yet: no messages, nothing typed or attached, the default title.
     var isUntouched: Bool {
         messages.isEmpty && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && pendingFiles.isEmpty
-            && pendingImages.isEmpty && pendingPDFs.isEmpty && pendingCriteria.isEmpty && draftContinuation == nil
+            && pendingImages.isEmpty && pendingPDFs.isEmpty && pendingVideos.isEmpty && pendingCriteria.isEmpty && draftContinuation == nil
             && title == "Новый диалог"
     }
     var id = UUID()
@@ -115,6 +116,7 @@ struct Conversation: Codable, Identifiable, Equatable {
     var pendingFiles: [JSONValue] = []
     var pendingImages: [JSONValue] = []
     var pendingPDFs: [JSONValue] = []
+    var pendingVideos: [ChatVideo] = []
     var pendingCriteria: [String] = []
     var draftContinuation: JSONValue? = nil
     var dismissedWorkSessionWarnings: [NativeWorkSessionNotice] = []
@@ -124,7 +126,7 @@ struct Conversation: Codable, Identifiable, Equatable {
     enum CodingKeys: String, CodingKey {
         case pendingBranch, sessionGoal, nextTasks
         case apiWorkspaceGeneration, workspaceParentID, workspaceContinuation, workspaceQuestions, apiWorkspaceToolsEnabled, apiConnectionID, codexAccountID, codexSessionResetPending
-        case id, title, createdAt, updatedAt, messages, provider, model, reasoningEffort, autoSkillsEnabled, autoProjectRecallEnabled, memorySuggestionsEnabled, archived, draft, workspacePath, pendingFiles, pendingImages, pendingPDFs, pendingCriteria, draftContinuation, dismissedWorkSessionWarnings
+        case id, title, createdAt, updatedAt, messages, provider, model, reasoningEffort, autoSkillsEnabled, autoProjectRecallEnabled, memorySuggestionsEnabled, archived, draft, workspacePath, pendingFiles, pendingImages, pendingPDFs, pendingVideos, pendingCriteria, draftContinuation, dismissedWorkSessionWarnings
     }
 
     init(from decoder: Decoder) throws {
@@ -165,6 +167,9 @@ struct Conversation: Codable, Identifiable, Equatable {
         pendingFiles = try values.decodeIfPresent([JSONValue].self, forKey: .pendingFiles) ?? []
         pendingImages = try values.decodeIfPresent([JSONValue].self, forKey: .pendingImages) ?? []
         pendingPDFs = try values.decodeIfPresent([JSONValue].self, forKey: .pendingPDFs) ?? []
+        pendingVideos = try values.decodeIfPresent([ChatVideo].self, forKey: .pendingVideos) ?? []
+        try ChatVideo.validate(pendingVideos)
+        for message in messages { try ChatVideo.validate(message.videoContext ?? []) }
         try NativePDFAttachment.validate(pendingPDFs)
         for message in messages { try NativePDFAttachment.validate(message.pdfContext ?? []) }
         try NativeImageAttachment.validate(pendingImages)
@@ -192,6 +197,9 @@ struct Conversation: Codable, Identifiable, Equatable {
                 var note = message.role == "user" && message.isError ? Conversation.incompleteRequestMarker : ""
                 if message.role == "user" && message.imageContext?.isEmpty == false {
                     note += "[Earlier image bytes are NOT included in this turn. Reattach the image to inspect it again.]\n"
+                }
+                if message.role == "user" && message.videoContext?.isEmpty == false {
+                    note += "[Earlier video is not attached again. Refer to prior findings or ask for the file to re-examine it.]\n"
                 }
                 if message.role == "user" && message.pdfContext?.isEmpty == false {
                     note += "[Earlier PDF page text is NOT included in this turn. Reattach selected pages to inspect them again.]\n"

@@ -28,7 +28,7 @@ enum NativeAttachmentDrop {
 
     static func selection(_ urls: [URL]) throws -> [URL] {
         guard !urls.isEmpty, urls.count <= maximumItems else {
-            throw NativeError.message(L10n.text("За один раз можно выбрать до 3 изображений и 3 текстовых файлов."))
+            throw NativeError.message(L10n.pick("Выберите до 6 файлов за раз.", "Choose up to 6 files at a time."))
         }
         let result = try urls.map(localURL)
         guard Set(result.map(\.path)).count == result.count else { throw NativeError.message(L10n.text("Один файл выбран несколько раз. Черновик не изменён.")) }
@@ -120,9 +120,10 @@ struct NativeAttachmentDropPreview: Identifiable {
     let images: [NativeImagePreview]
     let files: [NativeDroppedFile]
     var requiresSelectedConversation = true
-    var count: Int { images.count + files.count }
+    var videos: [ChatVideo] = []
+    var count: Int { images.count + files.count + videos.count }
 
-    func merged(with conversation: Conversation) throws -> (images: [JSONValue], files: [JSONValue]) {
+    func merged(with conversation: Conversation) throws -> (images: [JSONValue], files: [JSONValue], videos: [ChatVideo]) {
         guard (1...NativeAttachmentDrop.maximumItems).contains(count), images.count <= 3, files.count <= 3,
               images.allSatisfy({ $0.canAttach && $0.conversationID == conversationID }),
               conversation.id == conversationID, conversation.workspacePath == workspace, !conversation.archived else {
@@ -132,7 +133,9 @@ struct NativeAttachmentDropPreview: Identifiable {
         let files = conversation.pendingFiles.filter { old in !self.files.contains { $0.value["path"] == old["path"] } } + self.files.map(\.metadata)
         try NativeImageAttachment.validate(images)
         guard files.count <= 3 else { throw NativeError.message(L10n.text("В черновике уже есть файлы. Допускается до 3 текстовых вложений.")) }
-        return (images, files)
+        let combined = conversation.pendingVideos.filter { old in !videos.contains { $0.path == old.path } } + videos
+        try ChatVideo.validate(combined)
+        return (images, files, combined)
     }
 }
 
@@ -148,6 +151,7 @@ struct AttachmentDropPreviewView: View {
             Text(L10n.text("Только локальный предпросмотр. Файлы не копируются, перетаскивание ничего не отправляет.")).foregroundStyle(.secondary)
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    if !preview.videos.isEmpty { ChatVideoStrip(videos: preview.videos) }
                     ForEach(preview.images) { image in
                         HStack(alignment: .top, spacing: 12) {
                             Image(nsImage: image.thumbnail).resizable().scaledToFit().frame(width: 110, height: 85)
@@ -186,21 +190,27 @@ struct AttachmentDropPreviewView: View {
 
 struct AttachmentDropTarget: ViewModifier {
     @ObservedObject var model: AppModel
+    var conversationID: UUID?
+    @Environment(\.workspacePresentations) private var presentations
     func body(content: Content) -> some View {
-        content
+        let id = conversationID ?? model.selectedID
+        let hovering = Binding(get: { id != nil && model.attachmentDropTarget == id },
+                               set: { model.targetDrop(id, active: $0) })
+        let checking = id != nil && model.checkingAttachmentID == id
+        return content
             .contentShape(Rectangle())
-            .onDrop(of: [UTType.fileURL.identifier], isTargeted: $model.attachmentDropTargeted) { providers in
-                model.receiveAttachmentDrop(providers)
+            .onDrop(of: [UTType.fileURL.identifier], isTargeted: hovering) { providers in
+                model.receiveAttachmentDrop(providers, conversationID: conversationID, in: presentations)
             }
             .overlay {
-                if model.attachmentDropTargeted && model.canReceiveAttachments || model.loadingDroppedAttachments {
+                if let id, (hovering.wrappedValue && model.canReceiveAttachments(for: id)) || checking {
                     RoundedRectangle(cornerRadius: 20).fill(NativeTheme.canvas.opacity(0.93))
                         .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Color.accentColor.opacity(0.65), style: StrokeStyle(lineWidth: 2, dash: [7])))
                         .overlay {
                             VStack(spacing: 12) {
                                 Image(systemName: "square.and.arrow.down").font(.system(size: 30))
-                                Text(model.loadingDroppedAttachments ? L10n.text("Проверяю файлы локально…") : L10n.text("Отпустите для предпросмотра")).font(.headline)
-                                Text(L10n.text("PDF отдельно, PNG / JPEG или текстовые файлы рабочей папки\nНичего не отправится автоматически"))
+                                Text(checking ? L10n.text("Проверяю файлы локально…") : L10n.text("Отпустите для предпросмотра")).font(.headline)
+                                Text(L10n.pick("Видео, PNG / JPEG, файлы проекта или отдельный PDF\nОтправка только по кнопке", "Videos, PNG / JPEG, project files or a single PDF\nSend when ready"))
                                     .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
                             }.padding(20)
                         }.padding(12).allowsHitTesting(false).accessibilityHidden(true)

@@ -69,12 +69,12 @@ class ShowMe:
     replay: bool
 
     @classmethod
-    def read(cls, state: Path, ref: dict, *, conversation: str, mode: str) -> ShowMe:
+    def read(cls, state: Path, ref: dict, *, conversation: str, mode: str, video: str | None = None) -> ShowMe:
         try:
             data = _read_packet(state, ref)
             if (not isinstance(data, dict) or data.get("version") != 1
                     or data["conversation"] != str(UUID(conversation))
-                    or data["mode"] != mode or type(data["replay"]) is not bool
+                    or data.get("video") != video or data["mode"] != mode or type(data["replay"]) is not bool
                     or (data["replay"] and mode != "full_access")):
                 raise ValueError("Invalid Show Me binding.")
             start, end = data["start"], data["end"]

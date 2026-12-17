@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 from shiboken6 import isValid
 
 from proto_mind.native_bridge import describe_input
+from windows import video_files, video_view
 from windows.inline_document import InlineDocument, answer_parts, live_text
 from windows.chat_activity import activity_text, live_items, live_log, segments, stream_tail
 from windows.design import (
@@ -236,8 +237,8 @@ class Start(QWidget):
             ("folder", t("Open project", "Открыть проект"), self.view.choose_project),
             (
                 "video",
-                t("Analyze a video", "Разобрать видео"),
-                lambda: self.host.media(self.view.key, self.view),
+                t("Attach videos", "Добавить видео"),
+                lambda: video_view.choose(self.host, self.view.key, self.view),
             ),
             ("memory", t("Memory", "Память"), lambda: self.host.memory(self.view.key, self.view)),
         ]
@@ -332,6 +333,8 @@ class ChatView(QFrame):
         inner.addWidget(self.badge, 0, Qt.AlignCenter)
         self.composer, composer = panel("composer", gap=4, margin=(10, 10, 10, 9))
         inner.addWidget(self.composer)
+        self.videos = box(gap=2)
+        composer.addLayout(self.videos)
         self.attachments = box(row=True, gap=5)
         composer.addLayout(self.attachments)
         self.plan = box(row=True, gap=5)
@@ -612,7 +615,7 @@ class ChatView(QFrame):
                 self.live_text.present(run.text)
                 return
             latest = live_log(run)
-            mode = t("Stopping", "Останавливаю") if run.stopping else activity_text(latest, live_items(run))
+            mode = t("Stopping", "Останавливаю") if run.stopping else run.video_status or activity_text(latest, live_items(run))
             elapsed = int(time.monotonic() - run.start)
             self.status.setText(f"{mode}   ·   {elapsed // 60}:{elapsed % 60:02}")
             self.live_text.setVisible(bool(run.text))
@@ -644,6 +647,8 @@ class ChatView(QFrame):
         elif row["pending"]:
             l.addWidget(text(t("Correction pending", "Отправляю уточнение"), 12, SOFT))
         value = row["text"]
+        if user and row.get("videos"):
+            l.addWidget(video_view.strip(self, json.loads(row["videos"])))
         if user and row.get("filenames"):
             names = row["filenames"]
             from windows.pictures import previews
@@ -882,7 +887,9 @@ class ChatView(QFrame):
             lambda: self.host.attach_paste(key, self, QApplication.clipboard().image()),
             enabled=not QApplication.clipboard().image().isNull(),
         )
-        action(menu, "video", t("Video or audio…", "Видео или аудио…"), lambda: self.host.media(key, self))
+        action(menu, "video", t("Videos…", "Видео…"), lambda: video_view.choose(self.host, key, self),
+               enabled=key not in self.tasks.running and key not in self.tasks.importing_videos)
+        action(menu, "play", t("Show Me · record or trim…", "Show Me · запись или фрагмент…"), lambda: self.host.media(key, self))
         action(menu, "wave", t("Interactive demo", "Интерактив"), self.show_example)
         menu.addSeparator()
         action(
@@ -978,8 +985,14 @@ class ChatView(QFrame):
             )
         if self.plan.count():
             self.plan.addStretch()
+        clear(self.videos)
+        if chat.id in self.tasks.importing_videos:
+            self.videos.addWidget(text(t("Checking videos locally…", "Проверяю видео на компьютере…"), 12, SOFT))
+        if movies := video_files.specs(chat.attachments):
+            self.videos.addWidget(video_view.strip(self, movies, editing=True))
         clear(self.attachments)
-        for i, item in enumerate(chat.attachments[: 1 if self.compact else 3]):
+        other = [(i, item) for i, item in enumerate(chat.attachments) if item["kind"] != "videos"]
+        for i, item in other[: 1 if self.compact else 3]:
             if item["kind"] == "images":
                 from windows.pictures import draft
 
@@ -998,11 +1011,11 @@ class ChatView(QFrame):
                     pixels=13,
                 )
             )
-        if len(chat.attachments) > (1 if self.compact else 3):
+        if len(other) > (1 if self.compact else 3):
             self.attachments.addWidget(
                 button("more", t("All attachments", "Все вложения"), self.all_chips, size=25)
             )
-        if chat.attachments:
+        if other:
             self.attachments.addStretch()
 
     def all_chips(self):
@@ -1053,7 +1066,7 @@ class ChatView(QFrame):
         run = self.tasks.running.get(self.key)
         flow_controls(self,chat,run)
         filled = bool(chat.draft.strip() or chat.attachments)
-        is_stop = bool(run and not filled)
+        is_stop = bool(self.key in self.tasks.importing_videos or run and (not filled or run.video_stop and not run.sent))
         title = (
             t("Stop", "Стоп")
             if is_stop
@@ -1071,7 +1084,11 @@ class ChatView(QFrame):
 
     def send_or_stop(self):
         chat = self.store.chat(self.key)
-        if self.key in self.tasks.running and not chat.draft.strip() and not chat.attachments:
+        if cancel := self.tasks.importing_videos.get(self.key):
+            cancel.set()
+            return
+        run = self.tasks.running.get(self.key)
+        if run and ((not chat.draft.strip() and not chat.attachments) or run.video_stop and not run.sent):
             self.tasks.stop(self.key)
         else:
             self.send()
@@ -1084,7 +1101,10 @@ class ChatView(QFrame):
         if not message and not chat.attachments:
             return
         if not message:
-            message = t("Review the attached files.", "Изучи приложенные файлы.")
+            message = (t("Analyze the videos and highlight key moments with timestamps.",
+                         "Разбери видео. Отметь важные моменты с таймкодами.")
+                       if video_files.specs(chat.attachments)
+                       else t("Review the attached files.", "Изучи приложенные файлы."))
         try:
             if key in self.tasks.running:
                 self.tasks.steer(key, message)

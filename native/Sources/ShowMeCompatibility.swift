@@ -16,7 +16,10 @@ extension ShowMeClip {
         switch ext.lowercased() {
         case "webm", "mkv", "mka": return "matroska"
         case "opus", "ogg", "oga", "ogv": return "ogg"
-        case "avi": return "avi"
+        case "avi", "flv": return ext.lowercased()
+        case "wmv": return "asf"
+        case "mpg", "mpeg": return "mpeg"
+        case "mts", "m2ts": return "mpegts"
         default: return nil
         }
     }

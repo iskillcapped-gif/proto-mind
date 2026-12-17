@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 import time
 from dataclasses import dataclass, field, replace
 from uuid import uuid4
@@ -14,6 +15,7 @@ from proto_mind.native_agent import FULL_ACCESS_CONFIRMATION, PROJECT_CONFIRMATI
 from proto_mind.native_bridge import MAX_INPUT_CHARS, describe_input
 from proto_mind.native_claude_sessions import BOOTSTRAP_MESSAGES
 from proto_mind.project_recall_search import HYBRID
+from windows import video_files
 from windows.action_preview import Observation
 from windows.chat_activity import live_log, send_position
 from windows.bridge import Bridge
@@ -41,6 +43,9 @@ class Execution:
     ancestors: tuple = ()
     pane: int = 0
     media: dict | None = None
+    video_ref: dict | None = field(default=None, repr=False)
+    video_stop: threading.Event | None = field(default=None, repr=False)
+    video_status: str = ""
     prompt: str = ""
     selected: dict = field(default_factory=dict)
     screen: bool = False
@@ -63,6 +68,8 @@ def check_response(run, data):
 
     if data.get("conversation_id") != run.chat.id:
         raise ValueError("Mismatched conversation.")
+    if run.video_stop is not None and (not run.video_ref or data.get("operator") or run.chat.model.provider != "codex"):
+        raise ValueError("Missing video turn.")
     if data.get("operator") or run.chat.model.provider == "mock":
         return None
     session = data.get("work_session") or {}
@@ -83,7 +90,7 @@ def check_response(run, data):
         or ref["mode"] != run.mode
     ):
         raise ValueError("The reply targets another task or provider.")
-    if data.get("show_me") != run.media:
+    if data.get("show_me") != (run.video_ref or run.media):
         raise ValueError("Mismatched media reference.")
     for group, field_name in (("images", "image_context"), ("pdfs", "pdf_context")):
         if (data.get(field_name) or []) != run.selected.get(group, []):
@@ -114,6 +121,7 @@ def specs(attachments):
 
 class Tasks(QObject):
     cloudChanged = Signal(bool)
+    videoProgress = Signal(str, str, int, int)
     started = Signal(str)
     changed = Signal(str)
     previewChanged = Signal(str)
@@ -124,6 +132,8 @@ class Tasks(QObject):
     def __init__(self, store: Store, parent=None, factory=Bridge):
         super().__init__(parent)
         self.store = store
+        self.videoProgress.connect(self._video_progress)
+        self.importing_videos = {}
         self.finished = False
         self.vault = Credentials(store.profile.secrets)
         self.running: dict[str, Execution] = {}
@@ -303,6 +313,17 @@ class Tasks(QObject):
         delegated_by="",
     ):
         stored = self.store.chat(key)
+        if not preserve and key in self.importing_videos:
+            raise ValueError(t("Wait for video import to finish.", "Дождитесь добавления видео."))
+        attached = [] if preserve else stored.attachments
+        videos = video_files.specs(attached)
+        regular = [item for item in attached if item["kind"] != "videos"]
+        if videos:
+            video_files.plan(videos)
+            if (stored.model.provider != "codex" or media or authorized or delegated_by or ancestors or
+                    text.strip().startswith("/") or self.store.get("branch." + key)):
+                raise ValueError(t("Send videos in a regular Codex message outside a branch operation.",
+                                   "Отправьте видео в обычном сообщении Codex после создания ветки."))
         if self.store.get("detached." + key):
             raise ValueError(t("The previous profile was removed. Choose a model to resume this chat.",
                                "Профиль удалён. Чтобы продолжить этот чат, выберите модель."))
@@ -321,7 +342,7 @@ class Tasks(QObject):
             chat,
             text,
             approved=approved,
-            attachments=[] if preserve else chat.attachments,
+            attachments=regular,
             media=media,
             criteria=criteria,
         )
@@ -393,7 +414,9 @@ class Tasks(QObject):
             media=media,
             screen=params.get("windows_screen_tools", False),
             prompt=text,
-            selected=specs([] if preserve else chat.attachments),
+            selected=specs(regular),
+            video_stop=threading.Event() if videos else None,
+            video_status=t("Checking video support", "Проверяю поддержку видео") if videos else "",
         )
         params["run_id"] = turn
         self.started.emit(key)
@@ -409,6 +432,8 @@ class Tasks(QObject):
                 )
                 return
             try:
+                if videos and not current():
+                    raise ValueError(t("Chat changed before sending video.", "Чат изменился до отправки видео."))
                 if authorized is not None and not authorized():
                     self._finish(
                         execution,
@@ -427,22 +452,84 @@ class Tasks(QObject):
             except Exception as exc:
                 self._finish(execution, None, {"message": str(exc), "unknown": True})
 
-        if (chat.full or project) and not text.startswith("/"):
-            grant = dict(
-                conversation_id=key,
-                mode=mode,
-                confirmation=PROJECT_CONFIRMATION if project else FULL_ACCESS_CONFIRMATION,
-                cloud_consent=True,
-            )
-            if chat.workspace:
-                grant["workspace_root"] = chat.workspace
-            try:
-                pipe.request("agent_access", grant, dispatch)
-            except Exception as exc:
-                self._finish(execution, None, {"message": str(exc)})
+        def current():
+            now = self.store.chat(key)
+            return not self.finished and not now.archived and self.flow.scope(now) == execution.scope
+
+        def authorize():
+            if execution.stopping or self.finished or self.running.get(key) is not execution:
+                if not self.finished:
+                    dispatch()
+                return
+            if (chat.full or project) and not text.startswith("/"):
+                grant = dict(
+                    conversation_id=key,
+                    mode=mode,
+                    confirmation=PROJECT_CONFIRMATION if project else FULL_ACCESS_CONFIRMATION,
+                    cloud_consent=True,
+                )
+                if chat.workspace:
+                    grant["workspace_root"] = chat.workspace
+                try:
+                    pipe.request("agent_access", grant, dispatch)
+                except Exception as exc:
+                    self._finish(execution, None, {"message": str(exc)})
+            else:
+                dispatch()
+
+        if videos:
+            from windows.design import Background
+
+            profile = self.store.profile
+
+            def ready(ref, error):
+                if self.finished or self.running.get(key) is not execution or execution.done:
+                    video_files.cleanup(profile.state, ref)
+                    return
+                execution.video_ref = ref
+                if error or not current() or execution.stopping:
+                    dispatch(error={"message": error or t("Stopped before sending video.",
+                                                          "Остановлено до отправки видео.")})
+                    return
+                params["show_me"] = ref
+                execution.video_status = t("Sending video to Codex", "Передаю видео в Codex")
+                self.changed.emit(key)
+                authorize()
+
+            def checked(data, error):
+                if self.finished or self.running.get(key) is not execution:
+                    return
+                if execution.stopping or error or not current():
+                    dispatch(error=error or dict(message=t("Stopped before sending video.", "Остановлено до отправки видео.")))
+                    return
+                models = (data or {}).get("models", [])
+                name = chat.model.model
+                selected = next((item for item in models if (item["id"] == name if name else item.get("default"))), {})
+                inputs = selected.get("input_modalities", [])
+                if "image" not in inputs:
+                    dispatch(error=dict(message=t("Choose a Codex model with image input.",
+                                                  "Выберите модель Codex с поддержкой изображений.")))
+                    return
+                if "audio" not in inputs and any(v["sound"] for v in videos):
+                    dispatch(error=dict(message=t("Mute the videos or select a model with audio input.",
+                                                  "Отключите звук у видео или выберите модель с поддержкой звука.")))
+                    return
+                execution.video_status = t("Checking video files", "Проверяю видеофайлы")
+                self.changed.emit(key)
+                Background(self, lambda: video_files.prepare(
+                    videos, profile.state, profile.root, key, mode, execution.video_stop,
+                    lambda i, n: self.videoProgress.emit(key, turn, i, n)), ready)
+
+            self.service("models", {}, checked, account=chat.model.account)
         else:
-            dispatch()
+            authorize()
         return turn
+
+    def _video_progress(self, key, turn, part, total):
+        run = self.running.get(key)
+        if run and run.turn == turn and not (run.stopping or run.done or run.sent):
+            run.video_status = t("Preparing video", "Готовлю видео") + f" · {part}/{total}"
+            self.changed.emit(key)
 
     def _event(self, key, e):
         run = self.running.get(key)
@@ -452,7 +539,14 @@ class Tasks(QObject):
         if name == "computer_preview":
             # Mac helper side channel. Windows displays only locally approved frames.
             return
-        if name == "queue_owner" or name and name.startswith("codex_"):
+        if name == "video_progress":
+            index, count = e.get("index"), e.get("count")
+            if (run.video_ref and e.get("conversation_id") == key and type(index) is int
+                    and count == run.video_ref["requests"] and 1 <= index <= count):
+                title = (t("Combining findings", "Собираю общий ответ") if index == count and count > 1
+                         else t("Analyzing video", "Разбираю видео"))
+                run.video_status = f"{title} · {index}/{count}"
+        elif name == "queue_owner" or name and name.startswith("codex_"):
             self.flow.event(run, e)
         elif name == "answer_delta":
             run.text += str(e.get("delta", ""))
@@ -506,6 +600,8 @@ class Tasks(QObject):
             return
         self.flow.pause(key)
         run.stopping = True
+        if run.video_stop is not None:
+            run.video_stop.set()
         self.show_preview(run, None)
         run.steering = ""
         self.changed.emit(key)
@@ -589,6 +685,7 @@ class Tasks(QObject):
         if run.done or self.running.get(chat) is not run:
             return
         self.show_preview(run, None)
+        video_files.cleanup(self.store.profile.state, run.video_ref)
         details = {}
         if run.chat.model.provider == "codex" and not run.prompt.startswith("/"):
             details["access_mode"] = run.mode
@@ -601,6 +698,9 @@ class Tasks(QObject):
         if error:
             status = "unknown" if error.get("unknown") else "failed"
             text = error.get("message") or t("Check this turn.", "Проверьте этот ход.")
+            if run.video_stop is not None and run.stopping and not run.sent:
+                status = "stopped"
+                text = t("Stopped before sending video.", "Остановлено до отправки видео.")
             if error.get("resets_at") and status == "failed" and run.chat.model.provider == "claude":
                 details["resets_at"] = error["resets_at"]
                 details["claude_account"] = error.get("claude_account", "")
@@ -671,6 +771,7 @@ class Tasks(QObject):
         try:
             ok = self.store.finish(chat, turn, status, text, detail=details, unread=not self.visible(chat),
                                    goal=self.flow.goal_progress(run),
+                                   restore=run.chat if run.video_stop is not None and self.flow.scope(self.store.chat(chat)) == run.scope else None,
                                    branched=run.branch and (bool(run.flow.get("features")) or status=="complete"))
         except (sqlite3.Error, OSError, ValueError):
             ok = False
@@ -698,7 +799,12 @@ class Tasks(QObject):
 
     def close(self):
         self.finished = True
+        for stop in self.importing_videos.values():
+            stop.set()
         for run in list(self.running.values()):
+            if run.video_stop is not None:
+                run.video_stop.set()
+            video_files.cleanup(self.store.profile.state, run.video_ref)
             self.show_preview(run, None)
         self.pulse.stop()
         self.renewals.close()
