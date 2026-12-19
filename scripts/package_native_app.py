@@ -142,6 +142,7 @@ def smoke_runtime(app: Path) -> None:
     python = resources / "runtime/python/bin/python3"
     executable = resources / "runtime/codex/bin/codex"
     run(python, "--version")
+    run(python, "-I", "-B", resources / "core/proto_mind/live_rtc.py", "--check", timeout=30)
     run(executable, "--version")
     run(resources / "core/claude_packages/claude_agent_sdk/_bundled/claude", "--version")
     with tempfile.TemporaryDirectory(prefix="pm-package-check-") as temporary:
@@ -219,8 +220,10 @@ def package(root: Path, binaries: Path, output: Path, cache: Path, identity: str
             "--destination", resources / "core/document_packages")
         run(runtime / "python/bin/python3", root / "scripts/prepare_claude_runtime.py", "--python", runtime / "python/bin/python3",
             "--destination", resources / "core/claude_packages")
+        run(runtime / "python/bin/python3", root / "scripts/prepare_live_runtime.py", "--python", runtime / "python/bin/python3",
+            "--destination", resources / "core/live_packages")
         files = source_inventory(root)
-        for required in ("native_local_profile.py", "native_chat_videos.py", "acp_agents.py", "native_acp.py",
+        for required in ("live_rtc.py", "native_local_profile.py", "native_chat_videos.py", "acp_agents.py", "native_acp.py",
                          "automation_intent.py", "automation_jobs.py", "automation_models.py",
                          "automation_schedule.py", "automation_sources.py", "automations.py"):
             if Path("proto_mind", required) not in files:
@@ -251,6 +254,8 @@ def package(root: Path, binaries: Path, output: Path, cache: Path, identity: str
         shutil.copy2(root / "native/Distribution/THIRD_PARTY_NOTICES.md", licenses / "README.md")
         shutil.copy2(root / "requirements-documents.txt", licenses / "document-requirements.txt")
         shutil.copy2(root / "requirements-claude.txt", licenses / "claude-requirements.txt")
+        shutil.copy2(root / "requirements-live.txt", licenses / "live-requirements.txt")
+        shutil.copy2(root / "assets/pulse.png", resources / "pulse.png")
         run("/bin/bash", root / "scripts/build_native_icon.sh", resources / "ProtoMindCube.icns")
         manifest = {"schema": 1, "version": plist["CFBundleShortVersionString"], "build": plist["CFBundleVersion"],
                     "platform": lock["platform"], "signing": "ad-hoc beta" if identity == "-" else "Developer ID; notarization pending",
@@ -261,6 +266,9 @@ def package(root: Path, binaries: Path, output: Path, cache: Path, identity: str
                     "document_runtime": {"requirements_sha256": sha256(root / "requirements-documents.txt"),
                         "requirements": "Licenses/document-requirements.txt", "packages": "core/document_packages",
                         "notice": "Wheel hashes are pinned. Package dist-info directories retain licenses and metadata. Installation inventory precedes Apple code signing."}}
+        manifest["live_runtime"] = {"requirements_sha256": sha256(root / "requirements-live.txt"),
+            "packages": "core/live_packages", "requirements": "Licenses/live-requirements.txt",
+            "notice": "Isolated aiortc/PyAV helper. Original package licenses are in the dist-info directories."}
         manifest["claude_runtime"] = {"requirements_sha256": sha256(root / "requirements-claude.txt"),
             "packages": "core/claude_packages", "requirements": "Licenses/claude-requirements.txt",
             "executable_sha256": sha256(resources / "core/claude_packages/claude_agent_sdk/_bundled/claude"),

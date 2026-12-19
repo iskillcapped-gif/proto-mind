@@ -13,6 +13,7 @@ command -v swift >/dev/null || { echo "Install Apple Command Line Tools before b
 DOCUMENT_PYTHON_VERSION="$("${PYTHON_BIN}" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
 "${PYTHON_BIN}" scripts/prepare_document_runtime.py --python "${PYTHON_BIN}" --destination "${PROJECT_DIR}/dist/document-runtime-${DOCUMENT_PYTHON_VERSION}"
 "${PYTHON_BIN}" scripts/prepare_claude_runtime.py --python "${PYTHON_BIN}" --destination "${PROJECT_DIR}/dist/claude-runtime-${DOCUMENT_PYTHON_VERSION}"
+"${PYTHON_BIN}" scripts/prepare_live_runtime.py --python "${PYTHON_BIN}" --destination "${PROJECT_DIR}/dist/live-runtime-${DOCUMENT_PYTHON_VERSION}"
 
 swift build "${PROTO_MIND_SWIFT_BUILD_ARGS[@]}" -c release --product ProtoMindNative
 swift build "${PROTO_MIND_SWIFT_BUILD_ARGS[@]}" -c release --product ProtoMindPDF
@@ -28,7 +29,7 @@ cp proto_mind/recall_vectors.LICENSE "${CONTENTS}/Resources/Licenses/Blink-LICEN
 cp native/Distribution/SwiftTerm-LICENSE.txt "${CONTENTS}/Resources/Licenses/"
 cp native/Info.plist "${CONTENTS}/Info.plist"
 cp -R native/Resources/*.lproj "${CONTENTS}/Resources/"
-cp proto_mind/inline_app.html proto_mind/interactive_demo.html "${CONTENTS}/Resources/"
+cp assets/pulse.png proto_mind/inline_app.html proto_mind/interactive_demo.html "${CONTENTS}/Resources/"
 scripts/build_native_icon.sh "${CONTENTS}/Resources/ProtoMindCube.icns"
 
 # Machine-local build metadata, not credentials or a public distributable config.

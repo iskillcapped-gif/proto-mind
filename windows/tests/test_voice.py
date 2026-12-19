@@ -100,7 +100,7 @@ class AudioTests(unittest.TestCase):
         self.assertEqual(set(COMMAND_MODELS), choices)
         for model in choices:
             live = start(str(uuid4()), "quartz", "ru", model)["session"]
-            self.assertEqual(live["model"], "gpt-live-1")
+            self.assertEqual(live["model"], "gpt-live-1.2")
             self.assertEqual(live["audio"]["output"]["voice"], "quartz")
             backend = live["delegation"]["responses"]
             self.assertEqual(backend["model"], model)
@@ -355,6 +355,310 @@ class VoiceTests(unittest.TestCase):
         self.assertIsNone(self.host.cube.folded)
         self.assertEqual(panel.detail.text(), "Audio device offline")
         panel.close()
+
+    def test_live_webrtc_payload_and_audio_only_opt_out(self):
+        from windows.live_rtc import create_body
+        text = "v=0\r\nm=audio 9 RTP\r\nm=video 9 RTP\r\na=rtpmap:99 H264/90000\r\nm=application 9 DTLS\r\n"
+        params = start(self.key, "quartz", "ru", "gpt-6.2-sol")
+        body = create_body(params, text)
+        self.assertEqual(set(body), {"session", "transport"})
+        self.assertEqual(body["transport"], dict(type="webrtc", sdp=text))
+        self.assertEqual(body["session"]["audio"], {"output": {"voice": "quartz"}})
+        self.assertEqual(body["session"]["delegation"], params["session"]["delegation"])
+        self.assertIn("format", params["session"]["audio"])
+        with self.assertRaises(ValueError):
+            create_body(params, text.replace("H264", "VP8"))
+        settings = VoicePreferences(self.host)
+        self.addCleanup(settings.deleteLater)
+        self.assertFalse(settings.audio_only.isChecked())
+        settings.audio_only.setChecked(True)
+        self.assertTrue(self.store.get("voice.audioOnly"))
+        live = Live(self.host, self.key, self.host)
+        self.addCleanup(live.close)
+        with (patch.object(self.host.tasks.vault, "read", return_value="fixture"),
+              patch.object(live.audio, "start"), patch.object(live.mic, "start"),
+              patch.object(live.ws, "open") as socket, patch("windows.live.LiveRTC") as peer):
+            live.connect("quartz", "ru", "gpt-6.2-sol")
+            socket.assert_not_called()
+            live.uplink(b"\x00" * 960)
+            socket.assert_called_once()
+            peer.assert_not_called()
+
+    def test_live_screen_is_local_until_confirmation_then_cube_stops_without_hangup(self):
+        from PySide6.QtCore import QRectF
+        from PySide6.QtGui import QColor, QImage, QPainter
+        from unittest.mock import Mock
+
+        self.store.set("voice.mode", "live")
+        panel = self.host.voice = VoicePanel(self.host, self.key, demo=True)
+        panel.channel = Mock(running=True, closed=False)
+        panel.show()
+        panel.show_phase("listening")
+        card = panel.screen_card
+
+        def gallery(name):
+            folder = os.getenv("PM_SCREEN_GALLERY")
+            if folder:
+                self.app.processEvents()
+                target = Path(folder)
+                target.mkdir(exist_ok=True, parents=True)
+                self.assertTrue(panel.grab().save(str(target / (name + ".png"))))
+
+        sample = QImage(640, 360, QImage.Format_RGB32)
+        sample.fill(QColor("#182438"))
+        paint = QPainter(sample)
+        for i in range(1, 10):
+            height = (i % 4 + 1) * 14 + i * 9
+            paint.fillRect(132+i*33, 244-height, 20, height, QColor("#52e1ca"))
+        paint.end()
+        try:
+            self.assertFalse(panel.eye.isEnabled())
+            card.feedback(dict(op="video", available=True))
+            self.assertTrue(panel.eye.isEnabled())
+            with patch("windows.live_screen.QWindowCapture.capturableWindows", return_value=[]):
+                panel.eye.click()
+            self.assertEqual(card.stage, "choosing")
+            self.assertIsNone(card.source)
+            card.choice.setCurrentIndex(0)
+            card.accept(sample)
+            card.preview.region = QRectF(.25, .25, .5, .5)
+            card.refresh()
+            gallery("windows-preview")
+            self.assertEqual(card.stage, "preview")
+            panel.channel.share.assert_not_called()
+            panel.channel.frame.assert_not_called()
+            card.go.click()
+            token = card.token
+            card.accept(sample)
+            panel.channel.share.assert_called_once_with(token)
+            jpg, submitted = panel.channel.frame.call_args.args
+            decoded = QImage.fromData(jpg)
+            self.assertEqual((decoded.width(), decoded.height(), submitted), (320, 180, token))
+            self.assertEqual(card.stage, "starting")
+            card.feedback(dict(op="sharing", id=token))
+            self.assertEqual(card.stage, "live")
+            gallery("windows-live")
+            self.assertFalse(self.store.chat(self.key).attachments)
+            panel.collapse()
+            self.assertTrue(self.host.cube.stop_video.isVisible())
+            if folder := os.getenv("PM_SCREEN_GALLERY"):
+                self.app.processEvents()
+                self.host.cube.grab().save(str(Path(folder)/"windows-cube.png"))
+            self.host.cube.stop_video.click()
+            self.assertIsNone(card.token)
+            panel.channel.share.assert_called_with(None)
+            panel.channel.close.assert_not_called()
+            card.feedback(dict(op="sharing", id=token))
+            card.accept(sample)
+            self.assertEqual(panel.channel.frame.call_count, 1)
+            self.assertTrue(card.preview.frame.isNull())
+            self.assertFalse(self.host.cube.stop_video.isVisible())
+            self.assertFalse(self.store.chat(self.key).attachments)
+            self.assertFalse(self.store.chat(self.key).has_messages)
+            self.assertFalse((self.store.profile.root / "clipboard").exists())
+            panel.restore()
+            with patch("windows.live_screen.QWindowCapture.capturableWindows", return_value=[]):
+                panel.eye.click()
+            card.accept(sample)
+            panel.collapse()
+            self.assertEqual(card.stage, "off")
+            self.assertEqual(panel.channel.frame.call_count, 1)
+        finally:
+            panel.close()
+
+    def test_live_rtc_one_offer_only_and_no_charge_before_mic(self):
+        from windows.live_rtc import LiveRTC, PEER
+        from unittest.mock import Mock
+        from PySide6.QtNetwork import QNetworkRequest
+
+        live = Live(self.host, self.key, self.host)
+        self.addCleanup(live.close)
+        with (patch.object(self.host.tasks.vault, "read", return_value="fixture"),
+              patch.object(live.audio, "start"), patch.object(live.mic, "start"),
+              patch.object(live.ws, "open") as socket, patch("windows.live.LiveRTC") as factory):
+            live.connect("quartz", "ru", "gpt-6.2-sol")
+            factory.return_value.begin.assert_not_called()
+            live.uplink(bytes(960))
+            live.uplink(bytes(960))
+            factory.return_value.begin.assert_called_once_with("fixture", live.initial)
+            socket.assert_not_called()
+        if not os.getenv("PM_LIVE_PEER_CHECK"):
+            return
+        self.assertTrue(PEER.is_file())
+        rtc = LiveRTC()
+        errors = []
+        rtc.failure.connect(errors.append)
+        reply = Mock()
+        reply.attribute.return_value = 403
+        with patch.object(rtc.network, "post", return_value=reply) as post:
+            rtc.begin("private-fixture", start(self.key, "quartz", "ru", "gpt-6.2-sol"))
+            until(lambda: post.called or bool(errors), timeout=15)
+            self.assertFalse(errors)
+            post.assert_called_once()
+            request, data = post.call_args.args
+            self.assertEqual(request.url().toString(), "https://api.openai.com/v1/live/sessions")
+            self.assertEqual(request.attribute(QNetworkRequest.RedirectPolicyAttribute),
+                             QNetworkRequest.ManualRedirectPolicy)
+            self.assertIn("H264/90000", json.loads(data)["transport"]["sdp"])
+            self.assertNotIn(b"private-fixture", data)
+            self.assertNotIn("private-fixture", str(rtc.peer.arguments()))
+            rtc.answered()
+            self.assertEqual(len(errors), 1)
+            self.assertIn("403", errors[0])
+            post.assert_called_once()
+
+    def test_screen_pause_disconnect_and_invalid_crop(self):
+        from windows.live_screen import Selection, interrupts_capture
+        from PySide6.QtCore import QRectF
+        from PySide6.QtGui import QImage
+
+        for code in (2, 4, 6, 7):
+            self.assertTrue(interrupts_capture(0x02B1, code))
+        self.assertTrue(interrupts_capture(0x0218, 4))
+        self.assertFalse(interrupts_capture(0x000F, 7))
+        frame = QImage(400, 300, QImage.Format_RGB32)
+        region = Selection()
+        self.addCleanup(region.deleteLater)
+        region.region = QRectF(.49, .49, .0001, .0001)
+        with self.assertRaises(ValueError):
+            region.selected(frame)
+
+    def test_local_preview_reselection_lost_source_and_revocation(self):
+        from PySide6.QtGui import QImage
+        from PySide6.QtMultimedia import QVideoFrame, QVideoSink
+        from unittest.mock import Mock, call
+
+        self.store.set("voice.mode", "live")
+        panel = self.host.voice = VoicePanel(self.host, self.key, demo=True)
+        self.addCleanup(panel.close)
+        panel.channel = Mock(running=True, closed=False)
+        card = panel.screen_card
+        card.feedback(dict(op="video", available=True))
+        panel.show_phase("listening")
+        picture = QImage(1800, 1200, QImage.Format_RGB32)
+        picture.fill(0xFF449977)
+        source_a, source_b = Mock(), Mock()
+        source_a.description.return_value = "First"
+        source_b.description.return_value = "Second"
+        with (patch("windows.live_screen.QWindowCapture") as capture,
+              patch("windows.live_screen.QMediaCaptureSession"),
+              patch("windows.live_screen.watch_session") as watch,
+              patch("windows.live_screen.QVideoSink", side_effect=lambda _: QVideoSink())):
+            capture.capturableWindows.return_value = [source_a, source_b]
+            capture.side_effect = lambda session: Mock()
+            card.toggle()
+            card.select(0)
+            first = card.source
+            card.sink.setVideoFrame(QVideoFrame(picture))
+            card.sample()
+            self.assertEqual(card.stage, "preview")
+            self.assertEqual(card.preview.frame.height(), 720)
+            card.select(1)
+            first.stop.assert_called_once()
+            card.lost(first)
+            self.assertTrue(card.preview.frame.isNull())
+            card.confirm()
+            panel.channel.share.assert_not_called()
+            card.sink.setVideoFrame(QVideoFrame(picture))
+            card.sample()
+            card.confirm()
+            card.feedback(dict(op="sharing", id=card.token))
+            panel.mute()
+            card.sample()
+            self.assertEqual(card.stage, "live")
+            self.assertEqual(panel.channel.frame.call_count, 1)
+            source_b.isValid.return_value = False
+            card.sample()
+            self.assertEqual(card.stage, "off")
+            self.assertTrue(card.preview.frame.isNull())
+            panel.channel.share.assert_called_with(None)
+            self.assertEqual([item.args[1] for item in watch.call_args_list], [True, False, True, False])
+            card.toggle()
+            card.select(0)
+            card.sink.setVideoFrame(QVideoFrame(picture))
+            card.sample()
+            card.confirm()
+            self.store.set("consent", False)
+            card.sample()
+            self.assertFalse(card.timer.isActive())
+            self.assertEqual(card.stage, "off")
+            self.assertEqual(panel.channel.frame.call_count, 1)
+            self.assertEqual(panel.channel.share.call_args_list[-1], call(None))
+            panel.channel.close.assert_not_called()
+
+    @unittest.skipUnless(os.getenv("PM_LIVE_PEER_CHECK"), "needs prepared WebRTC runtime")
+    def test_voice_qt_call_and_video_reach_the_offline_peer(self):
+        import subprocess
+        import sys
+        from unittest.mock import Mock
+        from PySide6.QtCore import QRectF
+        from PySide6.QtGui import QImage
+        from windows.live_rtc import PEER, LiveRTC
+
+        self.store.set("voice.mode", "live")
+        panel = self.host.voice = VoicePanel(self.host, self.key, demo=True)
+        self.addCleanup(panel.close)
+        live = panel.channel = Live(self.host, self.key, panel)
+        live.video.connect(panel.screen_card.feedback)
+        errors, sound, captions, packets = [], [], [], []
+        live.failed.connect(errors.append)
+        live.caption.connect(lambda role, delta, _: captions.append(delta))
+        rtc = LiveRTC()
+        self.addCleanup(rtc.abort)
+        rtc.packet.connect(lambda msg: packets.append(json.loads(msg)))
+        reply = Mock()
+        reply.attribute.return_value = 201
+        with (patch.object(self.host.tasks.vault, "read", return_value="test-only"),
+              patch.object(live.audio, "start"), patch.object(live.audio, "push", side_effect=sound.append),
+              patch.object(live.mic, "start"), patch("windows.live.LiveRTC", return_value=rtc),
+              patch.object(rtc.network, "post", return_value=reply) as post,
+              subprocess.Popen([sys.executable, "-I", "-B", "-u", str(PEER.parents[1]/"scripts/test_live_peer.py"),
+                                "--answer"], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as server):
+            try:
+                live.connect("quartz", "ru", "gpt-6.2-sol")
+                live.uplink(bytes(960))
+                until(lambda: post.called or bool(errors), timeout=10)
+                self.assertFalse(errors)
+                offer = json.loads(post.call_args.args[1])["transport"]
+                server.stdin.write(json.dumps(offer).encode() + b"\n")
+                server.stdin.close()
+                answer = server.stdout.readline(256_000)
+                reply.readAll.return_value = answer
+                reply.bytesAvailable.return_value = len(answer)
+                rtc.answered()
+                until(lambda: live.running or bool(errors), timeout=10)
+                self.assertFalse(errors)
+                card = panel.screen_card
+                self.assertTrue(card.allowed())
+                with patch("windows.live_screen.QWindowCapture.capturableWindows", return_value=[]):
+                    card.toggle()
+                image = QImage(640, 360, QImage.Format_RGB32)
+                image.fill(0xFF33AAFF)
+                card.accept(image)
+                card.preview.region = QRectF(.25, .25, .5, .5)
+                card.confirm()
+                from PySide6.QtTest import QTest
+                for i in range(50):
+                    live.uplink((b"\x00\x1f" * 10 + b"\x00\xe1" * 10) * 24)
+                    if i % 5 == 0:
+                        card.accept(image)
+                    QTest.qWait(20)
+                until(lambda: card.stage == "live" and captions and sound, timeout=4)
+                self.assertEqual(set(captions), {"320x180"})
+                self.assertTrue(all(len(block) == 960 for block in sound))
+                card.stop()
+                live.close()
+                until(lambda: packets[-1]["type"] == "session.closed", timeout=4)
+                usage = packets[-1]["usage"]
+                self.assertGreater(usage["mic"], 0)
+                self.assertGreater(usage["images"], 0)
+                self.assertEqual((usage["visible"], usage["hidden"]), (1, 1))
+                self.assertFalse(errors)
+                self.assertEqual(server.wait(4), 0)
+                post.assert_called_once()
+            finally:
+                if server.poll() is None:
+                    server.kill()
 
     def test_correction_and_manual_review(self):
         v = self.session()

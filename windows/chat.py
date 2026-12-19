@@ -13,7 +13,6 @@ from PySide6.QtGui import (
     QColor,
     QPainter,
     QPen,
-    QPixmap,
     QTextBlockFormat,
     QTextCursor,
     QTextDocument,
@@ -35,9 +34,9 @@ from proto_mind.native_bridge import describe_input
 from windows import video_files, video_view
 from windows.inline_document import InlineDocument, answer_parts, live_text
 from windows.chat_activity import activity_text, live_items, live_log, segments, stream_tail
+from windows import appearance
 from windows.design import (
     GOLD,
-    ICON,
     INK,
     MINT,
     SOFT,
@@ -188,7 +187,7 @@ class Pulse(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(QPen(QColor("#33403f"), 2))
         p.drawEllipse(QRectF(2, 2, 13, 13))
-        p.setPen(QPen(QColor(MINT), 2, Qt.SolidLine, Qt.RoundCap))
+        p.setPen(QPen(QColor(appearance.accent()), 2, Qt.SolidLine, Qt.RoundCap))
         p.drawArc(QRectF(2, 2, 13, 13), int((-time.monotonic() * 350 % 360) * 16), 112 * 16)
         p.end()
 
@@ -200,11 +199,7 @@ class Start(QWidget):
         self.host = view.host
         self.lay = box(self, gap=12)
         self.lay.addStretch(5)
-        mark = QLabel()
-        mark.setPixmap(QPixmap(ICON).scaledToWidth(128, Qt.SmoothTransformation))
-        pix = mark.pixmap()
-        pix.setDevicePixelRatio(2)
-        mark.setPixmap(pix)
+        mark = appearance.Mark("cube", 64)
         self.mark = mark
         self.lay.addWidget(mark, 0, Qt.AlignCenter)
         self.title = text(t("What shall we work on?", "Чем займёмся?"), 28, TEXT, True, True)
@@ -729,6 +724,12 @@ class ChatView(QFrame):
         feedback.addWidget(extra)
         learning_state = (detail.get("learning") or {}).get("state")
         turn_id = row["turn"] or ""
+        if turn_id and detail.get("turn_reference") and (detail.get("knowledge_context") or {}).get("project_memory"):
+            from windows.learning import LearningExplanation
+
+            title = t("Why did PM suggest this?", "Почему ПМ так решил?")
+            l.addWidget(button("memory", title, lambda: LearningExplanation(self, self.host, chat.id, turn=turn_id).show(),
+                               label=title, style="neutral", size=28, pixels=15))
         offer = learning_state == "review" or (learning_state == "waiting_for_patch"
                                                 and self.host.store.get("learning.offer." + turn_id, False))
         if offer and turn_id and not self.host.store.get("learning.reviewed." + turn_id, False):

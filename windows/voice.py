@@ -27,6 +27,7 @@ from windows.design import (
 from windows.language import t
 from windows.language_packs import PACKS
 from windows.live import COMMAND_MODELS, Live, selected_command_model
+from windows.live_screen import ScreenCard, interrupts_capture
 from windows.local_voice import Dictation, LocalVoice, spoken_markdown
 from windows.orbit import Orb
 from windows.panes import fit_rect
@@ -82,7 +83,7 @@ class VoicePanel(QDialog):
         symbol = text("")
         symbol.setPixmap(icon("audio", MINT).pixmap(18, 18))
         title.addWidget(symbol)
-        title.addWidget(text(t("PC voice", "Голос ПК") if self.local else "GPT Live 1", 15, TEXT, True))
+        title.addWidget(text(t("PC voice", "Голос ПК") if self.local else "GPT Live 1.2", 15, TEXT, True))
         name = (
             (self.store.get(speaker_key(self.lang), "") or "Windows")
             if self.local
@@ -108,6 +109,10 @@ class VoicePanel(QDialog):
         self.orb = Orb()
         self.orb.setMinimumHeight(105)
         self.main.addWidget(self.orb, 1)
+        self.screen_card = None
+        if not self.local and not self.store.get("voice.audioOnly", False):
+            self.screen_card = ScreenCard(self)
+            self.main.addWidget(self.screen_card, 1)
         self.title = text("", 22, TEXT, True)
         self.title.setAlignment(Qt.AlignCenter)
         self.detail = text("", 14, "#c7cfdf", wrap=True)
@@ -152,6 +157,11 @@ class VoicePanel(QDialog):
         )
         self.log.setEnabled(False)
         self.controls.addStretch()
+        if self.screen_card:
+            self.eye = round_control("eye", t("Share screen", "Показать экран"), self.screen_card.toggle)
+            self.eye.setEnabled(False)
+            self.controls.addWidget(self.eye)
+            self.screen_card.changed.connect(self.sharing_changed)
         for b in (self.mic, self.end, self.log):
             self.controls.addWidget(b)
         self.controls.addStretch()
@@ -169,6 +179,7 @@ class VoicePanel(QDialog):
         self.footer.setFixedHeight(31)
         self.footer.setAlignment(Qt.AlignCenter)
         self.main.addWidget(self.footer)
+        self.base_footer = self.footer.text()
         self.show_phase("connecting")
 
     def begin(self):
@@ -180,6 +191,8 @@ class VoicePanel(QDialog):
                 self.channel.draft.connect(self.draft)
             else:
                 self.channel = Live(self.host, self.key, self)
+                if self.screen_card:
+                    self.channel.video.connect(self.screen_card.feedback)
                 self.channel.ended.connect(lambda: self.show_phase("ended"))
             self.channel.phase.connect(self.show_phase)
             self.channel.meter.connect(self.orb.meter)
@@ -215,6 +228,9 @@ class VoicePanel(QDialog):
         self.phase = phase
         if phase in ("ended", "error"):
             self.timer.stop()
+            if self.screen_card:
+                self.screen_card.available = False
+                self.screen_card.stop()
         elif phase != "connecting" and not self.started:
             self.started = time.monotonic()
             self.timer.start()
@@ -231,6 +247,8 @@ class VoicePanel(QDialog):
         self.title.setText(titles.get(phase, ""))
         self.mic.setEnabled(phase not in ("connecting", "ended", "error"))
         self.shrink.setEnabled(phase not in ("ended", "error"))
+        if self.screen_card:
+            self.eye.setEnabled(self.screen_card.allowed())
         self.render()
         self.host.cube.refresh()
 
@@ -245,6 +263,27 @@ class VoicePanel(QDialog):
         self.render()
         if self.compact:
             self.host.cube.sync_controls()
+
+    def sharing_changed(self):
+        if self.closed:
+            return
+        screen = self.screen_card
+        showing = screen.sharing
+        self.eye.setEnabled(screen.allowed())
+        self.eye.setIcon(icon("stop" if showing else "eye" if screen.stage == "off" else "close",
+                              GOLD if showing else MINT, 22))
+        label = (t("Stop sharing", "Остановить показ") if showing else
+                 t("Share a window, screen or region", "Показать окно, экран или область")
+                 if screen.stage == "off" else t("Cancel sharing", "Отменить показ"))
+        self.eye.setAccessibleName(label)
+        self.eye.setToolTip(label)
+        self.footer.setText(
+            t("Video + voice $0.07/min · No system audio\nCommand model charges are separate.",
+              "С видео $0,07/мин · Без системного звука\nКоманды и токены изображений оплачиваются отдельно.")
+            if showing or screen.stage == "preview" else self.base_footer
+        )
+        self.host.cube.sync_controls()
+        self.render()
 
     def render(self):
         speaking = self.local and self.phase == "speaking"
@@ -286,6 +325,18 @@ class VoicePanel(QDialog):
             value = self.latest or t(
                 "Talk naturally. You can interrupt.", "Говорите как обычно. Можно перебивать."
             )
+        card = self.screen_card
+        if card and self.phase not in ("error", "ended"):
+            if card.stage == "preview":
+                value = t("OpenAI gets video. Each command may include up to 8 frames, even just after stopping.",
+                          "OpenAI получит видео. До 8 кадров в каждой команде, даже сразу после остановки.")
+            elif card.sharing:
+                value = (t("Mic off. Video continues.", "Микрофон выключен. Показ продолжается.") if self.muted else
+                         t("Stop sharing without ending the call.", "Можно остановить показ и продолжать разговор."))
+            elif card.stage == "choosing":
+                value = t("Review the local preview before sharing.", "Перед показом проверьте изображение.")
+            elif card.notice and not self.message:
+                value = card.notice
         self.detail.setToolTip(value[:1800])
         short = " ".join(value.split())
         maximum = 86
@@ -346,6 +397,8 @@ class VoicePanel(QDialog):
     def collapse(self):
         if self.compact or self.closed or self.phase in ("error", "ended"):
             return
+        if self.screen_card and not self.screen_card.sharing:
+            self.screen_card.stop()
         self.compact = True
         self.host.cube.fold_voice(self)
         self.hide()
@@ -367,6 +420,16 @@ class VoicePanel(QDialog):
         else:
             self.collapse()
 
+    def nativeEvent(self, kind, message):
+        card = getattr(self, "screen_card", None)
+        if card and card.watched is not None and kind == "windows_generic_MSG" and message:
+            from ctypes import wintypes
+
+            msg = wintypes.MSG.from_address(int(message))
+            if interrupts_capture(msg.message, msg.wParam):
+                card.stop()
+        return super().nativeEvent(kind, message)
+
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
             if self.windowHandle() and self.windowHandle().startSystemMove():
@@ -383,6 +446,8 @@ class VoicePanel(QDialog):
     def closeEvent(self, event):
         if not self.closed:
             self.closed = True
+            if self.screen_card:
+                self.screen_card.stop()
             self.timer.stop()
             self.host.cube.release_voice(self)
             if self.channel:

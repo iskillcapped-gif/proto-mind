@@ -36,6 +36,7 @@ enum LearningMode: String, CaseIterable {
 struct LearningScope: Equatable {
     let id: UUID
     let path: String?
+    var account: UUID? = nil
     var params: [String: JSONValue] {
         var fields: [String: JSONValue] = ["conversation_id": .string(id.uuidString)]
         if let path { fields["workspace_root"] = .string(path) }
@@ -127,7 +128,18 @@ struct LearningOfferView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(ProjectNote.title(entry["kind"].text) + " · " + learningEvidence(entry["evidence"].text))
                                 .font(.caption).foregroundStyle(.secondary)
+                            if entry["temporal"].text == "exception" {
+                                Text(learningStatus(entry)).font(.caption).foregroundStyle(.orange)
+                            }
                             LearningContent(row: entry)
+                            if !entry["previous"].isNull {
+                                Text(L10n.pick("Заменит прежнее решение", "Replaces the earlier decision"))
+                                    .font(.caption.weight(.medium)).foregroundStyle(.orange)
+                                Text(entry["previous"]["content"].text).font(.caption).foregroundStyle(.secondary)
+                            }
+                            if !entry["connections"].items.isEmpty {
+                                LearningSourceList(app: app, scope: scope, item: entry)
+                            }
                         }
                     }.toggleStyle(.checkbox)
                 }
@@ -154,7 +166,7 @@ struct LearningOfferView: View {
             params["preview"] = review["preview"]
         }
         do {
-            let answer = try await app.serviceClient.request(save ? "learning_save" : "learning_preview", params)
+            let answer = try await app.learningRequest(save ? "learning_save" : "learning_preview", params, scope: scope)
             guard answer["schema"].text == "proto_mind.project_learning.v1" else { throw projectMemoryError() }
             if save {
                 guard answer["state"].text == "saved", answer["count"].integer == selected.count else { throw projectMemoryError() }
@@ -181,7 +193,7 @@ struct LearningSettings: View {
     let scope: LearningScope
     @State private var records: JSONValue = .null
     @State private var query = ""
-    @State private var showHidden = false
+    @State private var libraryView = "active"
     @State private var limit = 12
     @State private var working = false
     @State private var issue: String?
@@ -190,7 +202,7 @@ struct LearningSettings: View {
     @State private var visible: [JSONValue] = []
     @State private var page = 0
     private var requestKey: String {
-        scope.id.uuidString + (scope.path ?? "") + query + String(showHidden) + refresh.uuidString
+        [String(app.learningVisibility(scope)), query, libraryView, refresh.uuidString].joined(separator: "|")
     }
 
     var body: some View {
@@ -201,6 +213,13 @@ struct LearningSettings: View {
             Text(app.learningMode.detail).fixedSize(horizontal: false, vertical: true)
             Label(L10n.pick("Режим для новых сообщений во всех окнах", "Applies to new messages in every window"), systemImage: "macwindow.on.rectangle")
                 .font(.caption).foregroundStyle(.secondary)
+            if scope.path != nil && app.learningMode == .automatic {
+                Toggle(L10n.pick("Искать причины в прошлых чатах", "Look up reasons in past chats"), isOn: $app.searchProjectConversations)
+                    .toggleStyle(.switch)
+                Text(L10n.pick("По вопросам о прошлом ПМ может добавить к запросу короткие фрагменты ваших сообщений из этого проекта и профиля. Только из чатов с включённым обучением.",
+                               "Questions about earlier choices may include short excerpts from your messages in this project and profile. Only chats with learning enabled are eligible."))
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
         } footer: {
             SettingsFooter(scope.path == nil
                 ? L10n.pick("В чатах без папки сохраняются только предпочтения. Они доступны другим чатам без проекта.",
@@ -218,7 +237,10 @@ struct LearningSettings: View {
             }
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField(L10n.pick("Поиск по смыслу и словам", "Search by meaning or words"), text: $query)
+                let hint = libraryView == "history"
+                    ? L10n.pick("Найти решение или причину", "Find a decision or reason")
+                    : L10n.pick("Поиск по смыслу и словам", "Search by meaning or words")
+                TextField(hint, text: $query, prompt: Text(hint))
                     .textFieldStyle(.plain).labelsHidden()
                 if !query.isEmpty {
                     Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
@@ -227,10 +249,16 @@ struct LearningSettings: View {
                 }
             }
             .padding(.vertical, 4)
-            Picker(L10n.pick("Список", "List"), selection: $showHidden) {
-                Text(L10n.pick("В памяти", "Active")).tag(false)
-                Text(L10n.pick("Убрано", "Hidden")).tag(true)
+            Picker(L10n.pick("Список", "List"), selection: $libraryView) {
+                Text(L10n.pick("В памяти", "Active")).tag("active")
+                Text(L10n.pick("История", "History")).tag("history")
+                Text(L10n.pick("Убрано", "Hidden")).tag("hidden")
             }.pickerStyle(.segmented).labelsHidden()
+            if libraryView == "history" {
+                Text(L10n.pick("Здесь прежние версии и разовые исключения. Введите тему, чтобы найти источники.",
+                               "Past versions and one-off exceptions. Enter a topic to find sources."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if let issue { Text(issue).foregroundStyle(.orange).textSelection(.enabled) }
             if !records.isNull && !records["vectors"].flag {
                 Text(L10n.pick("Доступен только поиск по словам. Проверьте установку приложения.", "Word matching only. Check the app installation."))
@@ -241,7 +269,7 @@ struct LearningSettings: View {
                     .foregroundStyle(.secondary)
             }
             ForEach(Array(visible.prefix(limit)), id: \.learningID) { item in
-                LearningRow(item: item) { action in Task { await apply(action, to: item) } }
+                LearningRow(app: app, scope: scope, item: item) { action in Task { await apply(action, to: item) } }
                     .disabled(editID != nil || working)
             }
             if visible.count > limit || records["more"].flag {
@@ -264,7 +292,7 @@ struct LearningSettings: View {
         let offset = page == 0 ? 0 : visible.count
         var params = scope.params
         params["query"] = .string(String(query.prefix(500)))
-        params["view"] = .string(showHidden ? "hidden" : "active")
+        params["view"] = .string(libraryView)
         if offset > 0 {
             params["offset"] = .number(Double(offset))
             params["snapshot"] = records["snapshot"]
@@ -272,7 +300,7 @@ struct LearningSettings: View {
         do {
             if !query.isEmpty && offset == 0 { try await Task.sleep(for: .milliseconds(220)) }
             try Task.checkCancellation()
-            let next = try await app.serviceClient.request("learning_list", params)
+            let next = try await app.learningRequest("learning_list", params, scope: scope)
             try Task.checkCancellation()
             guard next["schema"].text == "proto_mind.project_learning.v1", decisionHashValue(next["snapshot"].text)
             else { throw projectMemoryError() }
@@ -298,20 +326,24 @@ struct LearningSettings: View {
         params["record_hash"] = item["record_hash"]
         params["snapshot"] = records["snapshot"]
         do {
-            _ = try await app.serviceClient.request("learning_feedback", params)
+            _ = try await app.learningRequest("learning_feedback", params, scope: scope)
             refresh = UUID()
         } catch { issue = error.localizedDescription }
     }
 }
 
 private struct LearningRow: View {
+    @ObservedObject var app: AppModel
+    let scope: LearningScope
     let item: JSONValue
     let act: (String) -> Void
     var body: some View {
         DisclosureGroup {
             VStack(alignment: .leading, spacing: 10) {
                 LearningContent(row: item)
-                if item["origin"].text == "manual" {
+                if !item["sources"].items.isEmpty && item["origin"].text != "manual" {
+                    LearningSourceList(app: app, scope: scope, item: item)
+                } else if item["origin"].text == "manual" {
                     Text(item["basis"].text).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 } else {
                     let origin = item["origin"].text == "automatic"
@@ -321,10 +353,12 @@ private struct LearningRow: View {
                         Text(item["basis"].text).textSelection(.enabled)
                     }.font(.caption).foregroundStyle(.secondary)
                 }
-                let seen = String(item["used"].integer) + (item["used"].integer >= 3 ? "+" : "")
-                Text(L10n.pick("Подобрано \(seen) · Помогло \(item["helpful"].integer) · Не помогло \(item["unhelpful"].integer)",
-                               "Selected \(seen) · Helpful \(item["helpful"].integer) · Unhelpful \(item["unhelpful"].integer)"))
-                    .font(.caption).foregroundStyle(.secondary)
+                if item["state"].text != "history" {
+                    let seen = String(item["used"].integer) + (item["used"].integer >= 3 ? "+" : "")
+                    Text(L10n.pick("Подобрано \(seen) · Помогло \(item["helpful"].integer) · Не помогло \(item["unhelpful"].integer)",
+                                   "Selected \(seen) · Helpful \(item["helpful"].integer) · Unhelpful \(item["unhelpful"].integer)"))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 if item["state"].text == "active" {
                     HStack {
                         Button { act("helpful") } label: { Label(L10n.pick("Помогло", "Helpful"), systemImage: "hand.thumbsup") }
@@ -336,7 +370,7 @@ private struct LearningRow: View {
                             Button(L10n.pick("Сбросить оценки", "Clear ratings")) { act("reset") }
                         } label: { Image(systemName: "ellipsis") }.fixedSize()
                     }.controlSize(.small)
-                } else {
+                } else if item["state"].text != "history" {
                     Button(L10n.pick("Вернуть в подбор", "Restore to recall")) { act("restore") }
                 }
             }.padding(.vertical, 8)
@@ -344,8 +378,12 @@ private struct LearningRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text((item["fields"]["symptom"].text.isEmpty ? item["content"] : item["fields"]["symptom"]).text)
                     .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-                Text(ProjectNote.title(item["kind"].text) + "  ·  " + learningEvidence(item["verification"].text))
+                Text(learningStatus(item) + "  ·  " + learningEvidence(item["verification"].text) + "  ·  " + learningDate(item))
                     .font(.caption).foregroundStyle(.secondary)
+                if !item["connections"].items.isEmpty {
+                    Label(L10n.pick("Связь с другим чатом", "Related conversation"), systemImage: "link")
+                        .font(.caption).foregroundStyle(.teal)
+                }
             }.padding(.vertical, 3)
         }
     }

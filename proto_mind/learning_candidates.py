@@ -46,12 +46,20 @@ EXTRA = re.compile(r"(?i)^(?:брат[,\s]+)?(?:запомни|запам[’']?
                    r"[\s,:—-]+(?:что |що )?(.+)$")
 HABIT = re.compile(r"(?i)^(?:всегда (?:отвечай|пиши)|я люблю,? когда|мне нравится,? когда|мне комфортнее|я хочу,? чтобы ты всегда|отвечай мне|"
                    r"i (?:always |usually )?(?:like (?:my |it when|to |concise|short|detailed)|want you to always)|always (?:answer|reply)|мені подобається,? коли|завжди (?:пиши|відповідай))\b")
+EXCEPTION_LEAD = re.compile(r"(?i)^(?:(?:только )?(?:сегодня|(?:в|на) этот раз)|разово|временно|"
+                            r"(?:лише )?(?:сьогодні|цього разу)|тимчасово|(?:just |only )?(?:this time|today|this once)|"
+                            r"for this (?:invoice|order|request))[\s,:—-]+")
 NATURAL = (
-    ("decision", r"(?:договорились|решено|останавливаемся на|остановились на|с этого момента|отныне|тепер використовуємо|домовились|we agreed|from now on|we settled on)"),
-    ("project_fact", r"(?:у нас (?:в проекте |основн\w* |для .{1,50} )?(?:использу\w*|стек|сборка|версия|база данных|сервер|тесты)|"
+    ("decision", r"(?:договорились|решено|останавливаемся на|остановились на|с этого момента|отныне|"
+                 r"теперь (?:для [\w .-]{1,100}? )?используем|тепер (?:для [\w .-]{1,100}? )?використовуємо|"
+                 r"домовились|we agreed|from now on|we settled on)"),
+    ("project_fact", r"(?:у меня (?:macbook|imac|mac mini|mac studio|видеокарта|ноутбук)|я (?:разрабатываю|экспериментирую с|работаю над)|"
+                     r"наша цель|моя цель|цель проекта|ми розробляємо|я розробляю|наша мета|мета про[еє]кту|"
+                     r"i (?:am (?:developing|building|experimenting with|working on)|use a macbook|have a macbook)|our goal|the project goal|"
+                     r"у нас (?:в проекте |основн\w* |для .{1,50} )?(?:использу\w*|стек|сборка|версия|база данных|сервер|тесты)|"
                      r"в нашем проекте|у нашому про[еє]кті|наш(?:а|е)? (?:стек|сборка|сервер|база данных)|наш (?:про[еє]кт|сервіс) (?:на|використовує)|"
                      r"our (?:stack|build|server|database|project) (?:uses|is|runs|requires)|we (?:always )?use .{1,60} (?:for|in) (?:this|our) project)"),
-    ("constraint", r"(?:для этого проекта (?:обязательно|важно|нельзя|только|не используй)|в этом проекте всегда|для цього про[еє]кту (?:тільки|завжди|не можна)|"
+    ("constraint", r"(?:для (?:этого проекта|проекта [\w.-]+) (?:обязательно|важно|нельзя|только|не используй)|в этом проекте всегда|для цього про[еє]кту (?:тільки|завжди|не можна)|"
                    r"this project (?:must|requires|only)|in this project (?:never|always|only))"),
     ("lesson", r"(?:в следующий раз (?:сначала|сразу|при|провер\w*)|в следующий раз,? когда|наступного разу (?:при|спочатку)|next time (?:check|try|when))"),
 )
@@ -91,7 +99,7 @@ def permitted(text):
                 or any(unicodedata.category(c) in {"Cc", "Cf"} and c not in "\n\r\t" for c in flat))
 
 
-def policy_for(params, text, provider, *, operator=False):
+def policy_for(params, text, provider, *, operator=False, profile="", archive=None):
     if "learning_mode" not in params or operator or provider not in PROVIDERS:
         return None
     mode = params["learning_mode"]
@@ -103,12 +111,21 @@ def policy_for(params, text, provider, *, operator=False):
     enabled = (params.get("learning_enabled", True) and not params.get("external_source")
                and not params.get("delegated_input") and not params.get("continuation")
                and permitted(text) and not UNSAFE_SOURCE.search(text))
-    return {"schema": SCHEMA, "mode": mode, "capture": bool(enabled), "source": source,
-            "skills": params.get("auto_skills") is True}
+    result = {"schema": SCHEMA, "mode": mode, "capture": bool(enabled), "source": source,
+              "skills": params.get("auto_skills") is True}
+    if profile or archive is not None:
+        result.update(profile=profile, archive=bool(archive and archive.enabled and enabled and mode == "automatic"
+                      and source == "direct" and not params.get("images") and not params.get("pdfs")
+                      and not params.get("files") and params.get("workspace_root")))
+    return result
 
 
 def validate_policy(value):
-    if not (isinstance(value, dict) and set(value) == {"schema", "mode", "capture", "source", "skills"}
+    fields = {"schema", "mode", "capture", "source", "skills"}
+    if not (isinstance(value, dict) and (set(value) == fields or (
+            set(value) == fields | {"profile", "archive"} and type(value["archive"]) is bool
+            and isinstance(value["profile"], str) and re.fullmatch(r"(?:[a-f0-9]{64})?", value["profile"])
+            and (not value["archive"] or value["mode"] == "automatic" and value["source"] == "direct" and value["capture"])))
             and value["schema"] == SCHEMA and value["mode"] in MODES and type(value["capture"]) is bool
             and type(value["skills"]) is bool and value["source"] in {"direct", "repair", "media"}):
         raise ValueError("Invalid learning policy.")
@@ -120,9 +137,17 @@ def statements(text):
     items = []
     for sentence in re.split(r"(?<=[.!?])\s+|\n", text):
         phrase = LEAD.sub("", sentence.strip())
-        if UNCERTAIN.search(phrase) or not 12 <= len(phrase) <= 600 or re.search(r'["“«»”]', phrase):
+        if UNCERTAIN.search(phrase) or DOUBT.search(phrase) or not 12 <= len(phrase) <= 600 or re.search(r'["“«»”]', phrase):
             continue
-        explicit = explicit_statements(phrase)
+        if (items and items[-1][0] in {"decision", "constraint", "project_fact"}
+                and re.match(r"(?i)^(?:причина|причиною|reason)\s*[:—-]\s*\S", phrase)):
+            kind, previous = items[-1]
+            joined = previous + " " + phrase
+            if len(joined) <= 600 and joined in text:
+                items[-1] = kind, joined
+            continue
+        # Classify the declaration but retain its full temporary qualifier.
+        explicit = explicit_statements(EXCEPTION_LEAD.sub("", phrase))
         if explicit:
             items.append((explicit[0]["kind"], phrase))
             continue

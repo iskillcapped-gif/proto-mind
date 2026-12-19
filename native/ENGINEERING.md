@@ -82,6 +82,26 @@ source fingerprint. Automatic capture uses the same scoped journal, with a separ
 explicit votes. The private backup includes `project_learning`. Never infer tool authorization
 from a saved note or procedure. A learning failure is independent of model delivery.
 
+Decision history and evidence (0.86) live in the following modules.
+
+- `decision_history.py` parses literal, scoped replacements and one-off exceptions.
+  Resolve previous entries before applying live chat visibility. A missing correction
+  must never reactivate an obsolete version. Old compatible journals use a read-only projection.
+- `project_connections.py` proposes up to two cross-chat links for a new entry.
+  Save only IDs in the learning event. Recheck the status and evidence of both ends
+  before displaying a possible link. Review previews hash the exact proposals.
+- `LearningSources.swift` and `windows/memory_sources.py` build a roster of up to 4096
+  visible completed turns from the unlocked UI. Entries carry conversation ID, run ID
+  and receipt hash. A false fourth element allows matching a saved worktree entry
+  but excludes text lookup. The same account slot and project must be in scope.
+- `project_archive.py` prepares excerpt offsets locally after an eligible completed turn.
+  Only explicit historical queries and library searches consult eligible work receipts
+  from the same folder. The cache contains no message text or independent permission.
+  A changed receipt or missing source invalidates the quote. Read-only
+  `learning_explain` intersects the original selection with today's visible sources.
+  Account slots partition learned experience. Explicit project notes retain their
+  existing shared scope. Never serialize the roster in a provider prompt.
+
 A folder identity is `{path, device, inode}`. An APFS device number can change on reboot. Use
 `native_workspace_key.same_workspace` to compare saved identities and `workspace_key` for hashing.
 Tasks created with `native_worktrees.py` start at committed HEAD and leave merging and removal to
@@ -582,6 +602,40 @@ The two modes share `FloatingVoiceView`, `VoiceControls` and `VoiceOrb`. Meter u
 `LiveVoiceProtocol` validates completed Responses function items. `LiveVoiceTools` routes commands
 through captured executions and preserves editor drafts and attachments. Hanging up closes audio
 while accepted tasks continue. `LiveVoiceKeychain` owns credentials outside state and backups.
+
+### Workspace color and Pulse
+
+`InterfaceColors.swift` keeps a profile-specific hue outside conversation files.
+`WorkspaceColorSettings.swift` and `windows/color_settings.py` expose the same presets
+and 0–359 slider. Keep the original artwork in `assets/pulse.png`. Both clients
+tint it locally. Change the palette without replacing an active editor or chat.
+`WorkspaceColorChecks.swift` and `windows/tests/test_appearance.py` cover this path.
+
+### Live voice with a screen
+
+Starting with 0.87.0, [live screen sharing](LIVE_SCREEN.md) uses the following routes.
+
+- The app alone posts an SDP offer to OpenAI after authorization and actual microphone
+  flow. LiveVoiceRTC and windows/live_rtc.py keep credentials away from the isolated
+  Python helper. No new HTTP session is opened on an uncertain result.
+- proto_mind/live_rtc.py negotiates Opus and a send-only H.264 transceiver.
+  The helper attaches the video track only on an authorized source's first frame.
+  A new ID invalidates outstanding work. Outbound byte growth drives the live badge.
+  Native capture uses ScreenCaptureKit on Mac and Qt Multimedia on Windows.
+  Sharing never creates files or calls the attachment pipeline.
+- WebSocket handles audio-only sessions and short paid speaker previews.
+  Screen sharing leaves command routing and per-task permissions unchanged.
+- For offline checks, prepare the media runtime with scripts/prepare_live_runtime.py
+  as in scripts/build_native_app.sh. Run the commands below with the same Python.
+  The optional window check needs macOS 14.4 or later and an unlocked desktop.
+  It selects only a synthetic window owned by the test executable.
+
+```sh
+python3 -I -B scripts/test_live_peer.py -v
+bash scripts/test_native.sh --live-voice-only --live-peer-check --live-window-check
+QT_QPA_PLATFORM=offscreen PM_LIVE_PEER_CHECK=1 python3 -B -m unittest windows.tests.test_voice
+```
+
 Ordinary voice tests use fixtures. `PersistentAgentAccess` stores a conversation/workspace selection
 in preferences v3 and issues fresh bridge tokens. Private restore clears the selection.
 

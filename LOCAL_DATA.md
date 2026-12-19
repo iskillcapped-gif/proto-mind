@@ -5,7 +5,13 @@ On Mac, open **Settings → Data and backups**. On Windows, open
 stores. Its categories vary by platform. macOS manages WebKit's storage
 separately, so the Mac total excludes website storage.
 
-## Automations and external agents in development builds from 0.85.0
+## Interface color
+
+Your choice under **Settings → Appearance** stays on this device, separate
+from conversations and project memory. **Reset** restores the original color.
+Guest mode on Mac keeps the change only for that session.
+
+## Automations and external agents
 
 Schedules, their local run history and IMAP app passwords have a separate
 encrypted store on this device. Mac uses AES-GCM with a dedicated Keychain key.
@@ -20,6 +26,20 @@ request other chat results and reports. Use **…** in its header to review
 control. External agents use separate local programs. Removing a connection
 from PM does not sign you out of those programs or erase their files.
 [Workflow and access guide](AUTOMATIONS.md)
+
+## Screen sharing in GPT Live 1.2
+
+Choosing a source starts a local preview. Pressing **Share** sends video
+from that window, display or selected region to OpenAI during a paid call.
+PM captures microphone audio separately and leaves system audio out of the stream.
+Muting the microphone leaves the video on. Folding a confirmed share into
+the cube leaves it on too. Press the orange square to stop capture.
+
+PM does not automatically write a recording to disk or attach images to a chat.
+Earlier frames may remain in the call context and reach the command model
+shortly after capture stops. Work requests can include a description of what
+was visible. Those requests and replies follow the destination chat's rules.
+Read the [screen sharing guide](native/LIVE_SCREEN.md) before sharing confidential content.
 
 ## Video in a message
 

@@ -108,3 +108,9 @@ QPushButton#weekDay:checked { background:#203e3d; color:#82e8d8; border-color:#3
 QDateEdit, QTimeEdit { background:#1e2227; border:1px solid #343a41; border-radius:8px; padding:7px 10px; }
 QCalendarWidget QWidget { color:#e3ebf1; background:#222930; }
 QCalendarWidget QAbstractItemView { selection-background-color:#34645d; }
+
+QLabel[pmAccent=true] { color:#6ae2d5; }
+QPushButton#nav[pmHome=true] { color:#80e5d5; background:#203032; }
+QPushButton#nav[pmHome=true]:hover { background:#294244; }
+QPushButton#nav[pmScheduled=true] { color:#80e5d5; }
+QFrame#homeHeader { background:#182728; border-radius:12px; }

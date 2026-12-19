@@ -59,6 +59,7 @@ struct ProtoMindApp: App {
     init() {
         let configuration = LaunchConfiguration.load()
         L10n.language = InterfaceLanguage.saved(configuration)
+        InterfaceColors.shared.load(configuration)
         _model = StateObject(wrappedValue: AppModel(configuration: configuration))
         delegate.guestDirectory = configuration.guestRoot
     }

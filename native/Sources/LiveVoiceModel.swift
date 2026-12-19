@@ -42,6 +42,8 @@ final class LiveVoiceModel: ObservableObject {
     @Published private var speakers: [String: String]
     @Published private(set) var liveSpeaker: LiveSpeaker
     @Published private(set) var commandModel: LiveCommandModel
+    @Published private(set) var audioOnly: Bool
+    let screen = LiveScreenShare()
     @Published private(set) var allowsInterruption: Bool
     private let defaults: UserDefaults
     private let preference: String
@@ -56,6 +58,7 @@ final class LiveVoiceModel: ObservableObject {
     private var audioMonitor: Task<Void, Never>?
     private var opening = LiveVoiceOpening()
     private var sleepObserver: NSObjectProtocol?
+    private var lockObservers: [NSObjectProtocol] = []
     private var lastInputDisplay: ContinuousClock.Instant?
     private var playbackTail: Task<Void, Never>?
     private(set) var generation = UUID()
@@ -97,6 +100,7 @@ final class LiveVoiceModel: ObservableObject {
         speakers = defaults.dictionary(forKey: prefix + ".speakers") as? [String: String] ?? [:]
         liveSpeaker = defaults.string(forKey: prefix + ".liveSpeaker").flatMap(LiveSpeaker.init) ?? .marin
         commandModel = defaults.string(forKey: prefix + ".commandModel").flatMap(LiveCommandModel.init(rawValue:)) ?? .legacyDefault
+        audioOnly = defaults.bool(forKey: prefix + ".audioOnly")
         allowsInterruption = (defaults.object(forKey: prefix + ".interrupt") as? Bool) ?? true
         mac = macVoice ?? MacVoiceConversation()
         mac.changed = { [weak self] in self?.objectWillChange.send() }
@@ -108,6 +112,16 @@ final class LiveVoiceModel: ObservableObject {
         mac.failure = { [weak self] message in self?.fail(message) }
         transport.onEvent = { [weak self] in self?.receive($0) }
         transport.onFailure = { [weak self] in self?.fail($0, connectionLost: true) }
+        transport.onVideo = { [weak self] packet in
+            guard let self, self.phase == .connecting || self.phase == .active else { return }
+            self.screen.feedback(packet)
+        }
+        screen.authorize = { [weak self] id in self?.transport.authorize(id) }
+        screen.transmit = { [weak self] data, id in self?.transport.frame(data, token: id) }
+        screen.allowed = { [weak self] in
+            guard let self, let app = self.app else { return false }
+            return self.mode == .live && !self.audioOnly && self.connected && app.cloudConsent && !app.privateBackupRestartRequired
+        }
         audio.onFailure = { [weak self] in self?.fail($0) }
         audio.onPlaybackLevel = { [weak self] level in self?.displayPlayback(level) }
         audio.onPCM = { [weak self] data in
@@ -120,6 +134,28 @@ final class LiveVoiceModel: ObservableObject {
         sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.stop() }
         }
+        for name in [NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.screensDidSleepNotification] {
+            lockObservers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.screen.end() }
+            })
+        }
+    }
+
+    deinit {
+        if let sleepObserver { NSWorkspace.shared.notificationCenter.removeObserver(sleepObserver) }
+        for item in lockObservers { NSWorkspace.shared.notificationCenter.removeObserver(item) }
+    }
+
+    func setAudioOnly(_ value: Bool) {
+        guard !inCall else { return }
+        audioOnly = value
+        defaults.set(value, forKey: preference + ".audioOnly")
+    }
+
+    func screenControl() {
+        if screen.stage != .off { screen.end(); return }
+        guard let app else { return }
+        screen.choose(excluding: [app.desktop.voicePanel?.windowNumber, app.desktop.corePanel?.windowNumber].compactMap { $0 })
     }
 
     // Only the visual meter is throttled. Every PCM buffer is still delivered.
@@ -135,15 +171,17 @@ final class LiveVoiceModel: ObservableObject {
     /// No playback or interruption decisions are made here.
     private func displayPlayback(_ level: Double) {
         outputLevel = level
-        playbackTail?.cancel()
         if phase != .active || mode != .live {
+            playbackTail?.cancel(); playbackTail = nil
             if liveReplyPlaying { liveReplyPlaying = false }
         } else if level > 0 {
+            playbackTail?.cancel(); playbackTail = nil
             if !liveReplyPlaying { liveReplyPlaying = true }
-        } else if liveReplyPlaying {
+        } else if liveReplyPlaying && playbackTail == nil {
             playbackTail = Task { [weak self] in
                 do { try await Task.sleep(for: .milliseconds(360)) } catch { return }
                 self?.liveReplyPlaying = false
+                self?.playbackTail = nil
             }
         }
     }
@@ -216,6 +254,7 @@ final class LiveVoiceModel: ObservableObject {
             error = L10n.text("Разрешите облачную обработку в настройках и завершите восстановление данных."); phase = .failed; return
         }
         self.app = app; generation = UUID()
+        screen.reset()
         let generation = generation
         phase = .connecting; error = nil; captions = []; action = ""; finalUsage = .null; muted = false; startedAt = nil
         calls = []; delegations = LiveVoiceDelegations(); opening = LiveVoiceOpening(); inputLevel = 0
@@ -240,7 +279,8 @@ final class LiveVoiceModel: ObservableObject {
             guard self.generation == generation, phase == .connecting else { return }
             contextTitle = app.selected?.title ?? L10n.text("Новый диалог")
             // Both choices are locked from .connecting through .closing.
-            transport.connect(key: key, start: liveSessionStart(context: context(app)))
+            transport.connect(key: key, start: liveSessionStart(context: context(app)),
+                              videoConfiguration: audioOnly ? nil : app.serviceClient.configuration)
             audioMonitor = Task { [weak self] in
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(1))
@@ -260,7 +300,8 @@ final class LiveVoiceModel: ObservableObject {
     }
 
     func stop() {
-        guard inCall else { return }
+        guard inCall, phase != .closing else { return }
+        screen.reset()
         let wasActive = phase == .active
         generation = UUID(); worker?.cancel(); worker = nil; calls = []
         connectionDeadline?.cancel(); connectionDeadline = nil
@@ -278,6 +319,7 @@ final class LiveVoiceModel: ObservableObject {
     }
 
     func shutdown() {
+        screen.reset()
         if mac.phase != .idle { mac.stop() }
         audio.stop(); transport.abort(); worker?.cancel(); connectionDeadline?.cancel(); audioMonitor?.cancel()
         inputLevel = 0
@@ -356,6 +398,7 @@ final class LiveVoiceModel: ObservableObject {
                     action = L10n.text("Команда не завершилась. Можно уточнить её состояние голосом.")
                 }
             case "session.closed":
+                screen.reset()
                 finalUsage = event["usage"]
                 generation = UUID(); worker?.cancel(); worker = nil; calls = []
                 audio.stop(); transport.abort(); connectionDeadline?.cancel()
@@ -404,6 +447,7 @@ final class LiveVoiceModel: ObservableObject {
     }
 
     private func fail(_ text: String, connectionLost: Bool = false) {
+        screen.reset()
         let wasActive = phase == .active
         error = String(text.replacingOccurrences(of: "sk-[A-Za-z0-9_-]+", with: L10n.text("[ключ скрыт]"), options: .regularExpression).prefix(700))
         phase = .failed; generation = UUID(); audio.stop()

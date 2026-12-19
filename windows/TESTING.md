@@ -5,6 +5,23 @@ Python modules, the starter skill and persona files, the app icon and the
 repository license. Personal profiles, exported chats and the macOS app bundle
 are not build inputs.
 
+## GPT Live 1.2 device checks for 0.87.0
+
+1. Install the candidate on Windows x64. Confirm the installer probe loads
+   the helper's H.264 and Opus codecs. Start in a disposable profile.
+2. For a user-approved paid call use a synthetic local document and microphone.
+   In the eye menu try a single window, region and second display. Cancel the
+   preview. No sharing indicator should appear before pressing Share.
+3. Change a large number in the document. Ask about it. Mute, minimize, then
+   stop video from the cube. Repeat with a different window in the same call.
+   Close that window, disconnect the shared display, lock or suspend the PC
+   in separate trials. A fresh selection is required after each interruption.
+4. Test the next call with Audio only enabled. Verify no capture control.
+   Confirm a failed WebRTC request never triggers a paid retry or fallback.
+
+The offscreen suite uses synthetic frames and the local WebRTC responder.
+It cannot verify the Windows capture drivers, permission prompts or the paid service.
+
 ## Quick development checks
 
 Use a recent x64 CPython 3.13 with pip, PowerShell and Git for Windows. Run
@@ -46,6 +63,16 @@ review and full access. Check the following on an actual PC before shipping.
    check an interrupted turn with no retry, and confirm a manual review leaves files alone.
 4. Replace a nested text file atomically with an editor and compare against a panel draft.
    Check process statistics use only the relevant Codex subtree.
+
+## Colors and live media
+
+Run `python -m unittest windows.tests.test_appearance` in the desktop environment.
+The tests use temporary profiles and cover guest isolation, reset, all hue
+positions, a real settings widget, draft continuity and transparent edges.
+Use `PM_COLORS_GALLERY` to request synthetic PNG captures. For the offline
+two-peer check, run `python -I -B scripts/test_live_peer.py -v`. Set
+`PM_LIVE_PEER_CHECK=1` to exercise the Qt client against that local peer.
+Both media checks use synthetic sound and images without an API key.
 
 ## Standalone installer
 

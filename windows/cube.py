@@ -11,11 +11,11 @@ from PySide6.QtGui import (
     QGuiApplication,
     QPainter,
     QPen,
-    QPixmap,
 )
 from PySide6.QtWidgets import QApplication, QMenu, QWidget
 
-from windows.design import BLUE, GOLD, ICON, INK, MINT, TEXT, action, button, icon, pop
+from windows import appearance
+from windows.design import BLUE, GOLD, INK, MINT, TEXT, action, button, icon, pop
 from windows.hints import describe, hints
 from windows.language import t
 from windows.orbit import draw
@@ -42,7 +42,6 @@ class Cube(QWidget):
         self.moved = False
         self.hovered = False
         self.until = 0
-        self.mark = QPixmap(ICON)
         self.controls = []
         self.active_tasks = 0
         self.unread = 0
@@ -104,6 +103,13 @@ class Cube(QWidget):
             b.hide()
             self.call_controls.append(b)
         self.setFixedSize(111, 112)
+        self.stop_video = button("stop", t("Stop sharing", "Остановить показ"),
+                                 self.stop_sharing, size=29, color="#1d1920", pixels=16)
+        self.stop_video.setParent(self)
+        self.stop_video.setStyleSheet("QPushButton{background:#ffaf56;border:1px solid #ffe0b0;"
+                                      "border-radius:14px}QPushButton:hover{background:#ffd291}")
+        self.stop_video.move(80, 1)
+        self.stop_video.hide()
         self.setContextMenuPolicy(Qt.CustomContextMenu)
         self.customContextMenuRequested.connect(self.menu)
         self.ticker = QTimer(self, interval=55)
@@ -185,7 +191,14 @@ class Cube(QWidget):
         self.sync_controls()
         self.update()
 
+    def stop_sharing(self):
+        screen = getattr(self.folded or getattr(self.host, "voice", None), "screen_card", None)
+        if screen and screen.sharing:
+            screen.stop()
+
     def sync_controls(self):
+        screen = getattr(self.folded or getattr(self.host, "voice", None), "screen_card", None)
+        self.stop_video.setVisible(bool(screen and screen.sharing))
         # In classic mode there are no side buttons to the left of the voice orb.
         self.area.moveLeft(18 if self.folded and not self.enabled_mode else 35)
         for i, ctl in enumerate(self.controls):
@@ -333,17 +346,17 @@ class Cube(QWidget):
             level = orb.level * max(0, 1 - max(tick - orb.stamp - 0.075, 0) * 5)
             draw(p, QRectF(self.area), self.folded.phase, tick % 24000, level)
         else:
-            p.drawPixmap(rect, self.mark, QRectF(self.mark.rect()))
+            p.drawImage(rect, appearance.artwork("cube", appearance.CURRENT))
         if self.active_tasks or (self.voice_busy and not self.folded):
-            p.setPen(QPen(QColor(MINT), 2.2, Qt.SolidLine, Qt.RoundCap))
+            p.setPen(QPen(QColor(appearance.accent()), 2.2, Qt.SolidLine, Qt.RoundCap))
             p.drawArc(
                 QRectF(self.area).adjusted(2, 2, -2, -2), int((-time.monotonic() * 250 % 360) * 16), 115 * 16
             )
         elif self.pinned:
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(MINT))
+            p.setBrush(QColor(appearance.accent()))
             p.drawRoundedRect(QRectF(62, 70, 22, 3), 1.5, 1.5)
-        for count, y, color in ((self.unread, 3, MINT), (self.active_tasks, 49, BLUE)):
+        for count, y, color in ((self.unread, 3, appearance.accent()), (self.active_tasks, 49, BLUE)):
             if not count:
                 continue
             p.setPen(QPen(QColor(INK), 1.5))

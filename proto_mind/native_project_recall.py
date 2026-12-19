@@ -4,6 +4,10 @@ from copy import deepcopy
 import hashlib
 from uuid import UUID
 
+from proto_mind.decision_history import annotate
+from proto_mind.project_archive import HISTORY, PAST, past_rows, rank_history
+from proto_mind.project_connections import connect_ranked
+from proto_mind.native_private_records import digest
 from proto_mind.native_desk import injection_state
 from proto_mind.native_private_records import HASH, snapshot_hash
 from proto_mind.native_project_memory import NativeProjectMemory
@@ -72,12 +76,17 @@ def validate_project_recall(value, *, notes=None, record=None):
 
 
 class ProjectRecall:
-    def __init__(self, root, state_dir, *, conversation, workspace, text, mode, algorithm=ALGORITHM, skills=True):
+    def __init__(self, root, state_dir, *, conversation, workspace, text, mode, algorithm=ALGORITHM, skills=True,
+                 profile="", archive=None, sessions=None, policy=None):
         if not isinstance(algorithm, str) or algorithm not in {"local_content_terms_v2", ALGORITHM, HYBRID}:
             raise ValueError("Unsupported project recall algorithm.")
         self.root, self.workspace = root, deepcopy(workspace)
         self.memory = NativeProjectMemory(root, state_dir, conversation, workspace) if workspace is not None else None
-        self.learning = ProjectLearning(root, state_dir, conversation, workspace) if algorithm == HYBRID else None
+        self.learning = ProjectLearning(root, state_dir, conversation, workspace, profile=profile,
+                                        archive=archive) if algorithm == HYBRID else None
+        self.include_history = bool(workspace and HISTORY.search(text) and policy and policy.get("capture")
+                                    and policy["source"] == "direct")
+        self.sessions = sessions if self.include_history and policy.get("archive") else None
         self.notes = []
         self.report = {"schema": SCHEMA, "conversation_id": str(UUID(conversation)), "workspace": deepcopy(workspace),
                        "goal_sha256": hashlib.sha256(text.encode()).hexdigest(), "access_mode": mode,
@@ -97,9 +106,21 @@ class ProjectRecall:
                 self.report["reason"] = "The local memory or project identity needs review. No notes were attached."
                 return
             records = list(self.learning.rows.values())
-            active = self.learning.active(skills)
+            active = [row for row in self.learning.active(skills) if row["temporal"] != "exception"]
             ranked = hybrid_rank(active, text)
-            self._finish(records, active, ranked, {}, self.learning.selection_hash)
+            snapshot, snippets = self._archive_snapshot()
+            if self.include_history:
+                prior = [row for row in records if (row["state"] == "superseded"
+                         or row["state"] == "active" and row["temporal"] == "exception")
+                         and (skills or row["body"]["kind"] != "procedure")] if PAST.search(text) else []
+                records.extend(snippets)
+                active.extend(prior + snippets)
+                evidence = rank_history(prior + snippets, text, decisions=records)[:2]
+                # A specific historical question reserves space for past evidence.
+                ranked = ranked[:1] + evidence + ranked[1:]
+            ranked = connect_ranked(text, ranked, active)
+            ranked = [annotate(row, historical=row["state"] != "active") for row in ranked]
+            self._finish(records, active, ranked, {}, snapshot)
             return
         all_records, records, replaced, issues = self.memory._read()
         if issues:
@@ -117,13 +138,25 @@ class ProjectRecall:
             ranked = [row for overlap, _, _, row in sorted(matches, reverse=True) if overlap]
         self._finish(records, active, ranked, replaced, snapshot_hash(all_records))
 
+    def _archive_snapshot(self):
+        book = self.learning
+        if self.sessions is None:
+            return book.selection_hash, []
+        rows = past_rows(book, self.sessions)[:MAX_RECALL_COUNT - len(book.rows)]
+        return digest([book.selection_hash, [(r["id"], r["record_hash"]) for r in rows]]), rows
+
     def _finish(self, records, active, ranked, replaced, snapshot):
         workspace, algorithm = self.workspace, self.report["algorithm"]
         characters = 0
         for row in ranked:
             size = len(row["body"]["content"]) + len(row["body"]["basis"])
             if len(self.notes) < MAX_NOTES and characters + size <= MAX_CHARACTERS:
-                self.notes.append({**NativeProjectMemory._item(row, replaced), "workspace": deepcopy(workspace)})
+                note = NativeProjectMemory._item(row, replaced)
+                if self.learning and note.get("supersedes_id"):
+                    old = self.learning.rows.get(note["supersedes_id"])
+                    if not old or old["state"] != "superseded":
+                        note["supersedes_id"] = ""
+                self.notes.append({**note, "workspace": deepcopy(workspace)})
                 characters += size
         state = "selected" if self.notes else "no_match" if active else "empty"
         self.report.update(state=state, source_snapshot_hash=snapshot, total_count=len(records), active_count=len(active),
@@ -144,7 +177,8 @@ class ProjectRecall:
         if self.report["state"] == "unavailable":
             return
         if self.learning:
-            if self.learning.read().selection_hash != self.report["source_snapshot_hash"]:
+            self.learning.read()
+            if self._archive_snapshot()[0] != self.report["source_snapshot_hash"]:
                 raise ValueError("Project experience changed before sending. Reopen the preview.")
             return
         all_records, _, _, issues = self.memory._read()

@@ -42,11 +42,12 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import isValid
 
+from windows import appearance
 from windows.hints import hints
 from windows.language import t
 
 ICON = str(Path(__file__).resolve().parents[1] / "assets" / "proto_mind_native_icon.png")
-MINT = "#6ae2d5"
+MINT = appearance.MINT
 BLUE = "#74bcff"
 INK = "#101215"
 TEXT = "#eef1f4"
@@ -68,6 +69,7 @@ PATHS = {
     "clock": "M3 12a9 9 0 119 9c-3 0-5-1-7-3 M3 6v6h6 M12 7v5l3 2",
     "plus": "M12 4v16 M4 12h16",
     "close": "M6 6l12 12 M6 18L18 6",
+    "eye": "M2 12Q12 -3 22 12Q12 27 2 12Z M15.3 12a3.3 3.3 0 1 1-6.6 0a3.3 3.3 0 1 1 6.6 0",
     "stop": "M7 6h10q1 0 1 1v10q0 1-1 1H7q-1 0-1-1V7q0-1 1-1Z",
     "up": "M5 14l7-7 7 7",
     "down": "M5 9l7 7 7-7",
@@ -123,8 +125,37 @@ PATHS = {
 }
 
 
-@lru_cache(maxsize=320)
+_tinted_icons = {}
+
+
 def icon(name, color=SOFT, size=18):
+    if name == "orbit":
+        result = _avatar(appearance.CURRENT, size)
+    else:
+        result = _icon(name, appearance.accent() if color == MINT else color, size)
+    if (color == MINT or name == "orbit") and not result.isNull():
+        _tinted_icons[result.cacheKey()] = (name, color, size)
+    return result
+
+
+def refresh_icon(icons, current, setter):
+    if spec := icons.get(current.cacheKey()):
+        setter(icon(*spec))
+
+
+@lru_cache(maxsize=8)
+def _avatar(hue, size):
+    result = QIcon()
+    image = appearance.artwork("pulse", hue)
+    for scale in (1, 2, 3):
+        pm = QPixmap.fromImage(image.scaledToWidth(size * scale, Qt.SmoothTransformation))
+        pm.setDevicePixelRatio(scale)
+        result.addPixmap(pm)
+    return result
+
+
+@lru_cache(maxsize=320)
+def _icon(name, color, size):
     if not name:
         return QIcon()
     wide = "3.4" if name == "more" else "1.65"
@@ -179,7 +210,7 @@ def setup(app):
     ):
         p.setColor(role, QColor(color))
     app.setPalette(p)
-    app.setStyleSheet((Path(__file__).with_name("desktop.qss")).read_text(encoding="utf-8"))
+    appearance.apply(app, None, force=True)
 
 
 def box(parent=None, *, row=False, margin=0, gap=0):
@@ -215,12 +246,20 @@ def clear(layout):
             clear(item.layout())
 
 
+def label_ink(label, color):
+    if color == MINT:
+        label.setProperty("pmAccent", True)
+        return ""
+    return f"color:{color};"
+
+
 def text(value="", size=14, color=TEXT, bold=False, wrap=False):
     w = QLabel(str(value))
     w.setTextFormat(Qt.PlainText)
     w.setWordWrap(wrap)
+    ink = label_ink(w, color)
     w.setStyleSheet(
-        f"color:{color}; font-size:{size}px; font-weight:{600 if bold else 400}; background:transparent;"
+        f"{ink} font-size:{size}px; font-weight:{600 if bold else 400}; background:transparent;"
     )
     return w
 
@@ -229,8 +268,9 @@ class Elide(QLabel):
     def __init__(self, value="", *, size=14, bold=False, color=TEXT):
         super().__init__()
         self.setTextFormat(Qt.PlainText)
+        ink = label_ink(self, color)
         self.setStyleSheet(
-            f"color:{color}; font-size:{size}px; font-weight:{600 if bold else 400}; background:transparent"
+            f"{ink} font-size:{size}px; font-weight:{600 if bold else 400}; background:transparent"
         )
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.setMinimumWidth(15)

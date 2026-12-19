@@ -170,6 +170,7 @@ extension AppModel {
         let learningProvider = LearningMode.supports(conversation.provider)
         let automaticSkills = !operatorInput && learningProvider && conversation.autoSkillsEnabled && skillTask == nil
         let automaticRecall = !operatorInput && learningProvider && conversation.autoProjectRecallEnabled && projectNotes.isEmpty
+        let archive = learningProvider && !operatorInput ? memoryArchive(for: conversation) : nil
         let suggestMemory = !operatorInput && conversation.provider == "codex" && conversation.memorySuggestionsEnabled && conversation.workspacePath != nil
         let grant = project == nil && showMe?.repair != false && !operatorInput && cloudConsent && ["codex", "claude"].contains(conversation.provider)
             && state.client.connected && agentGrants[conversationID]?.workspace == conversation.workspacePath
@@ -292,6 +293,7 @@ extension AppModel {
                 params["auto_project_recall"] = .bool(automaticRecall)
                 params["project_recall_algorithm"] = .string(LearningMode.algorithm)
                 params["learning_mode"] = .string(policy.rawValue)
+                if let archive { params["memory_archive"] = archive }
                 params["learning_enabled"] = .bool(conversation.memorySuggestionsEnabled && delegatedBy == nil)
                 if delegatedBy != nil { params["delegated_input"] = .bool(true) }
                 params["agent_contract_version"] = .number(grant == nil ? 2 : 3)

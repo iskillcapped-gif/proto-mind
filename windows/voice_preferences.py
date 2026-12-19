@@ -70,7 +70,7 @@ class VoicePreferences(QWidget):
             "spark",
             "GPT Live",
             lambda: self.choose("live"),
-            label="  GPT Live 1   ·   API",
+            label="  GPT Live 1.2   ·   API",
             style="neutral",
             size=36,
             color=MINT,
@@ -83,7 +83,15 @@ class VoicePreferences(QWidget):
         self.explain = text("", 13, SOFT, wrap=True)
         layout.addWidget(self.explain)
         self.live_page, cloud = panel(gap=8)
-        cloud.addWidget(text("GPT Live 1", 14, TEXT, True))
+        cloud.addWidget(text("GPT Live 1.2", 14, TEXT, True))
+        self.audio_only = QCheckBox(t("Audio only · WebSocket", "Только звук · WebSocket"))
+        self.audio_only.setChecked(self.store.get("voice.audioOnly", False))
+        self.audio_only.toggled.connect(lambda value: self.store.set("voice.audioOnly", value))
+        cloud.addWidget(self.audio_only)
+        cloud.addWidget(text(t(
+            "Sharing starts off. Select the eye to choose a window, screen or region. WebRTC initialization includes the first 15 seconds. A command can include up to 8 recent frames, even briefly after stopping. Image tokens are billed separately.",
+            "Показ выключен при старте. Нажмите на глаз и выберите окно, экран или область. Подключение WebRTC учитывает первые 15 секунд. Каждая команда может включать до 8 кадров даже сразу после остановки. Токены изображений оплачиваются отдельно."
+        ), 12, SOFT, wrap=True))
         self.speakers = QComboBox()
         self.speakers.setMaxVisibleItems(10)
         for voice in VOICES:
@@ -315,8 +323,8 @@ class VoicePreferences(QWidget):
                 live_name(voice)
                 + " · "
                 + t(
-                    "One GPT Live 1 session at API rates, up to 10 seconds. Only a sample phrase, no microphone or chats. Replay the generated clip for free.",
-                    "Один сеанс GPT Live 1 по тарифу API, до 10 секунд. Только тестовая фраза, без микрофона и чатов. Повторное прослушивание бесплатно.",
+                    "One GPT Live 1.2 session at API rates, up to 10 seconds. Only a sample phrase, no microphone or chats. Replay the generated clip for free.",
+                    "Один сеанс GPT Live 1.2 по тарифу API, до 10 секунд. Только тестовая фраза, без микрофона и чатов. Повторное прослушивание бесплатно.",
                 ),
                 ok=t("Generate preview", "Создать пример"),
             ):
@@ -341,8 +349,8 @@ class VoicePreferences(QWidget):
         self.local_page.setVisible(not active)
         self.explain.setText(
             t(
-                "Live sends audio and requested task data to OpenAI. Voice ($0.05 per minute) and commands are billed separately from ChatGPT. Changes apply on your next call.",
-                "Live передаёт звук и запрошенные данные задач в OpenAI. $0,05/мин и команды оплачиваются через API отдельно от подписки. Выбор действует со следующего звонка.",
+                "OpenAI receives audio, shared video and requested task data. API rates are $0.05/min for voice, $0.07/min with video. Commands are extra. Changes apply to the next call.",
+                "OpenAI получает звук, показанное видео и запрошенные данные задач. Голос стоит $0,05/мин, с видео $0,07/мин. Команды оплачиваются отдельно. Выбор действует со следующего звонка.",
             )
             if active
             else t(

@@ -57,7 +57,7 @@ def preview_request(voice, language):
     return event(
         "session.start",
         session=dict(
-            model="gpt-live-1",
+            model="gpt-live-1.2",
             store=False,
             input=[dict(type="message", role="developer", content=[dict(type="input_text", text=prompt)])],
             audio=dict(format=dict(type="audio/pcm", rate=24000), output=dict(voice=voice)),

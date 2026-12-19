@@ -460,7 +460,7 @@ class CodexRPC:
         self.reader.start()
         try:
             self.request("initialize", {"clientInfo": {
-                "name": "proto_mind_native", "title": "Proto-Mind Native", "version": "0.85.0",
+                "name": "proto_mind_native", "title": "Proto-Mind Native", "version": "0.87.0",
             }, "capabilities": {"experimentalApi": True}})
             self.notify("initialized", {})
             if sys.platform == "win32" and (project or review):

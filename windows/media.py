@@ -751,7 +751,8 @@ class Review(Sheet):
         self.busy = True
         self.setEnabled(False)
         self.host.tasks.service(
-            "show_me_apply", dict(self.payload, reviewed_digest=self.digest), self.done_applying
+            "show_me_apply", dict(self.payload, reviewed_digest=self.digest), self.done_applying,
+            account=self.host.store.chat(self.key).model.account,
         )
 
     def done_applying(self, data, error):

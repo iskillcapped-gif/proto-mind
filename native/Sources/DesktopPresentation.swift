@@ -275,6 +275,7 @@ final class DesktopPresentation: ObservableObject {
 
     func setVoiceVisible(_ visible: Bool, app: AppModel) {
         guard visible else {
+            app.liveVoice.screen.folded()
             voicePanel?.orderOut(nil)
             guard app.liveVoice.inCall, app.liveVoice.phase != .closing else { releaseVoiceCore(); return }
             voiceFolded = true

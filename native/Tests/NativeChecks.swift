@@ -34,6 +34,10 @@ struct NativeChecks {
                                       python: URL(fileURLWithPath: python), root: root)
             return
         }
+        if CommandLine.arguments.contains("--colors-only") {
+            try await workspaceColorChecks(root: root)
+            return
+        }
         if CommandLine.arguments.contains("--release-checks-only") {
             try await appUpdateDetection(root: root)
             return
@@ -97,6 +101,7 @@ struct NativeChecks {
            let fixture = LaunchConfiguration.argument("--fixture"), let python = LaunchConfiguration.argument("--python"),
            let service = LaunchConfiguration.argument("--steering-service") {
             try liveVoiceContracts(root: root)
+            try await liveScreenChecks(root: root, python: URL(fileURLWithPath: python))
             try await liveVoiceAudioConversion()
             try await projectlessAccess(fixture: URL(fileURLWithPath: fixture), python: URL(fileURLWithPath: python), root: root)
             try await macVoiceIntegration(fixture: URL(fileURLWithPath: fixture), python: URL(fileURLWithPath: python), root: root)
@@ -214,6 +219,7 @@ struct NativeChecks {
             try workspacePanelContracts(root: root)
             try await projectTools(root: root)
             try interfaceLanguage(root: root)
+            try await workspaceColorChecks(root: root)
             try await workspacePanelsContracts(root: root)
             if let fixture = LaunchConfiguration.argument("--fixture"), let python = LaunchConfiguration.argument("--python") {
                 try await workspacePanelsIntegration(fixture: URL(fileURLWithPath: fixture), python: URL(fileURLWithPath: python), root: root)
@@ -309,6 +315,7 @@ struct NativeChecks {
         try preferencesAndLegacyHistory(root: root)
         try await messengerConnections(root: root)
         try liveVoiceContracts(root: root)
+        try await liveScreenChecks(root: root, python: URL(fileURLWithPath: LaunchConfiguration.argument("--python") ?? "/usr/bin/python3"))
         try await liveVoiceAudioConversion()
         if let fixture = LaunchConfiguration.argument("--fixture"), let python = LaunchConfiguration.argument("--python"),
            let service = LaunchConfiguration.argument("--steering-service") {
@@ -383,6 +390,7 @@ struct NativeChecks {
         try workspacePanelContracts(root: root)
         try await projectTools(root: root)
         try interfaceLanguage(root: root)
+        try await workspaceColorChecks(root: root)
         try hoverFeedback()
         try transcriptLayout(root: root)
         try markdown()

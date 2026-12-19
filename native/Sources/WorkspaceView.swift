@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 private let hairline = NativeTheme.hairline
-private let canvas = NativeTheme.canvas
+private var canvas: Color { NativeTheme.canvas }
 
 struct WorkspaceView: View {
     @ObservedObject var model: AppModel
@@ -356,7 +356,7 @@ struct ChatView: View {
                         Label(L10n.pick("Гость · до выхода", "Guest · temporary"), systemImage: "person.crop.circle.dashed")
                         Spacer()
                         Button(L10n.pick("Завершить сеанс", "End session")) { NSApp.terminate(nil) }
-                    }.font(.callout).padding(.horizontal, 18).padding(.vertical, 7).background(Color.teal.opacity(0.12))
+                    }.font(.callout).padding(.horizontal, 18).padding(.vertical, 7).background(PanelDesign.tint.opacity(0.12))
                 }
                 WorkSessionNoticeBanner(model: model)
             }
@@ -737,8 +737,15 @@ struct MessageView: View {
                 if message.learningOffer == true, let id = conversationID ?? model.selectedID,
                    let reference = message.turnReference, UUID(uuidString: reference["conversation_id"].text) == id,
                    let chat = model.conversations.first(where: { $0.id == id }) {
-                    LearningOfferView(app: model, scope: LearningScope(id: id, path: chat.workspacePath),
+                    LearningOfferView(app: model, scope: LearningScope(id: id, path: chat.workspacePath, account: chat.codexAccountID),
                                       messageID: message.id, runID: reference["run_id"].text).id(message.id)
+                }
+                if let reference = message.turnReference, let id = conversationID ?? model.selectedID,
+                   message.knowledgeContext?["project_memory"].items.isEmpty == false,
+                   let chat = model.conversations.first(where: { $0.id == id }) {
+                    LearningExplanation(app: model, scope: LearningScope(id: id, path: chat.workspacePath, account: chat.codexAccountID),
+                                        runID: reference["run_id"].text)
+                        .id(reference["run_id"].text + (chat.codexAccountID?.uuidString ?? ""))
                 }
                 if let receipt = message.agentRun { CompletedFileChangesView(receipt: receipt, openLink: { openLink($0) }).equatable() }
                 HStack(spacing: 2) {

@@ -48,8 +48,18 @@ struct NativeTurnReceipt: Equatable {
         value.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil
     }
 
+    private static let hex = Array("0123456789abcdef".utf8)
+
     static func hash(_ text: String) -> String {
-        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+        // Large archives can validate thousands of references at a time.
+        // Avoid a separate Foundation format operation for every byte.
+        var output = [UInt8]()
+        output.reserveCapacity(64)
+        for byte in SHA256.hash(data: Data(text.utf8)) {
+            output.append(hex[Int(byte >> 4)])
+            output.append(hex[Int(byte & 0x0f)])
+        }
+        return String(decoding: output, as: UTF8.self)
     }
 
     fileprivate static func textCount(_ text: String) -> Int { text.unicodeScalars.count }

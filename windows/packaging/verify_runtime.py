@@ -1,5 +1,6 @@
 """Run from the freshly assembled embedded interpreter only, with throwaway data."""
 
+import json
 import os
 import subprocess
 import sys
@@ -28,7 +29,9 @@ from proto_mind.native_bridge import NativeBackend
 from proto_mind.recall_vectors import table
 from proto_mind.native_claude import environment, executable
 from proto_mind.native_documents import environment as document_environment
-from windows.bridge import ROOT
+from windows.appearance import artwork
+from windows.bridge import ROOT, runtime
+from windows.live_rtc import PEER
 from windows.design import setup
 from windows.storage import Profile
 from windows.voice_preview import public_examples
@@ -136,10 +139,20 @@ for widget in (QWebEngineView, QPdfDocument, QAudioSink, QWebSocket):
     assert widget.staticMetaObject.className()
 app = QApplication([])
 setup(app)
+assert all(not artwork(kind, 262).isNull() for kind in ("cube", "pulse"))
+print("Verified themed Pulse and cube artwork")
 assert len(public_examples()) == 15
 print("Voice preview catalog in the standalone application verified")
 print("Embedded Qt", qVersion(), "and Windows components loaded")
 verify_cpp_runtime()
+# EOF closes the peer after its initial offer. There is no API request,
+# microphone or desktop capture. Do not log SDP or host candidates.
+offer = json.loads(subprocess.run(
+    [runtime(), "-I", "-B", "-u", str(PEER)], input=b"", capture_output=True, timeout=25, check=True,
+).stdout)
+assert offer["op"] == "offer" and "H264/90000" in offer["sdp"] and "opus/48000" in offer["sdp"]
+del offer
+print("Live WebRTC helper launched with Opus and H.264")
 print("TTS backends", QTextToSpeech.availableEngines())
 from windows.speech_worker import native
 

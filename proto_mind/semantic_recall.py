@@ -39,6 +39,11 @@ FAMILIES = (
     "query queries запрос запросам запросов запросы запит запити запитів",
     "slow slower slowest latency медленный медленно медленным тормозит тормозят повільно повільні",
     "save saved saving сохранение сохранения сохранять сохраняем сохраняется збереження зберігається",
+    "estimate estimates смета сметы смету смете сметой кошторис кошторису кошторисі",
+    "currency currencies валюта валюте валюту валюты валютой валюті валюти",
+    "dollar dollars доллары доллар долларах долларов долларами долари доларів доларах",
+    "euro euros евро євро",
+    "model models llm llms модель модели моделью моделей моделями моделях моделям моделі",
 )
 ALIASES = {word: family.split()[0] for family in FAMILIES for word in family.split()}
 GENERIC = frozenset("""
@@ -53,11 +58,45 @@ WEAK = {"click", "duplicate", "order", "seat", "add", "handler", "event", "со�
 # A payment, a reservation, or a message can share verbs without sharing a diagnosis.
 SUBJECTS = {"ticket", "charging", "sound", "login", "payment", "refund", "database", "microphone", "dictation"}
 
+# A workspace can hold proposals for several clients. Require a literal named
+# subject before comparing topical similarity. Do not guess names from the
+# capital letter at the beginning of an arbitrary sentence.
+_LABEL = (r"(?i:про[еє]кт(?:а|у|ом|е|і)?|клиент(?:а|у|ом|е)?|клієнт(?:а|у|ом|і)?|смет[аыуе]|"
+          r"кошторис(?:у|ом|і)?|заказ(?:а|ом|у|е)?|client|customer|project|estimates?|proposals?|quotes?|budget)")
+_NAME = r"([A-ZА-ЯІЇЄҐЁ][\w-]{2,})"
+_AFTER = re.compile(r"\b" + _LABEL + r"\s+(?:(?i:for|для|по|of)\s+)?[«“\"]?" + _NAME + r"\b")
+_BEFORE = re.compile(r"\b" + _NAME + r"(?:(?:'|’)s)?\s+" + _LABEL + r"\b")
+_NON_NAMES = frozenset("our the new this your what which how why project client customer budget estimate "
+                       "чей наш ваш что как для про новый смета проект клиента проекта usd eur uah".split())
+
+
+def named_subjects(text):
+    return {m.casefold() for pattern in (_AFTER, _BEFORE) for m in pattern.findall(text)} - _NON_NAMES
+
+
+def in_subject(records, query):
+    """Keep unscoped defaults. Don't quote an unnamed chat to justify a named client's choice."""
+    tagged = [(r, named_subjects(r["body"]["content"])) for r in records]
+    known = {name for _, names in tagged for name in names}
+    requested = named_subjects(query) | (set(re.findall(r"[\w-]+", query.casefold())) & known)
+    if not requested:
+        return [row for row, _ in tagged]
+    result = []
+    for row, names in tagged:
+        if names:
+            if names & requested:
+                result.append(row)
+        elif row.get("origin") != "archive" or requested & set(re.findall(r"[\w-]+", row["body"]["content"].casefold())):
+            result.append(row)
+    return result
+
 
 def concepts(text):
     words = content_terms(text) - GENERIC
     result = {ALIASES.get(w, w) for w in words}
     raw = normalize_text(text)
+    if re.search(r"\b(?:локальн\w* (?:модел\w*|ші)|local (?:models?|llms?)|on-device inference|ollama)\b", raw):
+        result.add("on_device_models")
     if re.search(r"\b(?:баз\w{0,3} данн\w*|баз\w{0,3} даних|data base)\b", raw):
         result.add("database")
     if re.search(r"\b(?:one|одн[оауіе]?|один|1)\b.{0,90}\b(?:two|два|две|дві|2)\b", raw):
@@ -106,7 +145,7 @@ def ranked(records, query):
         return []
     vector = encode(query)
     candidates = []
-    for row in records:
+    for row in in_subject(records, query):
         content = row["body"]["content"]
         text = row.get("search_text", content)
         available = qualifiers(content, document=True)

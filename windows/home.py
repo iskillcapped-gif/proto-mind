@@ -2,9 +2,9 @@
 from dataclasses import asdict
 from hashlib import sha256
 
-from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QColor, QPainter, QPen, QRadialGradient
-from PySide6.QtWidgets import QComboBox, QFrame, QMenu, QSizePolicy, QWidget
+from PySide6.QtCore import Qt
+from windows.appearance import Mark
+from PySide6.QtWidgets import QComboBox, QFrame, QMenu, QSizePolicy
 
 from windows.design import MINT, SOFT, Elide, Sheet, action, box, button, panel, pop, text
 from windows.language import t
@@ -200,37 +200,6 @@ def handle(router, c, name, args):
     raise ValueError("Unknown home command.")
 
 
-class Orbit(QWidget):
-    """Static vector mark. No timer or continuous GPU work while the dashboard is idle."""
-    def __init__(self):
-        super().__init__()
-        self.setFixedSize(112, 94)
-
-    def paintEvent(self, event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        p.translate(56, 47)
-        glow = QRadialGradient(0, 0, 47)
-        glow.setColorAt(0, QColor(93, 229, 208, 110))
-        glow.setColorAt(1, QColor(93, 229, 208, 0))
-        p.setPen(Qt.NoPen)
-        p.setBrush(glow)
-        p.drawEllipse(QPointF(0, 0), 47, 47)
-        for angle, col in ((-26, MINT), (35, "#95bffd"), (94, "#8aa9c5")):
-            p.save()
-            p.rotate(angle)
-            p.setBrush(Qt.NoBrush)
-            p.setPen(QPen(QColor(col), 1.4))
-            p.drawEllipse(QPointF(0, 0), 37, 16)
-            p.setBrush(QColor(col))
-            p.drawEllipse(QPointF(37, 0), 2.65, 2.65)
-            p.restore()
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor("#cbfff8"))
-        p.drawEllipse(QPointF(0, 0), 6, 6)
-        p.end()
-
-
 class HomePanel(QFrame):
     """Compact status strip above a normal transcript, plus an empty-state dashboard."""
     def __init__(self, view):
@@ -239,13 +208,12 @@ class HomePanel(QFrame):
         self.header, row = panel("homeHeader", row=True, margin=(9, 5, 6, 5), gap=5)
         self.header.hide()
         self.hide()
-        self.header.setStyleSheet("#homeHeader{background:rgba(114,211,194,14);border-radius:12px}")
         self.heading = Elide(size=14, color=MINT, bold=True)
         self.options = button("more", t("Name and controls", "Имя и управление"), self.options_menu)
         self.activity = button("wave", t("Task activity", "Активность задач"), self.activity_menu, label="  0",
                                style="compact", color=MINT)
         self.new = button("new", t("New thread", "Создать чат"), self.new_thread)
-        row.addWidget(button("orbit", t("Home chat", "Главный чат"), self.options_menu, color=MINT, pixels=21))
+        row.addWidget(button("orbit", t("Home chat", "Главный чат"), self.options_menu, color=MINT, pixels=26))
         row.addWidget(self.heading, 1)
         row.addWidget(self.activity)
         row.addWidget(self.new)
@@ -254,7 +222,7 @@ class HomePanel(QFrame):
         self.setMinimumHeight(0)
         layout = box(self, gap=9)
         layout.addStretch()
-        self.mark = Orbit()
+        self.mark = Mark("pulse", 94)
         layout.addWidget(self.mark, 0, Qt.AlignCenter)
         self.title = Elide(size=25, bold=True)
         self.title.setAlignment(Qt.AlignCenter)

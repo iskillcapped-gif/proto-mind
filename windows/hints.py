@@ -150,7 +150,10 @@ class HoverHint(QWidget):
         self.ensurePolished()
         self.key.setText(key)
         self.key.setVisible(bool(key))
-        width = min(405, area.width() - 28) - (self.key.sizeHint().width() + 12 if key else 0)
+        # The shortcut has its own column. A wide font or a localized key
+        # should not consume the action's text budget on a roomy display.
+        shortcut = self.key.sizeHint().width() + self.body.layout().spacing() if key else 0
+        width = min(405, area.width() - 28 - shortcut)
         for widget, value in ((self.title, title), (self.detail, detail)):
             widget.setText(widget.fontMetrics().elidedText(value, Qt.ElideRight, max(30, width)))
             widget.setVisible(bool(value))

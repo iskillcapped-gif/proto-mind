@@ -37,7 +37,12 @@ jobs:
       - name: Install verified desktop wheels
         run: |
           python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r windows/packaging/ui.txt
+      - name: Check offline Live media on Windows
+        run: python -I -B scripts/test_live_peer.py -v
       - name: Test the portable core
+        env:
+          PM_LIVE_PEER_CHECK: '1'
+          PM_COLORS_GALLERY: ${{ runner.temp }}/screens
         run: |
           python -X faulthandler -u -m unittest discover -v -s windows/tests
           if ($LASTEXITCODE -ne 0) {

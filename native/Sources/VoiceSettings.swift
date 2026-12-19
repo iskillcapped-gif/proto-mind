@@ -9,7 +9,7 @@ struct VoiceSettings: View {
             Picker(L10n.pick("Режим разговора", "Conversation mode"),
                    selection: Binding(get: { voice.mode }, set: voice.setMode)) {
                 Text(L10n.pick("Голос Mac · бесплатно", "Mac voice · free")).tag(VoiceMode.mac)
-                Text("GPT Live 1 · API").tag(VoiceMode.live)
+                Text("GPT Live 1.2 · API").tag(VoiceMode.live)
             }.labelsHidden().pickerStyle(.segmented).disabled(voice.inCall)
         } header: { Text(L10n.text("Голосовой разговор")) } footer: {
             if voice.inCall {
@@ -48,8 +48,17 @@ struct VoiceSettings: View {
             Section {
                 LiveSpeakerSettings(app: model, voice: voice, dictation: dictation, preview: model.responseReader.livePreview)
                     .disabled(voice.inCall)
+                Toggle(L10n.pick("Только звук", "Audio only"),
+                       isOn: Binding(get: { voice.audioOnly }, set: voice.setAudioOnly))
+                    .disabled(voice.inCall).accessibilityIdentifier("voice.audioOnly")
+                Text(voice.audioOnly ?
+                    L10n.pick("WebSocket для сетей без WebRTC. Показ экрана будет недоступен.",
+                              "WebSocket for networks without WebRTC. Screen sharing is unavailable.") :
+                    L10n.pick("Показ выключен при старте. Нажмите на глаз в разговоре, выберите окно или экран и проверьте область. Записи на диск нет.",
+                              "Sharing starts off. Select the eye in a call, choose a window or screen and review the region. No recording is saved."))
+                    .font(.callout).foregroundStyle(.secondary)
                 Toggle(L10n.text("Разрешить обработку в OpenAI"), isOn: $model.cloudConsent).disabled(model.globalBusy)
-            } header: { Text("GPT Live 1") } footer: {
+            } header: { Text("GPT Live 1.2") } footer: {
                 SettingsFooter(L10n.pick("Выбор голоса применяется со следующего разговора. Просмотр списка не запускает платный сеанс.",
                                          "The voice is set at the start of your next call. Browsing the list does not start a paid session."))
             }
@@ -90,6 +99,13 @@ struct LiveCommandSettings: View {
         Section {
             LabeledContent(L10n.pick("Голос", "Voice"),
                            value: voice.liveSpeaker.name + L10n.pick(" · $0,05/мин", " · $0.05/min"))
+            if !voice.audioOnly {
+                LabeledContent(L10n.pick("Голос с экраном", "Voice with screen"),
+                               value: L10n.pick("$0,07/мин", "$0.07/min"))
+                Text(L10n.pick("WebRTC при подключении учитывает первые 15 секунд. Модель команд может получить до 8 кадров за запрос, в том числе сразу после остановки показа. Эти входные токены оплачиваются отдельно.",
+                               "WebRTC initialization includes the first 15 seconds. The command model can receive up to 8 frames per request, even briefly after stopping. These input tokens are billed separately."))
+                    .foregroundStyle(.secondary).font(.callout)
+            }
             Picker(L10n.pick("Модель для команд", "Command model"),
                    selection: Binding(get: { voice.commandModel }, set: voice.setCommandModel)) {
                 ForEach(LiveCommandModel.allCases, id: \.self) { model in
@@ -179,8 +195,8 @@ private struct LiveSpeakerSettings: View {
             Button(L10n.pick("Отмена", "Cancel"), role: .cancel) {}
         } message: { item in
             Text(item.voice.name + " · " + L10n.pick(
-                "Один короткий сеанс GPT Live 1 по тарифу API, до 10 секунд. Только тестовая фраза, без микрофона и доступа к чатам. Повторное прослушивание готовой записи бесплатно.",
-                "One short GPT Live 1 session at API rates, up to 10 seconds. Only a sample phrase, no microphone or chats. Replay the generated clip for free."))
+                "Один короткий сеанс GPT Live 1.2 по тарифу API, до 10 секунд. Только тестовая фраза, без микрофона и доступа к чатам. Повторное прослушивание готовой записи бесплатно.",
+                "One short GPT Live 1.2 session at API rates, up to 10 seconds. Only a sample phrase, no microphone or chats. Replay the generated clip for free."))
         }
         if let issue = preview.issue { SettingsNotice(text: issue, failed: true) }
         Text(L10n.pick("▶ — готовая запись OpenAI или уже созданный пример. ▶ API — платная генерация только после подтверждения.",

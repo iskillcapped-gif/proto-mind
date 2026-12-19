@@ -4,6 +4,8 @@ import Foundation
 final class LiveVoiceTransport {
     var onEvent: ((JSONValue) -> Void)?
     var onFailure: ((String) -> Void)?
+    var onVideo: ((JSONValue) -> Void)?
+    private var rtc: LiveVoiceRTC?
     private var socket: URLSessionWebSocketTask?
     private var session: URLSession?
     private var receiver: Task<Void, Never>?
@@ -14,9 +16,27 @@ final class LiveVoiceTransport {
     private var generation = UUID()
     private(set) var closing = false
 
-    func connect(key: String, start: JSONValue) {
+    func connect(key: String, start: JSONValue, videoConfiguration: LaunchConfiguration? = nil) {
         abort()
         let generation = UUID(); self.generation = generation; closing = false
+        if let videoConfiguration {
+            let peer = LiveVoiceRTC()
+            rtc = peer
+            peer.onEvent = { [weak self] in
+                guard let self, self.generation == generation else { return }
+                self.onEvent?($0)
+            }
+            peer.onVideo = { [weak self] in
+                guard let self, self.generation == generation, !self.closing else { return }
+                self.onVideo?($0)
+            }
+            peer.onFailure = { [weak self] in
+                guard let self, self.generation == generation else { return }
+                self.fail($0)
+            }
+            peer.open(key: key, start: start, configuration: videoConfiguration)
+            return
+        }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 30
         // This is a continuously streamed session, not a short HTTP request.
@@ -53,7 +73,14 @@ final class LiveVoiceTransport {
         send(start)
     }
 
+    func authorize(_ id: UUID?) { if !closing { rtc?.authorize(id) } }
+    func frame(_ data: Data, token: UUID) { if !closing { rtc?.frame(data, token: token) } }
+
     func send(_ event: JSONValue) {
+        if let rtc {
+            if !closing || event["type"].text == "session.close" { rtc.send(event) }
+            return
+        }
         guard socket != nil, !closing || event["type"].text == "session.close" else { return }
         do {
             let data = try JSONEncoder().encode(event)
@@ -84,7 +111,7 @@ final class LiveVoiceTransport {
     }
 
     func close() {
-        guard socket != nil, !closing else { return }
+        guard socket != nil || rtc != nil, !closing else { return }
         closing = true
         queued.removeAll { $0.audio }; queuedBytes = queued.reduce(0) { $0 + $1.data.count }
         send(.object(["type": .string("session.close")]))
@@ -98,6 +125,7 @@ final class LiveVoiceTransport {
 
     func abort() {
         generation = UUID()
+        rtc?.abort(); rtc = nil
         receiver?.cancel(); sender?.cancel(); closingTimer?.cancel()
         receiver = nil; sender = nil; closingTimer = nil
         queued.removeAll(); queuedBytes = 0

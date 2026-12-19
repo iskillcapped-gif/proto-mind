@@ -42,6 +42,11 @@ wheel SHA-256 values are copied here as `document-requirements.txt`.
 The environment is assembled from those wheels, not copied from the user's
 Python installation. Native binary wheels are signed with the bundle.
 
+The GPT Live media helper uses aiortc, PyAV and their native dependencies
+including FFmpeg, libx264 and Opus. See `live-requirements.txt` for exact wheel
+hashes and versions. Package metadata and licenses are included under
+`../core/live_packages/`. The helper runs in an isolated Python process.
+
 Proto-Mind is an independent application. It does not include an OpenAI account,
 subscription, API credit or the proprietary Computer Use service. Third-party
 accounts and optional services are connected by each user separately.

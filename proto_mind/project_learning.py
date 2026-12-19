@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID
 
+from proto_mind.decision_history import CURRENCIES, decision, named_candidates, source, temporal, version_match
 from proto_mind.learning_candidates import (
     EVIDENCE, FIELDS, FORMS, MODES, PROVIDERS, VERIFICATION, candidate_key, permitted,
 )
@@ -18,6 +19,8 @@ from proto_mind.native_project_memory import NativeProjectMemory
 from proto_mind.native_work_sessions import workspace_identity
 from proto_mind.native_workspace_key import same_workspace, workspace_key
 from proto_mind.native_worktrees import project_workspace
+from proto_mind.project_archive import history_item, past_rows, rank_history
+from proto_mind.project_connections import connections, facet, supports
 from proto_mind.semantic_recall import ranked
 
 SCHEMA = "proto_mind.project_learning.v1"
@@ -31,12 +34,19 @@ MAX_RECALL_COUNT = LIMIT + 200
 
 
 def check_item(item):
-    if (not isinstance(item, dict) or set(item) - {"supersedes_id"} != {"kind", "content", "fields", "evidence"}
-            or ("supersedes_id" in item and (item["kind"] != "procedure" or not HASH.fullmatch(item["supersedes_id"])))
+    if (not isinstance(item, dict) or set(item) - {"supersedes_id", "related_ids"} != {"kind", "content", "fields", "evidence"}
+            or ("supersedes_id" in item and (item["kind"] not in {"decision", "procedure"}
+                                             or not HASH.fullmatch(item["supersedes_id"])))
             or item["kind"] not in FORMS or item["evidence"] not in EVIDENCE
             or not permitted(item["content"]) or len(item["content"]) > 2200
             or not isinstance(item["fields"], dict) or set(item["fields"]) - set(FIELDS)):
         raise ValueError("Learning entry did not verify.")
+    if "related_ids" in item:
+        ids = item["related_ids"]
+        if (not isinstance(ids, list) or not 1 <= len(ids) <= 2 or not facet(item)
+                or not all(isinstance(key, str) and HASH.fullmatch(key) for key in ids) or len(set(ids)) != len(ids)
+                or item.get("supersedes_id") in ids):
+            raise ValueError("Invalid project connection.")
     fields = item["fields"]
     if item["evidence"] == "statement":
         if fields or item["kind"] == "procedure" or len(item["content"]) > 600:
@@ -61,7 +71,8 @@ def check_event(body):
         if run is not None or body["entries"] or len(body["signals"]) != 1:
             raise ValueError("Invalid feedback.")
     else:
-        if (not isinstance(run, dict) or set(run) != {"id", "conversation_id", "input_sha256", "provider", "fingerprint", "patch"}
+        if (not isinstance(run, dict) or set(run) - {"receipt_hash"} != {"id", "conversation_id", "input_sha256", "provider", "fingerprint", "patch"}
+                or "receipt_hash" in run and not HASH.fullmatch(run["receipt_hash"])
                 or run["provider"] not in PROVIDERS or not all(HASH.fullmatch(run[k]) for k in ("input_sha256", "fingerprint"))
                 or run["patch"] != "" and not HASH.fullmatch(run["patch"])):
             raise ValueError("Source of project experience is invalid.")
@@ -99,6 +110,8 @@ def _memory(row, entry):
                      "basis": f"PM · {run['provider']} · {row['body']['origin']} · {entry['evidence']} · run {run['id']}"
                               + (f" · patch {run['patch']}" if run["patch"] else "")},
             "origin": row["body"]["origin"], "provider": run["provider"], "run_id": run["id"],
+            "conversation_id": run["conversation_id"], "input_sha256": run["input_sha256"],
+            "receipt_hash": run.get("receipt_hash", ""),
             "search_text": (" ".join(entry["fields"].get(k, "") for k in ("symptom", "cause", "solution"))
                             if entry["fields"] else entry["content"])}
 
@@ -134,10 +147,13 @@ def _apply(item, events):
 
 
 class ProjectLearning:
-    def __init__(self, root, state, conversation, workspace):
+    def __init__(self, root, state, conversation, workspace, *, profile="", archive=None):
         self.root, self.workspace = root, workspace
+        self.profile, self.archive = profile, archive
         self.scope = project_workspace(workspace) if workspace else None
         self.key = digest({"root": str(root), "scope": workspace_key(self.scope)})
+        if profile:
+            self.key = digest([self.key, profile])
         self.store = PrivateRecordStore(state / "project_learning" / self.key, "recollections")
         self.notes = NativeProjectMemory(root, state, conversation, workspace) if workspace else None
 
@@ -185,22 +201,67 @@ class ProjectLearning:
         for row in self.rows.values():
             _apply(row, signals.get(row["id"], ()))
             row["quality"] = _quality(row, now)
+            row["temporal"] = temporal(row["body"])
             if row["id"] in excluded:
                 row["state"] = "superseded" if excluded[row["id"]] == "superseded" else "removed"
-        for row in self.rows.values():
+        ordered = sorted(self.rows.values(), key=lambda r: (r["saved_at"], r["id"]))
+        for row in ordered:
             prior = row["body"].get("supersedes_id")
             if prior and row["origin"] != "manual":
                 old = self.rows.get(prior)
-                if row["origin"] != "automatic" or not old or not self._may_promote(old, row["body"]):
+                if (not old or old["state"] == "superseded" or
+                        not (row["origin"] == "automatic" and self._may_promote(old, row["body"])
+                             or old["origin"] != "manual" and version_match(old["body"], row["body"])
+                             and old["saved_at"] <= row["saved_at"] and old["run_id"] != row["run_id"])):
                     raise ValueError("Invalid link to a previous lesson.")
                 old["state"] = "superseded"
+        self._legacy_decisions(ordered)
+        if self.archive is not None:
+            for row in self.rows.values():
+                if not self.archive.permits(row):
+                    row["state"] = "unavailable"
+            self.fingerprint = digest([self.fingerprint, sorted(r["id"] for r in self.rows.values()
+                                                                if r["state"] == "unavailable")])
+        self._mark_choices()
+        for row in self.active():
+            if row["temporal"] == "current" and row["unhelpful"] <= row["helpful"] and row["run_id"]:
+                row["connections"] = connections(self, row["body"], row["conversation_id"])
         # Mere delivery of a note in a parallel chat must not invalidate a
         # pending prompt. Changes to content, rank or eligibility still do.
         self.selection_hash = digest([self.key, sorted(
-            (row["id"], row["record_hash"], row["state"], row["quality"])
+            (row["id"], row["record_hash"], row["state"], row["quality"], row["temporal"])
             for row in self.rows.values())])
         self.validate_scope()
         return self
+
+    @staticmethod
+    def _legacy_decisions(ordered):
+        """Project literal edits from pre-receipt journals without migrating them.
+
+        Process only previously visible candidates in date order. A reviewed,
+        manual or concurrent alternative blocks the match. Resolve before the
+        visibility filter so hiding the correction cannot restore an obsolete rule.
+        """
+        indexed = {}
+        for row in ordered:
+            body = row["body"]
+            if body["kind"] != "decision":
+                continue
+            edit = decision(body["content"])
+            if not edit:
+                continue
+            if (edit.replaces and row["origin"] == "automatic" and not row["receipt_hash"]
+                    and not body.get("supersedes_id")):
+                old = indexed.get((edit.subject, edit.replaces), [])
+                if not edit.subject and any(k[1] == edit.replaces and k[0] and v for k, v in indexed.items()):
+                    old = []
+                if (len(old) == 1 and old[0]["origin"] == "automatic" and old[0]["saved_at"] < row["saved_at"]
+                        and not old[0]["receipt_hash"] and version_match(old[0]["body"], body)):
+                    previous = old.pop()
+                    previous["state"] = "superseded"
+                    body["supersedes_id"] = previous["id"]
+            if row["state"] == "active":
+                indexed.setdefault((edit.subject, edit.value), []).append(row)
 
     @staticmethod
     def _may_promote(old, item):
@@ -210,7 +271,47 @@ class ProjectLearning:
                 and old["body"]["kind"] == "lesson" and item["kind"] == "procedure"
                 and old["body"]["fields"] == item["fields"] and old["body"]["content"] == item["content"])
 
-    def predecessor(self, item):
+    def _mark_choices(self):
+        currencies = {}
+        for row in self.rows.values():
+            if row["state"] == "superseded":
+                row["temporal"] = "previous"
+            if row["state"] != "active" or row["body"]["kind"] != "decision":
+                continue
+            change = decision(row["body"]["content"])
+            if not change:
+                continue
+            if change.subject and change.value in CURRENCIES:
+                currencies.setdefault(change.subject, []).append((change.value, row))
+            if not change.replaces or row["body"].get("supersedes_id"):
+                continue
+            # A contradictory source is visible, never silently discarded.
+            for other in named_candidates(self.rows.values(), row["body"]):
+                row["temporal"] = "ambiguous"
+                if version_match(other["body"], row["body"]):
+                    other["temporal"] = "ambiguous"
+        for group in currencies.values():
+            if len({value for value, _ in group}) > 1:
+                for _, row in group:
+                    row["temporal"] = "ambiguous"
+
+    def sources(self, row):
+        chain, seen = [], set()
+        while row and row["id"] not in seen and len(chain) < 8:
+            seen.add(row["id"])
+            if row["state"] in {"active", "superseded"}:
+                chain.append(source(row, "previous" if chain else "source"))
+            row = self.rows.get(row["body"].get("supersedes_id"))
+        return chain
+
+    def predecessor(self, item, origin="automatic", *, before=None):
+        if item["kind"] == "decision":
+            hits = named_candidates(self.rows.values(), item)
+            if (len(hits) == 1 and version_match(hits[0]["body"], item)
+                    and (not before or datetime.fromisoformat(hits[0]["saved_at"]) < datetime.fromisoformat(before))
+                    and hits[0]["origin"] in ({"automatic", "review"} if origin == "review" else {"automatic"})):
+                return hits[0]["id"]
+            return None
         if item["kind"] != "procedure":
             return None
         hits = [row["id"] for row in self.rows.values() if self._may_promote(row, item)]
@@ -220,18 +321,35 @@ class ProjectLearning:
         return [r for r in self.rows.values() if r["state"] == "active"
                 and (skills or r["body"]["kind"] != "procedure")]
 
-    def listing(self, query="", *, view="all", offset=0, snapshot=None):
+    def listing(self, query="", *, view="all", offset=0, snapshot=None, sessions=None):
         if (not isinstance(query, str) or len(query) > 500 or type(offset) is not int
-                or not 0 <= offset <= MAX_RECALL_COUNT or view not in ("all", "active", "hidden")):
+                or not 0 <= offset <= MAX_RECALL_COUNT or view not in ("all", "active", "hidden", "history")):
             raise ValueError("Invalid library search.")
+        if view == "history":
+            rows = [r for r in self.rows.values() if r["state"] in {"active", "superseded"}]
+            if query.strip():
+                rows.extend(past_rows(self, sessions)[:MAX_RECALL_COUNT - len(rows)])
+                rows = rank_history(rows, query)
+            else:
+                rows = sorted((r for r in rows if r["temporal"] in {"previous", "exception"}),
+                              key=lambda r: r["saved_at"], reverse=True)
+            marker = digest([self.fingerprint, query, [r["id"] for r in rows]])
+            if offset and marker != snapshot:
+                raise ValueError("Refresh the conversation history before paging.")
+            items = [history_item(row) for row in rows[offset:offset + PAGE_SIZE]]
+            return {"schema": SCHEMA, "snapshot": marker, "items": items, "offset": offset,
+                    "more": offset + len(items) < len(rows), "matching": len(rows), "scope": self.key,
+                    "count": len(rows), "active": len(self.active())}
         if offset and snapshot != self.fingerprint:
             raise ValueError("Memory changed while paging. Refresh the list.")
-        records = [r for r in self.rows.values() if r["state"] not in {"superseded", "removed"}]
+        records = [r for r in self.rows.values() if r["state"] not in {"superseded", "removed", "unavailable"}]
         filtered = [r for r in records if view == "all" or (r["state"] == "active") == (view == "active")]
         rows = ranked(filtered, query) if query.strip() else sorted(filtered, key=lambda x: (x["saved_at"], x["id"]), reverse=True)
         items = []
         for r in rows[offset:offset + PAGE_SIZE]:
             items.append({**NativeProjectMemory._item(r, {}), "fields": r["body"].get("fields", {}),
+                          "temporal": r["temporal"], "sources": self.sources(r),
+                          "connections": r.get("connections", []), "facet": facet(r["body"]),
                           **{k: r[k] for k in ("origin", "provider", "run_id", "state", "head", "helpful", "unhelpful", "used", "reused")}})
         return {"schema": SCHEMA, "snapshot": self.fingerprint, "items": items,
                 "offset": offset, "more": offset + len(items) < len(rows), "matching": len(rows),
@@ -243,13 +361,23 @@ class ProjectLearning:
             raise ValueError("Learning storage is full. Existing memories are unchanged.")
         source = None
         if run:
-            if run["id"] in self.seen_runs or not same_workspace(run["workspace"], self.workspace):
+            if (run["id"] in self.seen_runs or not same_workspace(run["workspace"], self.workspace)
+                    or run.get("learning_policy", {}).get("profile", "") != self.profile):
                 raise ValueError("Duplicate or out-of-scope capture.")
+            prior_ids = set()
             for entry in entries:
-                if "supersedes_id" in entry and (origin != "automatic" or self.predecessor(entry) != entry["supersedes_id"]):
+                if "related_ids" in entry and entry["related_ids"] != supports(self, entry, run["conversation_id"]):
+                    raise ValueError("The evidence for this connection changed.")
+                if ("supersedes_id" in entry and (entry["supersedes_id"] in prior_ids
+                        or origin != "automatic" and entry["kind"] != "decision"
+                        or self.predecessor(entry, origin, before=run.get("created_at")) != entry["supersedes_id"])):
                     raise ValueError("The original lesson changed.")
+                if "supersedes_id" in entry:
+                    prior_ids.add(entry["supersedes_id"])
             source = {k: run[k] for k in ("id", "conversation_id", "input_sha256", "provider", "fingerprint")}
             source["patch"] = patch
+            if run.get("turn_receipt"):
+                source["receipt_hash"] = run["turn_receipt"]["receipt_hash"]
         body = dict(schema=SCHEMA, scope=self.key, origin=origin, run=source,
                     entries=list(entries), signals=list(signals), executable=False)
         row, _ = self.store.save(body, check_event, expected_snapshot=self.snapshot, require_fresh_snapshot=True)
@@ -259,7 +387,7 @@ class ProjectLearning:
         item = self.rows.get(params.get("id"))
         action = params.get("action")
         if (not item or item["record_hash"] != params.get("record_hash") or self.fingerprint != params.get("snapshot")
-                or action not in ACTIONS or item["state"] in {"superseded", "removed"}
+                or action not in ACTIONS or item["state"] in {"superseded", "removed", "unavailable"}
                 or (action == "restore") != (item["state"] != "active")):
             raise ValueError("Refresh this project's memory before rating or restoring an item.")
         self.save("feedback", signals=[_signal(item, action)])

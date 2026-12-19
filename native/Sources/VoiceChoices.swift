@@ -35,7 +35,7 @@ enum LiveSpeaker: String, CaseIterable {
         case .nira: return L10n.pick("Хинди", "Hindi")
         case .harema, .shida: return L10n.pick("Японский", "Japanese")
         case .noeul: return L10n.pick("Корейский", "Korean")
-        default: return "GPT Live 1"
+        default: return "GPT Live 1.2"
         }
     }
 }

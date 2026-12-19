@@ -21,6 +21,13 @@ extension NativeChecks {
                   "Existing profiles keep their previous command rate without a write on read")
         voice.setMode(.live)
         voice.setLiveSpeaker(.quartz)
+        try check(!voice.audioOnly && voice.screen.stage == .off && !voice.screen.available,
+                  "A WebRTC preference never starts a screen or an API session")
+        voice.setAudioOnly(true)
+        let fallback = LiveVoiceModel(stateDirectory: state, defaults: defaults)
+        try check(fallback.audioOnly && !fallback.inCall, "Explicit voice-only transport persists per profile")
+        fallback.shutdown()
+        voice.setAudioOnly(false)
         let choices: [(LiveCommandModel, String)] = [
             (.sol, "gpt-6.2-sol"), (.astra, "gpt-6.3-astra"), (.luna6, "gpt-6-luna"), (.luna56, "gpt-5.6-luna")
         ]
@@ -32,7 +39,7 @@ extension NativeChecks {
             let session = restarted.liveSessionStart(context: "test")["session"]
             let backend = session["delegation"]["responses"]
             try check(restarted.commandModel == choice && defaults.string(forKey: key) == id && backend["model"].text == id
-                      && restarted.mode == .live && !restarted.inCall && session["model"].text == "gpt-live-1"
+                      && restarted.mode == .live && !restarted.inCall && session["model"].text == "gpt-live-1.2"
                       && session["audio"]["output"]["voice"].text == "quartz" && session["store"] == .bool(false),
                       "Changing commands to \(id) persists separately from the Live speaker and does not start a call")
             try check(backend["tools"] == .array(LiveVoiceProtocol.tools) && backend["parallel_tool_calls"] == .bool(false)
@@ -83,7 +90,7 @@ extension NativeChecks {
         try audio.push(Data(repeating: 13, count: 600000))
         try check(audio.wave()?.count == 240044, "A long server reply never exceeds five seconds of PCM")
         let start = LiveVoiceProtocol.start(context: "Selected: fixture", commandModel: .sol)
-        try check(start["type"] == .string("session.start") && start["session"]["model"] == .string("gpt-live-1")
+        try check(start["type"] == .string("session.start") && start["session"]["model"] == .string("gpt-live-1.2")
                   && start["session"]["store"] == .bool(false), "Live uses its own protocol and disables remote session storage")
         try check(start["session"]["audio"]["format"]["rate"] == .number(24_000)
                   && start["session"]["delegation"]["responses"]["parallel_tool_calls"] == .bool(false),

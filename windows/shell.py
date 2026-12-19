@@ -51,7 +51,9 @@ from windows.tasks import Tasks
 class Desktop(Features, QMainWindow):
     def __init__(self, store: Store, *, testing=False):
         super().__init__()
+        from windows import appearance
         self.store = store
+        appearance.restore(store)
         self.testing = testing
         self.closing = False
         from windows.downloads import Downloads

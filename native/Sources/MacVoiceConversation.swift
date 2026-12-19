@@ -3,7 +3,7 @@ import Foundation
 
 enum VoiceMode: String, CaseIterable {
     case mac, live
-    var title: String { self == .mac ? L10n.pick("Голос Mac", "Mac voice") : "GPT Live 1" }
+    var title: String { self == .mac ? L10n.pick("Голос Mac", "Mac voice") : "GPT Live 1.2" }
 }
 
 enum VoiceSendMode: String, CaseIterable {

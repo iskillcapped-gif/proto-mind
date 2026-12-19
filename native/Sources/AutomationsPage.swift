@@ -219,7 +219,7 @@ private struct AutomationHistory: View {
                                     do { try app.discussReport(item, run: run) }
                                     catch { center.problem = error.localizedDescription }
                                 } label: {
-                                    Label(L10n.pick("В главный чат", "Discuss in home"), systemImage: "atom")
+                                    Label { Text(L10n.pick("В главный чат", "Discuss in home")) } icon: { PulseAvatar(size: 18) }
                                 }.help(L10n.pick("Подготовить черновик со ссылкой на этот отчёт", "Draft a question linking this exact report"))
                                 Button { app.copy(run["text"].text) } label: {
                                     Image(systemName: "doc.on.doc")

@@ -468,11 +468,13 @@ extension ShowMeStudio {
         if let runID = item.learningRunID {
             params["learning_run"] = .object(["run_id": .string(runID), "conversation_id": .string(item.taskID.uuidString)])
         }
+        let account = app.conversations.first(where: { $0.id == item.taskID })?.codexAccountID
+        let client = app.codexAccounts.connection(account).client
         working = true; issue = nil
         operation = Task {
             defer { working = false }
             do {
-                let result = try await app.serviceClient.request("show_me_apply", params)
+                let result = try await client.request("show_me_apply", params)
                 guard result["applied"].flag, result["digest"] == diff["digest"] else { throw ShowMeClip.invalid }
                 item.applied = true; review = item; diff = .null
                 if result["learning"]["state"].text == "review", let response = item.responseID {

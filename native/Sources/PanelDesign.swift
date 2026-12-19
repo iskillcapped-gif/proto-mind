@@ -4,11 +4,7 @@ import SwiftUI
 /// keep labels legible in light/dark and increased-contrast appearances.
 enum PanelDesign {
     static let radius: CGFloat = 13
-    static let tint = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(srgbRed: 0.45, green: 0.86, blue: 0.80, alpha: 1)
-            : NSColor(srgbRed: 0.025, green: 0.405, blue: 0.38, alpha: 1)
-    })
+    static var tint: Color { WorkspacePalette.current.tint }
     static let fill = Color.primary.opacity(0.04)
     static let border = Color.primary.opacity(0.085)
 }

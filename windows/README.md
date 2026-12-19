@@ -1,12 +1,21 @@
 # Proto-Mind for Windows
 
-**0.85.0 · Windows x64 preview** · [Первый запуск на русском](START_RU.md)
+**0.88.0 · Windows x64 preview** · [Первый запуск на русском](START_RU.md)
 
 The Windows desktop runs locally on the PC. It shares the Python engine and
 provider protocols with macOS. The Qt interface, floating cube, audio devices,
 terminal and window controls run on Windows. No Mac or remote desktop is required.
 
-In **Settings → Voice → GPT Live 1 → Command model**, choose GPT-6.2 Sol,
+Open **Settings → Appearance → Interface color**. Pick a swatch or drag the
+spectrum to recolor your windows, floating cube and Pulse avatar. **Reset**
+restores the original look. The color belongs to this local profile.
+
+[GPT Live 1.2 screen sharing](../native/LIVE_SCREEN.md) uses a separately billed OpenAI API key.
+With **Audio only** off, click the eye during a call. Choose a window or screen,
+drag in the local preview to limit the area if needed, then press **Share**.
+Use the orange square on the cube to stop sharing without hanging up.
+
+In **Settings → Voice → GPT Live → Command model**, choose GPT-6.2 Sol,
 GPT-6.3 Astra, GPT-6 Luna or GPT-5.6 Luna.
 The selection is stored in the local profile for the next call. Profiles
 without a saved choice keep GPT-5.6 Luna. The command model uses the API. The chat
@@ -50,8 +59,8 @@ available. The preview does not grant screen access or save images in chat histo
 
 ## Install the preview
 
-Download the [Windows x64 installer](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.85.0-beta/Proto-Mind-0.85.0-Windows-x64-Setup.exe)
-and [SHA256SUMS](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.85.0-beta/SHA256SUMS).
+Download the [Windows x64 installer](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.88.0-beta/Proto-Mind-0.88.0-Windows-x64-Setup.exe)
+and [SHA256SUMS](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.88.0-beta/SHA256SUMS).
 This preview has no publisher signature. It has been tested on
 a hosted Windows Server x64 desktop. A Windows 11 PC with real audio devices
 is the recommended next testing environment. No ARM64 build has been tested.
@@ -60,7 +69,7 @@ is the recommended next testing environment. No ARM64 build has been tested.
    Compare against a checksum obtained through a trusted channel before running.
 
    ```powershell
-   $setup = 'Proto-Mind-0.85.0-Windows-x64-Setup.exe'
+   $setup = 'Proto-Mind-0.88.0-Windows-x64-Setup.exe'
    $rows = @(Get-Content -LiteralPath .\SHA256SUMS | Where-Object {
        $_ -match ('^[0-9a-f]{64}\s+\*?' + [regex]::Escape($setup) + '$')
    })
@@ -90,7 +99,15 @@ is the recommended next testing environment. No ARM64 build has been tested.
    persists for that chat until revoked or the model changes. Desktop control
    has separate grants. Test only with a disposable window.
 
-## New in 0.85.0
+## Project memory and sources
+
+Use **Settings → Memory** to search decision history or review a suggested
+replacement. **Why did PM suggest this?** below a reply opens its sources.
+Choose **Open message** to return to the relevant turn. See the
+[project memory guide](../native/LEARNING.md#project-memory-and-experience)
+for account boundaries and examples.
+
+## Pulse, automations and external agents
 
 Open **Pulse** in the sidebar to name your home chat. Ask it to distribute
 work, or use the buttons to create a thread and check on existing tasks.

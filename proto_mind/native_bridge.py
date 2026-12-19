@@ -68,6 +68,7 @@ from proto_mind.native_memory_suggestions import (NativeMemorySuggestion, sugges
                                                 parse_request as parse_memory_suggestion_request, METHODS as MEMORY_SUGGESTION_METHODS)
 from proto_mind.project_recall_search import requested_algorithm, HYBRID
 from proto_mind.learning_candidates import policy_for, PROVIDERS as LEARNING_PROVIDERS
+from proto_mind.project_archive import MemoryArchive, profile_key
 from proto_mind.native_learning import METHODS as LEARNING_METHODS, dispatch_learning, finish_learning, applied_run
 from proto_mind.native_project_recall import HISTORY_BOUNDARY as NOTE_HISTORY_BOUNDARY
 from proto_mind.native_project_recall import ProjectRecall
@@ -291,6 +292,7 @@ class NativeBackend:
         if codex_account is not None:
             if not isinstance(codex_account, str) or str(UUID(codex_account)) != codex_account:
                 raise ValueError("Invalid Codex account profile.")
+        self.memory_profile = profile_key(codex_account)
         self.subscription_state = (self.state_dir / "codex-accounts" / codex_account
                                    if codex_account is not None else self.state_dir)
         self.pdf_helper = pdf_helper
@@ -588,7 +590,8 @@ class NativeBackend:
         if provider not in {"ollama", "mock", "codex", "api", "claude", "acp"}:
             raise ValueError("Unknown model provider.")
         from proto_mind.native_codex_controls import string
-        policy = policy_for(params, text, provider, operator=description["operator"])
+        archive = MemoryArchive.parse(params.get("memory_archive"))
+        policy = policy_for(params, text, provider, operator=description["operator"], profile=self.memory_profile, archive=archive)
         external = params.get("external_source")
         goal = params.get("session_goal")
         branch = params.get("branch_from")
@@ -689,6 +692,7 @@ class NativeBackend:
         if not description["operator"] and provider in (LEARNING_PROVIDERS if recall_algorithm == HYBRID else {"codex", "claude"}) and params.get("auto_project_recall") is True and not project_notes:
             project_recall = ProjectRecall(self.root, self.state_dir, conversation=session_id,
                                            workspace=logical_workspace, text=text, mode=mode, algorithm=recall_algorithm,
+                                           profile=self.memory_profile, archive=archive, sessions=self.work_sessions, policy=policy,
                                            skills=params.get("auto_skills", True) and not params.get("skill_task"))
             project_notes = project_recall.notes
         if expected_snapshot is not None and (project_recall is None or expected_snapshot != project_recall.report["source_snapshot_hash"]):
@@ -990,7 +994,7 @@ class NativeBackend:
                     instruction_receipt=instruction_receipt,
                 )
             suggestions_report = None
-            learning = finish_learning(self, saved_session) if policy else None
+            learning = finish_learning(self, saved_session, archive=archive) if policy else None
             if learning and learning["state"] == "unavailable":
                 serialized["notices"].append("Memory capture unavailable. The completed task is preserved. Check the library before making changes.")
             # Keep source-bound previews readable for clients which explicitly
@@ -1200,7 +1204,8 @@ class NativeBackend:
                 "Exact Proto-Mind-authored instruction layers are shown separately. Provider-owned system instructions and private reasoning are unavailable and are not reconstructed."
             )
         result["draft_empty"] = not text
-        policy = policy_for(params, text, provider, operator=operator)
+        archive = MemoryArchive.parse(params.get("memory_archive"))
+        policy = policy_for(params, text, provider, operator=operator, profile=self.memory_profile, archive=archive)
         if not operator and (provider == "codex" or policy) and params.get("auto_skills") is True and not params.get("skill_task"):
             auto = AutoSkills(self.root, conversation=str(UUID(params.get("conversation_id", ""))),
                               workspace=logical_workspace, text=text, mode=mode)
@@ -1232,6 +1237,7 @@ class NativeBackend:
         if not operator and provider in (LEARNING_PROVIDERS if recall_algorithm == HYBRID else {"codex", "claude"}) and params.get("auto_project_recall") is True and not project_notes:
             project_recall = ProjectRecall(self.root, self.state_dir, conversation=str(UUID(params.get("conversation_id", ""))),
                                            workspace=logical_workspace, text=text, mode=mode, algorithm=recall_algorithm,
+                                           profile=self.memory_profile, archive=archive, sessions=self.work_sessions, policy=policy,
                                            skills=params.get("auto_skills", True) and not params.get("skill_task"))
             project_notes = project_recall.notes
             result["notes"].append("Local recall: up to three items / 6000 characters in this scope. No provider call or write during preview. Manually selected notes override automatic selection. Only Send transmits the selected content.")
@@ -1779,6 +1785,7 @@ class NativeBackend:
 
     def close(self) -> None:
         self.closing.set()
+        self.work_sessions.archive_index.close()
         self.mcp_session.close()
         self.claude_metadata.close()
         if self.active_claude: self.active_claude.cancel()
@@ -1788,6 +1795,7 @@ class NativeBackend:
 
     def disconnect(self) -> None:
         self.claude_metadata.close()
+        self.work_sessions.archive_index.close()
         if self.active_claude: self.active_claude.cancel()
         self.closing.set()
         self.mcp_session.close()

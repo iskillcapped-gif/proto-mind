@@ -160,8 +160,10 @@ def _validate_codex_metadata(record: dict) -> None:
 
 class WorkSessionStore:
     def __init__(self, state_dir: Path, project_root: Path) -> None:
+        from proto_mind.project_archive import ArchiveIndex
         self.directory = state_dir / "work_sessions"
         self.project_root = str(project_root.resolve())
+        self.archive_index = ArchiveIndex()
 
     @contextmanager
     def _directory(self, *, create: bool = False):
@@ -443,6 +445,25 @@ class WorkSessionStore:
         if child is not None:
             raise WorkSessionError(f"A continuation already exists: {child['id']}. Inspect that run; do not replay the parent.")
         return parent
+
+    def memory_sources(self, references):
+        """Read named, finished turns only. No directory scan or writer-lock probe."""
+        with self._directory() as directory:
+            if directory is None:
+                return
+            for run_id, conversation_id, receipt in references:
+                name = _id(run_id) + ".json"
+                try:
+                    raw = self._raw(directory, name)
+                    if not raw:
+                        continue
+                    record = self._parse(raw, name)
+                    if (record["status"] == "completed" and record["project_root"] == self.project_root
+                            and record["conversation_id"] == conversation_id
+                            and (record.get("turn_receipt") or {}).get("receipt_hash") == receipt):
+                        yield record
+                except (WorkSessionError, OSError):
+                    continue
 
     def lookup(self, run_id: str, conversation_id: str) -> dict:
         """Read one exact ID, independently of which journal pages are visible."""

@@ -34,7 +34,7 @@ enum NativeSettingsSection: String, CaseIterable, Identifiable {
         switch self {
         case .models: return L10n.text("Выберите, с какой моделью продолжить этот диалог.")
         case .voice: return L10n.text("Диктовка сообщений и голосовой разговор.")
-        case .appearance: return L10n.text("Язык, панели и прозрачность рабочего пространства.")
+        case .appearance: return L10n.pick("Язык, цвет, панели и прозрачность окон.", "Language, color, panels and window opacity.")
         case .keyboard: return L10n.pick("Сочетания клавиш для чата, поиска и окон.", "Keyboard shortcuts for chat, find and windows.")
         case .learning: return L10n.pick("Что ПМ запоминает и как использует прошлый опыт.", "Choose how PM learns and uses experience.")
         case .persona: return L10n.text("Характер общения и использование памяти.")
@@ -118,6 +118,7 @@ struct NativeSettingsView: View {
                         } footer: {
                             SettingsFooter(L10n.pick("Язык меняется сразу во всех окнах. Ваши сообщения и файлы остаются как есть.", "The language changes immediately in every window. Your messages and files stay as they are."))
                         }
+                        WorkspaceColorSettings()
                         ProjectWindowSettings(app: model, memory: model.projectWindows)
                         DesktopAppearanceSettings(desktop: model.desktop, panels: model.workspacePanels, companions: model.desktop.companions)
                         ReplyNotificationSettings(notifications: model.replyNotifications)
@@ -125,8 +126,8 @@ struct NativeSettingsView: View {
                         KeyboardShortcutsSettings()
                     case .learning:
                         if let chat = context.conversation {
-                            let scope = LearningScope(id: chat.id, path: chat.workspacePath)
-                            LearningSettings(app: model, scope: scope).id(chat.id.uuidString + (chat.workspacePath ?? ""))
+                            let scope = LearningScope(id: chat.id, path: chat.workspacePath, account: chat.codexAccountID)
+                            LearningSettings(app: model, scope: scope).id(chat.id.uuidString + (chat.workspacePath ?? "") + (scope.account?.uuidString ?? ""))
                         }
                     case .persona:
                         personaSettings

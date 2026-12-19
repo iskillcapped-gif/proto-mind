@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QMimeData, QPoint, QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QDrag, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QDrag, QPainter, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QFrame,
@@ -18,9 +18,9 @@ from PySide6.QtWidgets import (
     QStyledItemDelegate,
 )
 
+from windows import appearance
 from windows.design import (
     GHOST,
-    ICON,
     INK,
     MINT,
     SOFT,
@@ -46,10 +46,10 @@ class Row(QStyledItemDelegate):
         r = QRectF(option.rect).adjusted(0, 1, 0, -1)
         p.setPen(Qt.NoPen)
         if kind == "chat" and state["active"]:
-            p.setBrush(QColor("#2b3238"))
+            p.setBrush(QColor(appearance.ui("#2b3238")))
             p.drawRoundedRect(r, 8, 8)
         elif index.data(Qt.UserRole + 1) or kind != "section" and option.state & QStyle.State_MouseOver:
-            p.setBrush(QColor("#26383b" if index.data(Qt.UserRole + 1) else "#23282e"))
+            p.setBrush(QColor(appearance.ui("#26383b" if index.data(Qt.UserRole + 1) else "#23282e")))
             p.drawRoundedRect(r, 8, 8)
         left = 10
         y = int(r.center().y())
@@ -75,10 +75,10 @@ class Row(QStyledItemDelegate):
             f.setPixelSize(14)
             color = TEXT if state["active"] or state["unread"] else "#c0c7ce"
             if state["running"]:
-                p.setPen(QPen(QColor(MINT), 1.9, Qt.SolidLine, Qt.RoundCap))
+                p.setPen(QPen(QColor(appearance.accent()), 1.9, Qt.SolidLine, Qt.RoundCap))
                 p.drawArc(QRectF(r.right() - 22, y - 6, 12, 12), self.parent().angle, 260 * 16)
             elif state["unread"]:
-                p.setBrush(QColor(MINT))
+                p.setBrush(QColor(appearance.accent()))
                 p.drawEllipse(QRectF(r.right() - 19, y - 3.5, 7, 7))
         p.setFont(f)
         p.setPen(QColor(color))
@@ -337,11 +337,7 @@ class Sidebar(QFrame):
         self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding)
         l = box(self, margin=(12, 14, 12, 12), gap=4)
         head = box(row=True, margin=(5, 0, 0, 0), gap=9)
-        logo = QLabel()
-        pix = QPixmap(ICON).scaledToWidth(68, Qt.SmoothTransformation)
-        pix.setDevicePixelRatio(2)
-        logo.setPixmap(pix)
-        head.addWidget(logo)
+        head.addWidget(appearance.Mark("cube", 34))
         head.addWidget(text("Proto-Mind", 18, TEXT, True), 1)
         head.addWidget(button("search", t("Search chats · Ctrl+K", "Поиск по чатам · Ctrl+K"), self.search))
         l.addLayout(head)
@@ -374,7 +370,7 @@ class Sidebar(QFrame):
                 style="newChat" if name == "new" else "nav",
                 size=36,
                 color=MINT if name in ("new", "orbit") else SOFT,
-                pixels=18,
+                pixels=24 if name == "orbit" else 18,
             )
             if name == "new":
                 b.setToolTip(caption + " · Ctrl+N")
@@ -443,11 +439,19 @@ class Sidebar(QFrame):
         self.quota.hide()
         l.addWidget(self.quota)
 
+    @staticmethod
+    def highlight(control, name, active):
+        if bool(control.property(name)) != active:
+            control.setProperty(name, active)
+            control.style().unpolish(control)
+            control.style().polish(control)
+            control.update()
+
     def automation_badge(self):
         count = self.host.automations.unread
         caption = t("Automations", "Автоматизации")
         self.automation_button.setText("   " + caption + (f"  ·  {count}" if count else ""))
-        self.automation_button.setStyleSheet("color:#80e5d5;" if count else "")
+        self.highlight(self.automation_button, "pmScheduled", bool(count))
 
     def search(self):
         if self.filter.isVisible() and self.filter.hasFocus():
@@ -477,7 +481,7 @@ class Sidebar(QFrame):
         suffix = "   ···" if key in self.host.tasks.running else "  ●" if pinned_home and pinned_home.unread else ""
         self.home_button.setText("   " + self.fontMetrics().elidedText(title, Qt.ElideRight, max(88, self.width() - 89)).replace("&", "&&") + suffix)
         self.home_button.setToolTip(t("Home chat · ", "Главный чат · ") + title)
-        self.home_button.setStyleSheet("color:#80e5d5;background:rgba(85,208,190,25);" if key and key == active else "")
+        self.highlight(self.home_button, "pmHome", bool(key and key == active))
         chats = [row for row in chats if row.id != key]
 
         def add(chat):

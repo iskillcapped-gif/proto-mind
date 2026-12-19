@@ -86,5 +86,72 @@ extension NativeChecks {
         await app.refreshContextPreview()
         try check(feedback["saved"].flag && app.contextPreview?.manifest["knowledge_context"]["project_recall"]["selected_ids"] == .array([style["id"]]),
                   "Retiring a lesson removes only that entry while preserving answer style")
+        try await decisionHistoryIntegration(app, config: config)
+    }
+
+    @MainActor static func decisionHistoryIntegration(_ app: AppModel, config: LaunchConfiguration) async throws {
+        let euro = "Мы решили использовать евро для сметы проекта Northstar."
+        let usd = "Мы решили использовать доллары для сметы проекта Northstar вместо евро."
+        let reason = "Клиент Northstar попросил смету в долларах, потому что бухгалтерия в США."
+        for text in [euro, usd, reason] {
+            app.newConversation()
+            await app.bindWorkspace(config.projectRoot.path)
+            await app.submit(text)
+            try check(app.messages.last?.turnReference != nil, "A project source keeps its exact turn link")
+        }
+        app.newConversation()
+        await app.bindWorkspace(config.projectRoot.path)
+        guard let target = app.selected else { throw NativeError.message("No target for learning check") }
+        let scope = LearningScope(id: target.id, path: target.workspacePath)
+        app.setComposer("В какой валюте составлять смету проекта Northstar?"); app.flushDraft()
+        await app.refreshContextPreview()
+        let current = app.contextPreview?.value["project_memory_sources"].items.map { $0["content"].text } ?? []
+        try check(current.contains(usd) && !current.contains(euro) && !current.contains(reason),
+                  "Ordinary preview shows the current decision only")
+        app.setComposer("Почему смета Northstar в долларах?"); app.flushDraft()
+        await app.refreshContextPreview()
+        try check(app.contextPreview?.value["project_memory_sources"].items.contains(where: { $0["content"].text == reason }) == true,
+                  "A specific question can recall a permitted historical excerpt")
+        await app.submit()
+        guard let run = app.messages.last?.turnReference?["run_id"] else { throw NativeError.message("No memory-backed reply") }
+        var request = scope.params
+        request["run_id"] = run
+        let shown = try await app.learningRequest("learning_explain", request, scope: scope)
+        let sources = shown["items"].items.flatMap { $0["sources"].items }
+        let sourceView = VStack(alignment: .leading, spacing: 12) {
+            Label(L10n.pick("Почему ПМ так решил?", "Why did PM suggest this?"), systemImage: "brain").font(.headline)
+            ForEach(Array(shown["items"].items.enumerated()), id: \.offset) { _, item in
+                LearningSourceList(app: app, scope: scope, item: item, inExplanation: true)
+            }
+        }.padding(18).background(.background)
+        let size = NSHostingController(rootView: sourceView).sizeThatFits(in: CGSize(width: 360, height: 1200))
+        try check(size.width <= 360 && size.height > 0, "Decision source cards fit the narrowest companion pane")
+        if let location = LaunchConfiguration.argument("--learning-gallery") {
+            let output = URL(fileURLWithPath: location, isDirectory: true)
+            try await galleryRender(sourceView, size: NSSize(width: 420, height: size.height.rounded(.up)), dark: true,
+                                    to: output.appendingPathComponent("sources.png"), prepare: { _ in })
+        }
+        guard let old = sources.first(where: { $0["excerpt"].text == euro }),
+              let destination = app.memoryDestination(old, scope: scope),
+              let chat = app.conversations.first(where: { $0.id == destination.conversationID }) else {
+            throw NativeError.message("Old source not found")
+        }
+        try check(chat.messages.first(where: { $0.id == destination.messageID })?.text == euro
+                  && sources.contains(where: { $0["excerpt"].text == reason }),
+                  "Explanation exposes the original user message and historical reason")
+        app.returnToConversation(destination.conversationID, messageID: destination.messageID)
+        try check(app.selectedID == chat.id && app.transcriptDestination?.messageID == destination.messageID,
+                  "Navigate to the source rather than the bottom of its chat")
+        app.returnToConversation(target.id)
+        let profile = LearningScope(id: target.id, path: target.workspacePath, account: UUID())
+        try check(app.memoryDestination(old, scope: profile) == nil, "Account switch prevents stale navigation")
+        app.archiveConversation(chat.id, archived: true)
+        try check(app.memoryDestination(old, scope: scope) == nil, "Hidden source no longer opens from stale UI")
+        let after = try await app.learningRequest("learning_explain", request, scope: scope)
+        try check(!after["items"].items.flatMap { $0["sources"].items }.contains(where: { $0["excerpt"].text == euro }),
+                  "Hiding a conversation removes it from the explanation")
+        app.searchProjectConversations = false
+        try check(app.contextRequestParameters?["memory_archive"]?["enabled"] == .bool(false),
+                  "History search can be turned off independently")
     }
 }

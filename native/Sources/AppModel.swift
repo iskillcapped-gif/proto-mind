@@ -153,7 +153,14 @@ final class AppModel: ObservableObject {
     @Published var homeChatID: UUID?
     @Published var homeControls = true
     @Published var homeDownloads = false
+    @Published var learningRevision = 0
     private let learningKey: String
+    @Published var searchProjectConversations: Bool {
+        didSet {
+            learningDefaults.set(searchProjectConversations, forKey: learningKey + ".archive")
+            invalidateContextPreview()
+        }
+    }
     @Published var learningMode: LearningMode {
         didSet {
             learningDefaults.set(learningMode.rawValue, forKey: learningKey)
@@ -315,6 +322,7 @@ final class AppModel: ObservableObject {
         homeChatID = uiDefaults.string(forKey: homePreference).flatMap(UUID.init(uuidString:))
         homeControls = uiDefaults.object(forKey: homePreference + ".control") as? Bool ?? true
         learningMode = LearningMode(rawValue: uiDefaults.string(forKey: modeKey) ?? "") ?? .review
+        searchProjectConversations = uiDefaults.object(forKey: modeKey + ".archive") as? Bool ?? true
         appUpdate = AppUpdateMonitor(stateDirectory: configuration.stateDirectory, defaults: uiDefaults, automaticDefault: configuration.isPortable)
         bookmarks = ProjectBookmarks(directory: configuration.stateDirectory, defaults: uiDefaults)
         downloads = BrowserDownloads(directory: configuration.stateDirectory,
@@ -445,6 +453,7 @@ final class AppModel: ObservableObject {
             "project_recall_algorithm": .string(LearningMode.algorithm),
             "learning_mode": .string(learningMode.rawValue),
             "learning_enabled": .bool(conversation.memorySuggestionsEnabled),
+            "memory_archive": memoryArchive(for: conversation),
             "local_skill_selection": .bool(true),
             "persona_enabled": .bool(personaEnabled && validProjectGrant(conversation) == nil && ["codex", "ollama"].contains(conversation.provider)),
             "cloud_consent": .bool(cloudConsent), "access_mode": .string(accessMode(conversation))

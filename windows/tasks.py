@@ -7,6 +7,7 @@ import sqlite3
 import threading
 import time
 from dataclasses import dataclass, field, replace
+from hashlib import sha256
 from uuid import uuid4
 
 from PySide6.QtCore import QObject, QTimer, Signal
@@ -282,9 +283,11 @@ class Tasks(QObject):
             )
             params["api_workspace_tools"] = bool(connection.get("tools"))
         if ms.provider in ("codex", "claude", "api", "ollama", "acp") and not text.startswith("/"):
+            from windows.memory_sources import memory_archive
             mode = self.store.get("learning_mode", "review")
             params.update(
                 learning_mode=mode,
+                memory_archive=memory_archive(self.store, chat),
                 learning_enabled=bool(self.store.get("memory_suggestions", True)),
                 auto_project_recall=bool(self.store.get("recall", mode == "automatic")),
                 project_recall_algorithm=HYBRID,
@@ -773,6 +776,8 @@ class Tasks(QObject):
                     text = t("Session ended. Chat saved locally.", "Сессия завершена. Чат сохранён локально.")
                 if not isinstance(text, str):
                     raise ValueError("Invalid response.")
+                if ref and text != raw:
+                    details["display_sha256"] = sha256(text.encode()).hexdigest()
                 for field_name in (
                     "agent_run",
                     "work_log",

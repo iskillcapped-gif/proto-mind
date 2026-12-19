@@ -100,7 +100,7 @@ private struct VoiceCubeEmblem: View {
     var body: some View {
         let level = max(levels.input, levels.output)
         CubeEmblem().frame(width: 51, height: 60)
-            .shadow(color: Color.teal.opacity(connected ? 0.16 + level * 0.5 : 0.1), radius: 8)
+            .shadow(color: PanelDesign.tint.opacity(connected ? 0.16 + level * 0.5 : 0.1), radius: 8)
             .scaleEffect(reduceMotion ? 1 : 1 + level * 0.045)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: level)
     }
@@ -122,7 +122,7 @@ struct DesktopCoreView: View {
                     Button { desktop.companions.toggle(id) } label: {
                         Text(id == .first ? "1" : "2").font(.system(size: 10, weight: .medium))
                             .frame(width: 22, height: 22).contentShape(Rectangle())
-                            .background(desktop.companions.surface(id).visible ? Color.teal.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                            .background(desktop.companions.surface(id).visible ? PanelDesign.tint.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 6))
                     }.buttonStyle(.nativeHover(minSize: 22)).foregroundStyle(.primary)
                         .help(L10n.text("Показать или скрыть · ") + id.title)
                         .accessibilityLabel(L10n.text("Боковое ") + id.title.lowercased())
@@ -151,13 +151,13 @@ struct DesktopCoreView: View {
                         .clipShape(Circle())
                         .shadow(color: voice.orbState.accent.opacity(0.28), radius: 4)
                 } else {
-                    Ellipse().fill(Color.teal.opacity(active ? 0.18 : 0.07)).frame(width: 57, height: 29).blur(radius: 10).offset(y: 27)
+                    Ellipse().fill(PanelDesign.tint.opacity(active ? 0.18 : 0.07)).frame(width: 57, height: 29).blur(radius: 10).offset(y: 27)
                     VoiceCubeEmblem(levels: voice.levels, connected: voice.connected)
                 }
                 if working {
                     TimelineView(.animation(minimumInterval: 1 / 20, paused: reduceMotion)) { context in
                         let angle = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3) / 3 * 360
-                        Circle().trim(from: 0.05, to: 0.75).stroke(AngularGradient(colors: [.clear, .teal.opacity(0.3), .white.opacity(0.8)], center: .center), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                        Circle().trim(from: 0.05, to: 0.75).stroke(AngularGradient(colors: [.clear, PanelDesign.tint.opacity(0.3), .white.opacity(0.8)], center: .center), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
                             .frame(width: 72, height: 72).rotationEffect(.degrees(angle))
                     }
                 }
@@ -179,6 +179,9 @@ struct DesktopCoreView: View {
             }
         }.frame(width: 88, height: DesktopGeometry.coreSize.height)
         }.frame(width: DesktopGeometry.coreSize.width, height: DesktopGeometry.coreSize.height)
+            .overlay(alignment: .bottomLeading) {
+                LiveScreenStopBadge(screen: voice.screen).padding(.leading, 8).padding(.bottom, 9)
+            }
             .contentShape(Rectangle())
             .help(desktop.voiceFolded ? voice.statusLabel :
                   voice.connected ? (voice.muted ? L10n.text("Микрофон выключен") : L10n.text("Голос включён"))
@@ -189,7 +192,7 @@ struct DesktopCoreView: View {
             HStack(spacing: 1) {
                 Button { desktop.openVoice() } label: {
                     Image(systemName: voice.inCall ? (voice.micListening ? "mic.fill" : "mic.slash.fill") : "mic")
-                        .foregroundStyle(voice.inCall ? Color.teal : .primary)
+                        .foregroundStyle(voice.inCall ? PanelDesign.tint : .primary)
                         .frame(width: 26, height: 22).contentShape(Rectangle())
                 }.help(voice.inCall ? L10n.text("Управление разговором") : L10n.text("Начать голосовой разговор"))
                     .accessibilityLabel(L10n.text("Голос Proto-Mind"))
@@ -240,6 +243,7 @@ private struct FoldedVoiceControls: View {
 /// animation or texture work is needed when the surrounding workspace is idle.
 struct CubeEmblem: View {
     var body: some View {
+        let palette = WorkspacePalette.current
         Canvas { context, size in
             let scale = min(size.width / 100, size.height / 114)
             guard scale > 0 else { return }
@@ -247,7 +251,7 @@ struct CubeEmblem: View {
             context.scaleBy(x: scale, y: scale)
             func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
             func rgb(_ value: Int) -> Color {
-                Color(red: Double((value >> 16) & 255) / 255, green: Double((value >> 8) & 255) / 255, blue: Double(value & 255) / 255)
+                palette.glass(value)
             }
             func polygon(_ points: [CGPoint]) -> Path {
                 var path = Path()
@@ -321,7 +325,7 @@ struct DesktopGlassBackground: View {
             else {
                 DesktopGlassMaterial().opacity(1 - transparency)
                 tint.opacity(1 - transparency)
-                LinearGradient(colors: [.white.opacity(0.045), .clear, .teal.opacity(0.025)],
+                LinearGradient(colors: [.white.opacity(0.045), .clear, PanelDesign.tint.opacity(0.025)],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
                     .opacity(1 - transparency)
             }

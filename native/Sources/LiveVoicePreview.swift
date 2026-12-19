@@ -45,7 +45,7 @@ struct VoiceSampleRequest {
         let prompt = "Begin speaking immediately. Read this once, exactly as written, without an introduction. Then stay silent. <say>\(greeting)</say>"
         return .object(["type": .string("session.start"), "event_id": .string(UUID().uuidString),
             "session": .object([
-                "model": .string("gpt-live-1"), "store": .bool(false),
+                "model": .string(LiveVoiceProtocol.model), "store": .bool(false),
                 "input": .array([.object(["type": .string("message"), "role": .string("developer"),
                     "content": .array([.object(["type": .string("input_text"), "text": .string(prompt)])])])]),
                 "audio": .object(["format": .object(["type": .string("audio/pcm"), "rate": .number(24_000)]),

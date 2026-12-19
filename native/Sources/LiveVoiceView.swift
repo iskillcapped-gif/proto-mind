@@ -67,6 +67,12 @@ extension LiveVoiceModel {
 struct LiveVoiceView: View {
     @ObservedObject var app: AppModel
     @ObservedObject var voice: LiveVoiceModel
+    @ObservedObject private var screen: LiveScreenShare
+    init(app: AppModel, voice: LiveVoiceModel) {
+        self.app = app
+        self.voice = voice
+        self.screen = voice.screen
+    }
     @State private var history = false
     @State private var localName = ""
     @Environment(\.accessibilityReduceTransparency) private var opaque
@@ -75,7 +81,7 @@ struct LiveVoiceView: View {
     private var orb: VoiceOrb.State { voice.orbState }
     private var draft: String { voice.mode == .mac && voice.inCall ? voice.mac.transcript : "" }
     private var canShowHistory: Bool { !voice.captions.isEmpty || !draft.isEmpty }
-    private var showingHistory: Bool { history && canShowHistory }
+    private var showingHistory: Bool { history && canShowHistory && (screen.stage == .off || screen.sharing) }
     private var speaker: String { voice.mode == .live ? voice.liveSpeaker.name : localName }
     private var context: String {
         voice.contextTitle.isEmpty ? app.selected?.displayTitle ?? L10n.text("Новый диалог") : voice.contextTitle
@@ -87,6 +93,8 @@ struct LiveVoiceView: View {
             if showingHistory {
                 VoiceTranscript(captions: voice.captions, draft: draft)
                     .padding(.top, 15).padding(.bottom, 12)
+            } else if screen.stage != .off {
+                LiveScreenCard(screen: screen)
             } else {
                 ZStack {
                     VoiceOrb(state: orb, levels: voice.levels, visible: app.showLiveVoice).equatable()
@@ -94,7 +102,7 @@ struct LiveVoiceView: View {
                 }.frame(maxWidth: .infinity, maxHeight: .infinity).layoutPriority(0)
             }
             VStack(spacing: 9) {
-                if !showingHistory {
+                if !showingHistory && screen.stage != .preview {
                     Text(voice.statusLabel)
                         .font(.system(size: 23, weight: .medium, design: .rounded)).tracking(0.15)
                         .lineLimit(1).minimumScaleFactor(0.72)
@@ -110,7 +118,7 @@ struct LiveVoiceView: View {
                 } else if voice.mode == .mac && voice.mac.phase == .speaking {
                     interruptionControls
                 } else {
-                    Text(showingHistory ? voice.statusLabel : hint)
+                    Text(screen.sharing || screen.stage == .preview ? hint : (showingHistory ? voice.statusLabel : hint))
                         .lineLimit(2).minimumScaleFactor(0.9).foregroundStyle(.white.opacity(0.74))
                         .frame(maxWidth: .infinity, minHeight: 21)
                 }
@@ -119,7 +127,7 @@ struct LiveVoiceView: View {
                         .lineLimit(2).help(voice.action).textSelection(.enabled)
                 }
             }.font(.system(size: 14)).multilineTextAlignment(.center).lineSpacing(2).layoutPriority(1)
-            controls.padding(.top, 19).padding(.bottom, 14)
+            controls.padding(.top, screen.stage == .off ? 19 : 10).padding(.bottom, 12)
             Text(footer).font(.system(size: 11.5)).multilineTextAlignment(.center).lineSpacing(2)
                 .foregroundStyle(.white.opacity(0.64)).fixedSize(horizontal: false, vertical: true)
         }
@@ -226,8 +234,15 @@ struct LiveVoiceView: View {
     }
 
     private var controls: some View {
-        HStack(spacing: 25) {
+        HStack(spacing: voice.mode == .live && !voice.audioOnly ? 18 : 25) {
             if voice.inCall {
+                if voice.mode == .live, !voice.audioOnly {
+                    VoiceDisc(screen.sharing ? "stop.fill" : screen.stage == .off ? "eye" : "xmark",
+                              screen.actionLabel, size: 48, color: screen.sharing ? .orange : nil) {
+                        history = false
+                        voice.screenControl()
+                    }.disabled(!voice.connected || !screen.available).accessibilityIdentifier("voice.screen")
+                }
                 VoiceDisc(voice.muted ? "mic.slash.fill" : "mic.fill", voice.muteAction, size: 48,
                           color: voice.muted ? .white : nil) { voice.toggleMute() }
                     .disabled(!voice.connected)
@@ -248,7 +263,7 @@ struct LiveVoiceView: View {
                 let hint = showingHistory ? L10n.pick("Скрыть расшифровку", "Hide transcript") : L10n.pick("Показать расшифровку", "Show transcript")
                 VoiceDisc("text.bubble", hint, size: 48, color: showingHistory ? orb.accent : nil) {
                     history.toggle()
-                }.disabled(!canShowHistory)
+                }.disabled(!canShowHistory || (screen.stage != .off && !screen.sharing))
             }
         }.animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: voice.muted)
     }
@@ -260,9 +275,20 @@ struct LiveVoiceView: View {
                 ? L10n.pick("Говорите с моделью выбранного чата.", "Talk to the model in your current chat.")
                 : L10n.pick("Обсудите проект или дайте задачу.", "Discuss a project or assign a task.")
         }
+        if screen.sharing {
+            if voice.muted { return L10n.pick("Микрофон выключен. Показ продолжается.", "Microphone muted. Sharing continues.") }
+            return screen.stage == .starting ? L10n.pick("Жду отправки первых кадров", "Waiting for the first frames")
+                : L10n.pick("\(screen.sourceTitle) · GPT Live получает изображение", "\(screen.sourceTitle) · Sharing with GPT Live")
+        }
+        if screen.stage == .preview {
+            return L10n.pick("OpenAI получит изображение. До 8 кадров могут попасть в каждую команду, в том числе сразу после остановки.",
+                             "OpenAI receives video. Each command may include up to 8 frames, even just after stopping.")
+        }
+        if let notice = screen.notice { return notice }
         if voice.muted { return L10n.pick("Включите микрофон, чтобы продолжить.", "Unmute to continue.") }
         if voice.mode == .live {
-            return L10n.pick("Можно свернуть окно и продолжать разговор.", "You can minimize the window and keep talking.")
+            return screen.available ? L10n.pick("Нажмите на глаз, чтобы показать окно или экран.", "Select the eye to share a window or display.")
+                : L10n.pick("Можно свернуть окно и продолжать разговор.", "You can minimize the window and keep talking.")
         }
         switch voice.mac.phase {
         case .waiting: return L10n.pick("Отправляю запрос в чат…", "Sending the request to the chat…")
@@ -282,6 +308,10 @@ struct LiveVoiceView: View {
                              "Mac voice is free. Your chat model’s rates and limits apply.")
         }
         if voice.inCall {
+            if screen.stage == .preview || screen.sharing {
+                return L10n.pick("$0,07/мин с показом · без системного звука\nКоманды и обработка кадров оплачиваются отдельно.",
+                                 "$0.07/min with video · no system audio\nCommand model usage, including images, is separate.")
+            }
             return L10n.pick("Команды через \(voice.commandModel.title) · Оплата по API\nЗвук получает OpenAI. Задачи продолжатся после звонка.",
                              "Commands via \(voice.commandModel.title) · API rates apply\nAudio goes to OpenAI. Tasks continue after the call.")
         }

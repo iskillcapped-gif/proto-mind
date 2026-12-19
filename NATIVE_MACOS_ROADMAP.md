@@ -4,6 +4,31 @@ Decision date: 2026-08-31. This is post-contest work for the operator's personal
 
 For the current priority map, see [Current Direction](PROTO_MIND_EVOLUTION_ROADMAP.md). This file preserves release contracts and historical evidence; a limitation or proposal in an older section is scoped to that release.
 
+## Personal colors and the new Pulse — Native 0.88.0 (161)
+
+Settings → Appearance has eight presets, a hue slider and a reset button.
+Window surfaces, selection, controls, the floating cube and the new Pulse
+avatar update in place. Guest mode changes last only for the session.
+The desktop packages also include the two local milestones below.
+
+## Voice with a live view — Native 0.87.0 (160), local development
+
+GPT Live 1.2 gains an optional visual track. The macOS picker and a separate
+Share button gate frames. An orange stop control remains on the folded cube.
+The audio-only preference retains the WebSocket route. The Windows client
+shares the media helper and owns capture and permissions locally.
+See [scope, rates and verification](native/LIVE_SCREEN.md).
+
+## Project decision history — Native 0.86.0 (159), local development
+
+The [project memory guide](native/LEARNING.md) covers current decisions, earlier
+versions and one-time exceptions. **Why did PM suggest this?** shows the sources
+included with a reply and opens the original messages when they remain visible.
+The shared engine checks possible links across chats, keeps automatic learning
+separate by local Codex account slot, and supports a bounded lookup of earlier
+reasons. Mac and Windows retain Automatic and Review first. No additional model
+call runs for these operations.
+
 ## Pulse, schedules and external agents — Native 0.85.0 (158)
 
 Mac and Windows now offer a named home chat for cross-project coordination.

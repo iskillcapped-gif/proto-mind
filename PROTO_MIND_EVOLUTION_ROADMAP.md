@@ -1,5 +1,26 @@
 # Proto-Mind: Current Direction
 
+## A shared palette for the workspace — December 19
+
+**0.88.0** combines the following two changes in the desktop installers.
+The new Pulse avatar, floating cube and workspace follow the color chosen in
+**Settings → Appearance**. Choose a preset, adjust the hue or reset to the
+original colors. Each profile keeps its own choice locally.
+
+## Live screen sharing — December 19
+
+**0.87.0** brings [GPT Live 1.2](native/LIVE_SCREEN.md) to macOS and Windows.
+Share a window, a display or a region after a local preview. Stop video from
+the cube and stay on the same call. Audio-only calls and Show Me remain available.
+
+## Project memory — December 19
+
+**0.86.0** on Mac and Windows tracks explicit revisions, distinguishes temporary
+exceptions, and shows the source messages behind a response. The local engine
+can suggest connections across project chats and retrieve short, eligible excerpts
+on a history question. Review first shows a proposed change before saving it.
+See [examples and privacy boundaries](native/LEARNING.md).
+
 ## Pulse and automations — December 17
 
 With **0.85.0** on Mac and Windows, name the main chat and use it to

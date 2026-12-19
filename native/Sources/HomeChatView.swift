@@ -1,22 +1,5 @@
 import SwiftUI
 
-struct HomeOrbit: View {
-    var body: some View {
-        ZStack {
-            Circle().fill(RadialGradient(colors: [PanelDesign.tint.opacity(0.34), .clear],
-                                         center: .center, startRadius: 1, endRadius: 46))
-            ForEach(0..<3, id: \.self) { n in
-                let color = [PanelDesign.tint, Color.blue, Color.secondary][n]
-                ZStack {
-                    Ellipse().stroke(color, lineWidth: 1.3).frame(width: 74, height: 32)
-                    Circle().fill(color).frame(width: 6, height: 6).offset(x: 37)
-                }.rotationEffect(.degrees([-26, 35, 94][n]))
-            }
-            Circle().fill(PanelDesign.tint).frame(width: 12, height: 12)
-        }.frame(width: 96, height: 96).accessibilityHidden(true)
-    }
-}
-
 struct HomeSidebarButton: View {
     @ObservedObject var app: AppModel
     var body: some View {
@@ -24,7 +7,8 @@ struct HomeSidebarButton: View {
         let active = chat != nil && chat?.id == app.selectedID && app.section == .chat
         Button { app.openHomeChat() } label: {
             HStack {
-                Label(chat?.displayTitle ?? HomeChatCopy.name, systemImage: "atom")
+                PulseAvatar(size: 23)
+                Text(chat?.displayTitle ?? HomeChatCopy.name)
                     .lineLimit(1).foregroundStyle(active ? PanelDesign.tint : .primary)
                 Spacer()
                 if let chat {
@@ -57,7 +41,7 @@ struct HomeChatBar: View {
     var body: some View {
         let running = app.executions.values.filter { $0.running && $0.conversationID != chat.id }.count
         HStack(spacing: 6) {
-            Image(systemName: "atom").font(.title3).foregroundStyle(PanelDesign.tint)
+            PulseAvatar(size: 26)
             Text(chat.displayTitle).fontWeight(.medium).lineLimit(1)
             Spacer(minLength: 0)
             Button { sheet = .activity } label: {
@@ -84,7 +68,7 @@ struct HomeWelcome: View {
     @Environment(\.workspacePresentations) private var source
     var body: some View {
         VStack(spacing: 14) {
-            HomeOrbit()
+            PulseAvatar()
             Text(chat.displayTitle).font(.system(size: 26, weight: .semibold)).lineLimit(2).multilineTextAlignment(.center)
             Text(app.homeControlsAvailable(chat)
                  ? L10n.pick("Поручите мне создать чаты, распределить работу и собрать результаты. Здесь видно, кто чем занят.",

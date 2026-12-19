@@ -52,7 +52,7 @@ class Settings(Sheet):
                 lambda: Connections(host, self.initial_model, self.choose_model),
             ),
             ("voice", "audio", t("Voice", "Голос"), self.voice),
-            ("windows", "cube", t("Windows", "Окна"), self.windows),
+            ("windows", "cube", t("Appearance", "Оформление"), self.windows),
             ("memory", "memory", t("Memory", "Память"), self.memory),
             ("services", "link", t("Connections", "Подключения"), lambda: Services(host)),
             ("privacy", "shield", t("Privacy", "Приватность"), self.privacy),
@@ -68,6 +68,7 @@ class Settings(Sheet):
         main.addWidget(self.tabs)
         if compact:
             sections = QComboBox()
+            sections.setObjectName("prefsCompact")
             sections.setAccessibleName(t("Settings section", "Раздел настроек"))
             for _, name, title, _ in self.pages:
                 sections.addItem(icon(name, MINT), title)
@@ -204,7 +205,11 @@ class Settings(Sheet):
         return VoicePreferences(self.host)
 
     def windows(self):
+        from windows.color_settings import WorkspaceColors
         w, l = self.base()
+        self.section(l, t("Interface color", "Цвет интерфейса"))
+        l.addWidget(WorkspaceColors(self.store))
+        l.addWidget(line())
         self.section(l, t("Side windows", "Боковые окна"))
         for p in self.host.panes[1:]:
             control = QCheckBox(

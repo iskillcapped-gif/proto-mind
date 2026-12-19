@@ -10,15 +10,15 @@ jump in a screen recording and checks the total. Try the same
 [eight-second clip](https://virencore.com/assets/show-me/seat-picker.mp4)
 in **+ → Show Me → Analyze clip**. [Walkthrough and privacy notes](native/SHOW_ME.md).
 
-## Download 0.85.0
+## Download 0.88.0
 
 | Platform | Package | First launch |
 | --- | --- | --- |
-| macOS 14+ · Apple Silicon | [Mac beta · DMG](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.85.0-beta/Proto-Mind-0.85.0-arm64-beta.dmg) | [Mac instructions](INSTALL_MACOS.md) · Ad-hoc signed, without Apple notarization |
-| Windows x64 | [Windows preview · EXE](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.85.0-beta/Proto-Mind-0.85.0-Windows-x64-Setup.exe) | [Windows instructions](windows/README.md) · [Первый запуск](windows/START_RU.md) · Unsigned |
+| macOS 14+ · Apple Silicon | [Mac beta · DMG](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.88.0-beta/Proto-Mind-0.88.0-arm64-beta.dmg) | [Mac instructions](INSTALL_MACOS.md) · Ad-hoc signed, without Apple notarization |
+| Windows x64 | [Windows preview · EXE](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.88.0-beta/Proto-Mind-0.88.0-Windows-x64-Setup.exe) | [Windows instructions](windows/README.md) · [Первый запуск](windows/START_RU.md) · Unsigned |
 
-[Checksums for both installers](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.85.0-beta/SHA256SUMS)
-· [Release notes](https://github.com/iskillcapped-gif/proto-mind/releases/tag/v0.85.0-beta)
+[Checksums for both installers](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.88.0-beta/SHA256SUMS)
+· [Release notes](https://github.com/iskillcapped-gif/proto-mind/releases/tag/v0.88.0-beta)
 · [Send private feedback](https://virencore.com/feedback/) · [Оставить отзыв](https://virencore.com/ru/feedback/)
 
 Both packages include their own runtimes and use per-user profiles. The Windows
@@ -27,7 +27,20 @@ x64. Physical microphone and speaker testing on a personal PC is still pending.
 The [portable Mac installation](native/Distribution/README.md) keeps the
 development profile separate.
 
-## New in 0.85.0
+## New in 0.88.0
+
+<img src="assets/pulse.png" width="94" align="right" alt="Pulse with a luminous orbit" />
+
+- **Talk through what you see.** In a GPT Live 1.2 call, choose a window,
+  display or region, preview it locally and press **Share**. Stop video from
+  the cube and keep talking. [How it works and what the API costs](native/LIVE_SCREEN.md)
+- **Follow a project decision back to the conversation.** Check the source,
+  earlier versions and one-time exceptions. [Project memory](native/LEARNING.md)
+- **Choose a color for your workspace.** Open **Settings → Appearance →
+  Interface color**. Try eight presets or drag the hue slider. Your windows,
+  cube and [Pulse](assets/pulse.png) change together. **Reset** restores the original look.
+
+## Pulse, schedules and external agents
 
 - Give **Pulse** a name and ask it to distribute work among chats, check
   progress and bring results together. Its PM controls are separate from a
@@ -89,14 +102,19 @@ of external URLs or libraries. [Implementation notes](native/ENGINEERING.md#inte
 
 ## Voice on both desktops
 
+- **Screen sharing with GPT Live 1.2**. Start a call,
+  press the eye, choose a window or display and drag across the local preview
+  to share just a region. Press **Share** when ready. The orange square in
+  the call or on the cube stops video and keeps the conversation going.
+  [Costs, privacy and an example](native/LIVE_SCREEN.md)
 - Fold an active conversation into the cube. The orb keeps the call visible
   with controls to expand, mute and hang up. Ending voice leaves accepted work running.
 - With system speech, start work in the current chat, ask “Task status”, say
   “Stop the task” or send a correction to a running Codex or Claude task that
   accepts updates. “Stop” during playback interrupts the voice. Full access
   and API models default to manual send. Model usage still applies.
-- GPT Live 1 can find and manage PM tasks through a separate paid API
-  connection. In **Settings → Voice → GPT Live 1**, choose a speaker and
+- GPT Live can find and manage PM tasks through a separate paid API
+  connection. In **Settings → Voice → GPT Live**, choose a speaker and
   a **Command model** for the next call. GPT-6.2 Sol, GPT-6.3 Astra,
   GPT-6 Luna and GPT-5.6 Luna have separate
   [API rates](https://developers.openai.com/api/docs/pricing). The chat
@@ -109,22 +127,24 @@ For current development guidance, see [`AGENTS.md`](AGENTS.md). The [current pri
 
 ## Native macOS Direction
 
-The current development workspace is **Native 0.85.0 / PM Remote 0.2.0 Preview**, built with SwiftUI/AppKit over the existing Python cognitive core. Models can work with PM projects, conversations, browser pages, documents and explicitly connected services. This development line is separate from the earlier submitted Build Week baseline.
+The current development workspace is **Native 0.88.0 / PM Remote 0.2.0 Preview**, built with SwiftUI/AppKit over the existing Python cognitive core. Models can work with PM projects, conversations, browser pages, documents and explicitly connected services. This development line is separate from the earlier submitted Build Week baseline.
 
-**[Project memory and experience](native/LEARNING.md)** in 0.81.0 lets you
+**[Project memory and experience](native/LEARNING.md)** lets you
 choose **Review first** or **Automatic** under Settings → Memory. A new chat
 can find a previous solution even when the wording and model have changed.
-Review its evidence, rate the suggestion or retire it. PM keeps learning
+Open **Why did PM suggest this?** to see the sources and follow a decision
+back to its earlier versions. Search History for a past reason, rate a suggestion
+or retire a record. PM keeps learning
 local and sends selected items with a normal request when recall is on.
 The [evaluation examples](evals/project_recall/) cover Russian, Ukrainian and English.
 
-**[Tasks and context](native/TASKS.md)** in the development build lets you queue
+**[Tasks and context](native/TASKS.md)** lets you queue
 a second message, ask a separate question mid-task or switch compatible Codex
 models for the rest of a turn. Branch from a particular reply into a side
 window, optionally in a separate Git worktree. A missed final Codex answer
 can be checked against its exact saved turn without sending the prompt again.
 The queue works across providers. CLI features depend on your installation
-and account. The installers above still reflect the published release.
+and account.
 
 **Task preview** appears above the message box while the assistant uses an approved
 computer tool or the built-in browser. Click a frame to enlarge it, collapse the
