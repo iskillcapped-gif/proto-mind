@@ -8,7 +8,7 @@ import os
 import time
 from datetime import datetime
 
-from PySide6.QtCore import QObject, QPoint, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QCursor, QGuiApplication
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QMenu,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -29,6 +30,40 @@ from windows.language import t
 
 STYLES = ("cube", "sphere", "duck")
 SOUNDS = ("silent", "chirp", "voice")
+GESTURES = {
+    "look": ("Look around", "Осмотреться"),
+    "glasses": ("Adjust glasses", "Поправить очки"),
+    "stretch": ("Stretch", "Потянуться"),
+    "shrimp": ("Catch a shrimp", "Поймать креветку"),
+    "yawn": ("Yawn", "Зевнуть"),
+    "nod": ("Nod off", "Клевать носом"),
+}
+# Mirror DuckRhythm in DuckState.swift. Only the timer, not the animation,
+# runs twice as fast between midnight and 05:00 local time.
+CURIOUS, DROWSY, ASLEEP = 120, 300, 600
+DURATION = 6
+BEATS = (
+    (CURIOUS, "look"),
+    (149, "glasses"),
+    (182, "stretch"),
+    (214, "shrimp"),
+    (249, "look"),
+    (278, "glasses"),
+    (DROWSY, "yawn"),
+    (323, "nod"),
+    (357, "nod"),
+    (391, "yawn"),
+    (431, "nod"),
+    (473, "nod"),
+    (514, "yawn"),
+    (549, "nod"),
+    (576, "nod"),
+    (587, "nod"),
+)
+
+
+def gesture_mood(gesture):
+    return "sleepy" if gesture in ("yawn", "nod") else "idle"
 
 
 def unit(value):
@@ -60,14 +95,30 @@ def idle_seconds():
 class Behavior:
     def __init__(self, now):
         self.rested = now
+        self.sampled = now
+        self.quiet = 0
+        self.preview = self.beat = None
+        self.beat_started = 0
+        self.night_nap = False
         self.forced = False
         self.event = 0
         self.special = None
-        self.until = self.signal = None
+        self.until = None
+
+    def activity(self, now):
+        if not math.isfinite(now) or now < self.rested:
+            return
+        self.rested = self.sampled = now
+        self.quiet = 0
+        self.beat = None
+        if self.night_nap and now >= self.until:
+            self.forced = self.night_nap = False
 
     def action(self, mood, now):
         self.event = (self.event + 1) & 0x7FFFFFFF
-        self.rested = now
+        self.activity(now)
+        self.preview = None
+        self.night_nap = mood == "night"
         self.forced = mood in ("night", "sleeping")
         self.special = mood
         self.until = now + {
@@ -76,6 +127,14 @@ class Behavior:
             "limit": 4.8,
             "error": 3.3,
         }.get(mood, 0)
+
+    def play(self, gesture, now):
+        if gesture not in GESTURES:
+            raise ValueError("Unknown Duck gesture")
+        self.action("idle", now)
+        self.special = None
+        self.preview = gesture
+        self.until = now + DURATION
 
     def pose(
         self,
@@ -88,30 +147,57 @@ class Behavior:
         jobs=0,
         waiting=False,
         idle=None,
+        night=False,
     ):
         important = voice or ("waiting" if waiting else "working" if jobs else None)
+        # GetTickCount can be quantized to ~16 ms. Do not treat small
+        # differences from the monotonic clock as fresh input.
+        if (
+            idle is not None
+            and math.isfinite(idle)
+            and idle >= 0
+            and now - idle > self.rested + 0.025
+        ):
+            self.activity(now - idle)
         if moved or important:
-            self.rested = now
-        if idle is not None and idle >= 0:
-            self.rested = max(self.rested, now - idle)
-        if important and important != self.signal:
+            self.activity(now)
+        rate = 2 if night else 1
+        previous = self.quiet
+        self.quiet = min(ASLEEP, previous + max(0, now - self.sampled) * rate)
+        self.sampled = now
+        if important:
+            self.preview = None
             self.forced = False
+            self.night_nap = False
             if self.special == "night" or voice == "speaking" or waiting:
                 self.special = None
-        self.signal = important
         if self.until is not None and now >= self.until:
-            self.special = None
-        quiet = now - self.rested
+            self.special = self.preview = None
+        if CURIOUS <= self.quiet < ASLEEP:
+            for start, gesture in reversed(BEATS):
+                if previous < start <= self.quiet:
+                    self.beat = gesture
+                    self.beat_started = now - (self.quiet - start) / rate
+                    break
+        if now - self.beat_started >= DURATION:
+            self.beat = None
         mood = (
             "waiting"
             if waiting
             else self.special
             or ("sleeping" if self.forced else important)
-            or ("sleeping" if quiet >= 16 else "sleepy" if quiet >= 7 else "idle")
+            or (gesture_mood(self.preview) if self.preview else None)
+            or (
+                "sleeping"
+                if self.quiet >= ASLEEP
+                else "sleepy"
+                if self.quiet >= DROWSY
+                else "idle"
+            )
         )
         if voice and voice != "muted":
             mood = voice
-        return dict(
+        frame = dict(
             version=1,
             x=unit(gaze[0]),
             y=unit(gaze[1]),
@@ -120,6 +206,10 @@ class Behavior:
             jobs=min(9, max(0, jobs)),
             event=self.event,
         )
+        gesture = self.preview or self.beat
+        if gesture and not important and gesture_mood(gesture) == mood:
+            frame["gesture"] = gesture
+        return frame
 
 
 class DuckBubble(QLabel):
@@ -176,8 +266,35 @@ class DesktopDuck(QObject):
         self.touch = None
         self.next_query = 0
         self.waiting = False
-        self.idle = None
+        self.night = False
+        self.observing_scroll = False
+        self.watch_scroll()
         host.tasks.duck_active = lambda: self.present
+
+    def watch_scroll(self):
+        active = self.present and not self.closed
+        if self.observing_scroll == active:
+            return
+        self.observing_scroll = active
+        # Only fully constructed PM widgets. An application-wide Python
+        # event filter can wrap a partially initialized WebEngine object.
+        # GetLastInputInfo also covers other apps and browser child windows.
+        for pane in self.host.panes:
+            viewport = pane.chat.view.viewport()
+            if active:
+                viewport.installEventFilter(self)
+            else:
+                viewport.removeEventFilter(self)
+
+    def eventFilter(self, obj, event):
+        # Precision trackpads and Qt scrolling can leave the cursor fixed.
+        # Never consume the wheel event or inspect the scrolled document.
+        if (
+            event.type() in (QEvent.Type.Wheel, QEvent.Type.Scroll)
+            and self.can_travel()
+        ):
+            self.behavior.activity(time.monotonic())
+        return False
 
     @property
     def present(self):
@@ -191,6 +308,7 @@ class DesktopDuck(QObject):
         if value in STYLES and value != self.style:
             self.store.set("duck.style", value)
             self.style = value
+            self.watch_scroll()
             self.silence()
             self.action("idle", False)
 
@@ -237,6 +355,10 @@ class DesktopDuck(QObject):
             self.clear_bubble()
             if hasattr(self.host, "companion"):
                 self.host.companion.release_duck()
+        elif message in (0x02B1, 0x0218):
+            self.behavior.activity(time.monotonic())
+            self.next_query = 0
+            self.pointer = None
 
     def can_travel(self):
         return not self.closed and not self.locked and not self.host.closing
@@ -244,10 +366,12 @@ class DesktopDuck(QObject):
     def depart(self, name):
         self.silence()
         self.visitor = name
+        self.watch_scroll()
         self.action("idle", False)
 
     def return_home(self):
         self.visitor = None
+        self.watch_scroll()
         self.pointer = None
         self.action("idle", False)
 
@@ -322,6 +446,7 @@ class DesktopDuck(QObject):
             watch_session(self.watched, False)
             self.watched = None
         self.closed = True
+        self.watch_scroll()
         self.clear_bubble()
         self.silence()
 
@@ -346,6 +471,23 @@ class DesktopDuck(QObject):
 
     def nap(self):
         self.action("idle" if self.resting else "sleeping")
+
+    def play(self, gesture):
+        if not self.can_travel():
+            return
+        self.clear_bubble()
+        self.silence()
+        self.behavior.play(gesture, time.monotonic())
+        self.resting = False
+        self.changed.emit()
+
+    def gesture_menu(self, parent):
+        menu = QMenu(t("Duck antics", "Утиные дела"), parent)
+        for gesture, labels in GESTURES.items():
+            menu.addAction(t(*labels)).triggered.connect(
+                lambda checked=False, key=gesture: self.play(key)
+            )
+        return menu
 
     def finished(self, key, turn, status):
         if not self.present or status == "stopped":
@@ -498,8 +640,9 @@ class DesktopDuck(QObject):
             self.silence()
         self.last_voice = phase
         running = self.host.tasks.running
+        idle = None
         if now >= self.next_query:
-            self.next_query = now + 0.24
+            self.next_query = now + 0.16
             self.waiting = any(
                 run.flow.get("approval")
                 or any(
@@ -508,7 +651,10 @@ class DesktopDuck(QObject):
                 )
                 for key, run in running.items()
             )
-            self.idle = idle_seconds()
+            # GetLastInputInfo includes wheel events outside PM. A cached age
+            # must not be fed back as a new input at every intervening frame.
+            idle = idle_seconds()
+            self.night = datetime.now().hour < 5
         if self.waiting and not self.last_wait and self.present and not phase:
             self.action("waiting")
         self.last_wait = self.waiting
@@ -523,7 +669,8 @@ class DesktopDuck(QObject):
             volume=volume,
             jobs=count,
             waiting=self.waiting,
-            idle=self.idle,
+            idle=idle,
+            night=self.night,
         )
         asleep = frame["mood"] in ("night", "sleeping")
         if asleep != self.resting:
@@ -534,6 +681,7 @@ class DesktopDuck(QObject):
         if (
             self.speaker and self.speaker.busy or self.chime and self.chime.isPlaying()
         ) and not phase:
+            frame.pop("gesture", None)
             if frame["mood"] == "idle":
                 frame["mood"] = "speaking"
             frame["level"] = unit(0.48 + math.sin(now * 29) * 0.32)
@@ -555,6 +703,8 @@ class DuckPicture(QWidget):
         self.dead = False
         self.writing = False
         self.last = None
+        self.sleep_since = None
+        self.parked = False
         source = (ROOT / "proto_mind" / "duck.html").read_text("utf-8")
         if compact:
             source = source.replace(
@@ -602,8 +752,10 @@ class DuckPicture(QWidget):
     def showEvent(self, event):
         super().showEvent(event)
         self.last = None
+        self.sleep_since = None
+        self.parked = False
         if not self.dead:
-            self.timer.start()
+            self.timer.start(44)
 
     def hideEvent(self, event):
         self.timer.stop()
@@ -626,7 +778,23 @@ class DuckPicture(QWidget):
         if self.dead or not self.loaded or self.writing or not self.isVisible():
             return
         row = self.duck.sample()
-        row.update(russian=language.current == "ru", reduced=self.duck.reduced)
+        # Keep the final tucked-in frame. Continue sampling input, including
+        # stationary scrolling, but stop requesting frames from Chromium.
+        now = time.monotonic()
+        if row["mood"] == "sleeping" and (self.compact or self.duck.reduced):
+            if self.sleep_since is None:
+                self.sleep_since = now
+        else:
+            self.sleep_since = None
+        parked = self.sleep_since is not None and now - self.sleep_since > 3.2
+        if self.parked and parked:
+            return
+        if parked != self.parked:
+            self.parked = parked
+            self.timer.setInterval(140 if parked else 44)
+        row.update(
+            russian=language.current == "ru", reduced=self.duck.reduced, paused=parked
+        )
         if self.last == row:
             return
         self.last = row
@@ -704,6 +872,15 @@ class DuckOptions(QFrame):
         project.clicked.connect(lambda: self.duck.action("night"))
         self.line.addWidget(project)
         self.actions.addLayout(self.line)
+        self.antics = QPushButton(t("Duck antics", "Утиные дела"))
+        self.antics.setMenu(self.duck.gesture_menu(self.antics))
+        self.antics.setToolTip(
+            t(
+                "Curious at 2 minutes, drowsy at 5, asleep at 10. At night, twice as fast. Scrolling keeps Duck awake.",
+                "Через 2 минуты Уточка займётся своими делами, через 5 начнёт дремать, через 10 уснёт. Ночью вдвое быстрее. Прокрутка тоже учитывается.",
+            )
+        )
+        self.actions.addWidget(self.antics)
         self.sounds = QComboBox()
         self.sounds.setAccessibleName(t("Duck sounds", "Реакции Уточки"))
         self.sounds.addItems(

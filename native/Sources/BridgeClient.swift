@@ -159,6 +159,9 @@ final class BridgeClient: ObservableObject {
     }
 
     func request(_ method: String, _ params: [String: JSONValue] = [:], id: String = UUID().uuidString, onID: ((String) -> Void)? = nil) async throws -> JSONValue {
+        if configuration.isGuest && (method.hasPrefix("personal_archive_") || params["personal_archive"] != nil) {
+            throw NativeError.message(L10n.pick("Личный архив недоступен в гостевом окне.", "Personal history is unavailable in a guest window."))
+        }
         if configuration.isGuest && (["workspace_worktree", "show_me_worktree", "acp_agents"].contains(method) || params["provider"]?.text == "acp") {
             throw NativeError.message(L10n.pick("Откройте обычное окно для создания постоянной копии Git.",
                                                "Use a regular window to create a persistent Git checkout."))

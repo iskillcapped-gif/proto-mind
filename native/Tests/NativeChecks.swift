@@ -322,6 +322,7 @@ struct NativeChecks {
         if let fixture = LaunchConfiguration.argument("--fixture"), let python = LaunchConfiguration.argument("--python") {
             try await homeChecks(fixture: URL(fileURLWithPath: fixture), python: URL(fileURLWithPath: python), root: root)
             try await automationChecks(fixture: URL(fileURLWithPath: fixture), python: URL(fileURLWithPath: python), root: root)
+            try await personalArchiveChecks(fixture: URL(fileURLWithPath: fixture), python: URL(fileURLWithPath: python), root: root)
         }
         try preferencesAndLegacyHistory(root: root)
         try await messengerConnections(root: root)

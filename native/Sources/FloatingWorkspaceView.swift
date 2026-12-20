@@ -118,6 +118,18 @@ struct DesktopCoreView: View {
     }
     private var working: Bool { app.executions.values.contains { $0.running } }
     private var active: Bool { working || voice.inCall }
+    private var coreHint: String {
+        if desktop.voiceFolded { return voice.statusLabel }
+        if voice.connected { return voice.muted ? L10n.text("Микрофон выключен") : L10n.text("Голос включён") }
+        if voice.inCall { return L10n.text("Подключение или завершение разговора…") }
+        if duck.onDesktop {
+            return duck.resting
+                ? L10n.pick("Нажмите, чтобы разбудить Уточку", "Click to wake Duck")
+                : L10n.pick("Правая кнопка мыши — «Утиные дела»", "Right-click for Duck antics")
+        }
+        return L10n.text("Proto-Mind · микрофон выключен")
+    }
+
     var body: some View {
         HStack(spacing: 4) {
             // Small controls; their groups keep the former slots, so the cube itself never moves.
@@ -190,9 +202,7 @@ struct DesktopCoreView: View {
                 LiveScreenStopBadge(screen: voice.screen).padding(.leading, 8).padding(.bottom, 9)
             }
             .contentShape(Rectangle())
-            .help(desktop.voiceFolded ? voice.statusLabel :
-                  voice.connected ? (voice.muted ? L10n.text("Микрофон выключен") : L10n.text("Голос включён"))
-                  : voice.inCall ? L10n.text("Подключение или завершение разговора…") : L10n.text("Proto-Mind · микрофон выключен"))
+            .help(coreHint)
     }
 
     private var workspaceControls: some View {

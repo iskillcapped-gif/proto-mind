@@ -10,6 +10,41 @@ enum DuckSound: String, Codable, CaseIterable {
     case silent, chirp, voice
 }
 
+/// Optional additions to the v1 pose, ignored by older PM Remote clients.
+/// Send a gesture, never the idle timer, input source or screen contents.
+enum DuckGesture: String, Codable, CaseIterable {
+    case look, glasses, stretch, shrimp, yawn, nod
+
+    var mood: DuckMood { self == .yawn || self == .nod ? .sleepy : .idle }
+    func title(russian: Bool) -> String {
+        switch self {
+        case .look: return russian ? "Осмотреться" : "Look around"
+        case .glasses: return russian ? "Поправить очки" : "Adjust glasses"
+        case .stretch: return russian ? "Потянуться" : "Stretch"
+        case .shrimp: return russian ? "Поймать креветку" : "Catch a shrimp"
+        case .yawn: return russian ? "Зевнуть" : "Yawn"
+        case .nod: return russian ? "Клевать носом" : "Nod off"
+        }
+    }
+}
+
+/// Daytime-equivalent seconds. At night the clock advances twice as fast.
+/// Integrating elapsed time avoids instantly falling asleep at midnight or
+/// waking a sleeping Duck at 05:00. The animation itself plays at normal speed.
+enum DuckRhythm {
+    static let curious: Double = 120
+    static let drowsy: Double = 300
+    static let asleep: Double = 600
+    static let duration: Double = 6
+    static let beats: [(Double,DuckGesture)] = [
+        (curious,.look), (149,.glasses), (182,.stretch), (214,.shrimp),
+        (249,.look), (278,.glasses), (drowsy,.yawn), (323,.nod),
+        (357,.nod), (391,.yawn), (431,.nod), (473,.nod),
+        (514,.yawn), (549,.nod), (576,.nod), (587,.nod)
+    ]
+    static func isNight(_ hour: Int) -> Bool { (0..<5).contains(hour) }
+}
+
 enum DuckSeat: String, Codable, CaseIterable {
     case below, left, right, above
 
@@ -33,11 +68,13 @@ struct DuckFrame: Codable, Equatable {
     var level: Double = 0
     var jobs = 0
     var event = 0
+    var gesture: DuckGesture? = nil
 
     var valid: Bool {
         version == 1 && x.isFinite && y.isFinite && level.isFinite &&
         (-1...1).contains(x) && (-1...1).contains(y) && (0...1).contains(level) &&
-        (0...9).contains(jobs) && (0...2_147_483_647).contains(event)
+        (0...9).contains(jobs) && (0...2_147_483_647).contains(event) &&
+        (gesture == nil || (gesture?.mood == mood && jobs == 0 && level == 0))
     }
 
     static func unit(_ number: Double) -> Double {
@@ -56,18 +93,39 @@ struct DuckFrame: Codable, Equatable {
 /// Event overrides are short-lived. The task engine and the actual voice call
 /// always remain independent of the character. Time here is monotonic.
 struct DuckBehavior {
-    var lastActivity: Double
-    var resting = false
+    private(set) var lastActivity: Double
+    private(set) var resting = false
+    private var lastSample: Double
+    private(set) var quiet: Double = 0
+    private var nightNap = false
+    private var preview: DuckGesture?
+    private var beatStarted: Double = 0
+    private var beat: DuckGesture?
     private(set) var event = 0
     private var override: DuckMood?
     private var until: Double = 0
-    private var lastSignal: DuckMood?
 
-    init(now: Double = ProcessInfo.processInfo.systemUptime) { lastActivity = now }
+    init(now: Double = ProcessInfo.processInfo.systemUptime) {
+        lastActivity = now
+        lastSample = now
+    }
+
+    mutating func activity(at time: Double) {
+        guard time.isFinite && time >= lastActivity else { return }
+        lastActivity = time
+        quiet = 0
+        lastSample = time
+        beat = nil
+        // A deliberate nap stays put. The late-night joke, in contrast,
+        // leaves Duck in a light sleep until the next real interaction.
+        if nightNap && time >= until { resting = false; nightNap = false }
+    }
 
     mutating func action(_ mood: DuckMood, now: Double) {
         event = (event + 1) & 0x7fff_ffff
-        lastActivity = now
+        activity(at: now)
+        preview = nil
+        nightNap = mood == .night
         resting = mood == .sleeping || mood == .night
         override = mood
         switch mood {
@@ -79,30 +137,55 @@ struct DuckBehavior {
         }
     }
 
+    mutating func play(_ gesture: DuckGesture, now: Double) {
+        action(.idle, now: now)
+        override = nil
+        preview = gesture
+        until = now + DuckRhythm.duration
+    }
+
     mutating func frame(now: Double, gaze: (Double, Double), motion: Bool, voice: DuckMood? = nil,
                         volume: Double = 0, jobs: Int = 0, question: Bool = false,
-                        keyboardIdle: Double? = nil) -> DuckFrame {
+                        keyboardIdle: Double? = nil, scrollIdle: Double? = nil, night: Bool = false) -> DuckFrame {
         let important = voice ?? (question ? .waiting : jobs > 0 ? .working : nil)
-        if motion || important != nil { lastActivity = now }
-        if let idle = keyboardIdle, idle >= 0 && idle.isFinite { lastActivity = max(lastActivity, now-idle) }
-        if let important, lastSignal != important {
+        // The idle samples describe the last real input. A periodic sample
+        // is not itself an interaction, including while the pointer is still.
+        for idle in [keyboardIdle, scrollIdle].compactMap({ $0 }) where idle.isFinite && idle >= 0 {
+            let stamp = now - idle
+            if stamp > lastActivity + 0.002 { activity(at: stamp) }
+        }
+        if motion || important != nil { activity(at: now) }
+        let previous = quiet
+        quiet = min(DuckRhythm.asleep, quiet + max(0, now-lastSample) * (night ? 2 : 1))
+        lastSample = now
+        if important != nil {
+            preview = nil
             resting = false
+            nightNap = false
             if override == .night || voice == .speaking || question { override = nil }
         }
-        lastSignal = important
-        if now >= until { override = nil }
+        if now >= until { override = nil; preview = nil }
+        if quiet >= DuckRhythm.curious && quiet < DuckRhythm.asleep {
+            if let (start, gesture) = DuckRhythm.beats.last(where: { previous < $0.0 && $0.0 <= quiet }) {
+                beat = gesture
+                beatStarted = now - (quiet-start)/(night ? 2 : 1)
+            }
+        }
+        if now - beatStarted >= DuckRhythm.duration { beat = nil }
         let mood: DuckMood
+        var gesture: DuckGesture?
         if let voice, voice != .muted { mood = voice }
         else if question { mood = .waiting }
         else if let override { mood = override }
         else if resting { mood = .sleeping }
         else if let important { mood = important }
+        else if let preview { mood = preview.mood; gesture = preview }
         else {
-            let idle = now-lastActivity
-            mood = idle >= 16 ? .sleeping : idle >= 7 ? .sleepy : .idle
+            mood = quiet >= DuckRhythm.asleep ? .sleeping : quiet >= DuckRhythm.drowsy ? .sleepy : .idle
+            if beat?.mood == mood { gesture = beat }
         }
         let level = (mood == .speaking || mood == .listening) ? max(0, DuckFrame.unit(volume)) : 0
         return DuckFrame(x: DuckFrame.unit(gaze.0), y: DuckFrame.unit(gaze.1), mood: mood, level: level,
-                         jobs: min(9, max(0, jobs)), event: event)
+                         jobs: min(9, max(0, jobs)), event: event, gesture: gesture)
     }
 }

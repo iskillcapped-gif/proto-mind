@@ -15,6 +15,19 @@ TEMP_DIR="$(mktemp -d -t proto-mind-native-tests)"
 trap 'rm -rf -- "$TEMP_DIR"' EXIT
 cp proto_mind/inline_app.html proto_mind/interactive_demo.html proto_mind/media_studio.html proto_mind/duck.html proto_mind/duck-chirp.wav "$TEMP_DIR/"
 
+# AppKit must run its normal event loop to validate WebKit after parking.
+if [[ $# -eq 0 || " $* " == *" --duck-only "* ]]; then
+  swiftc -sdk "${PROTO_MIND_SELECTED_SDK}" -parse-as-library \
+    native/Sources/{MobileRemoteProtocol,DuckState,DuckSurface}.swift \
+    native/Tests/Fixtures/DuckWindow.swift -o "${TEMP_DIR}/duck-window"
+  args=("$@")
+  capture=()
+  for ((i=0; i+1<$#; i++)); do
+    if [[ "${args[i]}" == "--duck-capture" ]]; then capture=("${args[i+1]}"); fi
+  done
+  "${TEMP_DIR}/duck-window" ${capture[@]+"${capture[@]}"}
+fi
+
 swift build "${PROTO_MIND_SWIFT_BUILD_ARGS[@]}"
 PDF_HELPER="$(swift build "${PROTO_MIND_SWIFT_BUILD_ARGS[@]}" --show-bin-path)/ProtoMindPDF"
 SOURCES=()

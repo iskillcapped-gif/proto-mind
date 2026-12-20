@@ -1,6 +1,45 @@
 import SwiftUI
 import UIKit
 
+/// Only covers the Duck surface. Trackpad and wheel scrolling have no
+/// finger location, so the regular gaze drag gesture never sees them.
+private struct DuckScrollSurface: UIViewRepresentable {
+    let onScroll: () -> Void
+
+    final class Pad: UIView, UIGestureRecognizerDelegate {
+        var onScroll: (() -> Void)?
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            let pan = UIPanGestureRecognizer(target:self, action:#selector(scroll(_:)))
+            pan.allowedScrollTypesMask = .all
+            pan.allowedTouchTypes = []
+            pan.cancelsTouchesInView = false
+            pan.delegate = self
+            addGestureRecognizer(pan)
+        }
+        required init?(coder: NSCoder) { return nil }
+        @objc private func scroll(_ sender: UIPanGestureRecognizer) {
+            if sender.state == .began || sender.state == .changed { onScroll?() }
+        }
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
+    }
+
+    func makeUIView(context: Context) -> Pad { Pad(frame:.zero) }
+    func updateUIView(_ view: Pad, context: Context) { view.onScroll=onScroll }
+}
+
+private struct DuckReadingActivity: ViewModifier {
+    let duck: TabletDuckModel
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content.onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _,_ in duck.activity() }
+        } else {
+            content.simultaneousGesture(DragGesture(minimumDistance: 1).onChanged { _ in duck.activity() })
+        }
+    }
+}
+
 private struct DuckLinkID: Equatable {
     let active: Bool
     let available: Bool
@@ -57,7 +96,7 @@ struct TabletDuckView: View {
                 DuckSurface(compact: false, russian: duck.russian, sample: { duck.sample() })
                     .frame(width: geo.size.width, height: geo.size.height)
                     .overlay {
-                        Color.clear.contentShape(Rectangle())
+                        DuckScrollSurface { duck.activity() }.contentShape(Rectangle())
                             .gesture(DragGesture(minimumDistance: 0).onChanged { value in
                                 guard !night else { return }
                                 let s = max(1, min(geo.size.width, geo.size.height) * 0.27)
@@ -69,11 +108,17 @@ struct TabletDuckView: View {
                                 else if writing { writing = false; duck.mic.stop() }
                                 else { duck.action(.happy) }
                             })
+                            .onContinuousHover { phase in
+                                guard !night, case .active(let location) = phase else { return }
+                                let s = max(1, min(geo.size.width, geo.size.height) * 0.27)
+                                duck.point(CGPoint(x: tanh((location.x - geo.size.width/2)/s),
+                                                   y: tanh((location.y - geo.size.height*0.44)/s)), direct: false)
+                            }
                             .accessibilityElement().accessibilityLabel(R("Уточка", "Duck"))
                             .accessibilityHint(R("Коснитесь, чтобы вернуть кнопки или погладить.", "Tap to restore controls or pet Duck."))
                             .accessibilityAddTraits(.isButton)
                             .accessibilityIdentifier("duck.pet")
-                            .accessibilityValue(night && nightLine ? R("Брат… Мы же договорились спать.", "Bro… We agreed to go to bed.") : linkTitle)
+                            .accessibilityValue(night && nightLine ? R("Брат… Мы же договорились спать.", "Bro… We agreed to go to bed.") : duck.gesture?.title(russian: duck.russian) ?? linkTitle)
                             .accessibilityAction { if controls { duck.action(.happy) } else { controls = true; night = false } }
                     }
             }.ignoresSafeArea()
@@ -116,6 +161,7 @@ struct TabletDuckView: View {
             if phase == .background || (phase == .inactive && !duck.mic.preparing) {
                 duck.background(); controls = true; night = false; writing = false
             }
+            if phase == .active { duck.activity() }
             updateIdle()
         }
         .task(id: scene == .active) {
@@ -205,8 +251,15 @@ struct TabletDuckView: View {
                 Toggle(R("Открывать при подключении", "Open on connection"), isOn: $auto)
                 Toggle(R("Оставлять экран включённым", "Keep display awake"), isOn: $keepAwake)
                 Button { duck.action(.happy) } label: { Label(R("Погладить", "Pet Duck"), systemImage: "heart") }
+                Menu {
+                    ForEach(DuckGesture.allCases, id: \.self) { trick in
+                        Button(trick.title(russian: duck.russian)) { duck.play(trick) }
+                    }
+                } label: { Label(R("Утиные дела", "Duck antics"), systemImage: "sparkles") }
+                .disabled(duck.answering || duck.readingReply || duck.mic.active)
                 Button { oneMore() } label: { Label(R("Ещё один проект · 03:00", "One more project · 03:00"), systemImage: "moon.stars") }
             } label: { symbol("slider.horizontal.3", R("Настроить Уточку", "Duck options")) }
+                .accessibilityIdentifier("duck.options")
         }.buttonStyle(.plain)
     }
 
@@ -317,6 +370,7 @@ private struct DuckReplyCard: View {
                     }
                     .frame(maxWidth: 660, alignment: .leading).padding(22)
                 }
+                .modifier(DuckReadingActivity(duck: duck))
                 .navigationTitle(R("Ответ", "Reply")).navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) { stop }

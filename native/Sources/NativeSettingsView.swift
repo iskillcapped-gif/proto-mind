@@ -58,6 +58,7 @@ struct NativeSettingsView: View {
     @ObservedObject var model: AppModel
     @State private var confirmCodexThreadReset = false
     @State private var confirmPersonaActivation = false
+    @State private var sharedPersonaActive = false
 
     private var codexThreadTaskID: String {
         [model.selectedID?.uuidString ?? "", model.selected?.provider ?? "", model.selected?.workspacePath ?? ""].joined(separator: "|")
@@ -131,12 +132,20 @@ struct NativeSettingsView: View {
                     case .keyboard:
                         KeyboardShortcutsSettings()
                     case .learning:
+                        if !model.serviceClient.configuration.isGuest {
+                            PersonalArchiveSettings(app: model, chat: context.conversation)
+                                .id(PersonalArchiveRoute.viewID(context.conversation))
+                        }
                         if let chat = context.conversation {
                             let scope = LearningScope(id: chat.id, path: chat.workspacePath, account: chat.codexAccountID)
                             LearningSettings(app: model, scope: scope).id(chat.id.uuidString + (chat.workspacePath ?? "") + (scope.account?.uuidString ?? ""))
                         }
                     case .persona:
-                        personaSettings
+                        if !model.serviceClient.configuration.isGuest {
+                            SharedPersonaSettings(app:model,chat:context.conversation,active:$sharedPersonaActive)
+                                .id(PersonalArchiveRoute.viewID(context.conversation))
+                        }
+                        if !sharedPersonaActive || model.personaEnabled { personaSettings }
                     case .services:
                         if let kind = model.settingsConnection { ConnectionDetailSections(app: model, kind: kind) }
                         else { ConnectionsOverview(app: model) }
@@ -295,7 +304,7 @@ struct NativeSettingsView: View {
     private var personaSettings: some View {
         Group {
             Section {
-                SettingsRow(title: "Brother", detail: L10n.pick("Узнаваемый стиль ответов с уже выбранной памятью.", "A consistent style using the memories already selected for the reply."),
+                SettingsRow(title: L10n.pick("Brother · прежний профиль","Brother · previous profile"), detail: L10n.pick("Узнаваемый стиль ответов с уже выбранной памятью.", "A consistent style using the memories already selected for the reply."),
                             symbol: "person.wave.2") {
                     StatusBadge(text: model.personaEnabled ? L10n.text("Включён") : L10n.text("Обычный режим"), tone: model.personaEnabled ? .on : .off)
                 }
@@ -326,7 +335,7 @@ struct NativeSettingsView: View {
                     Text(L10n.pick("Перед каждым ответом проверяется совместимость. Выбор контекста сохраняется, скрытые записи не создаются.", "Compatibility is checked before each reply. Your context settings stay the same and no hidden entries are created."))
                         .font(.caption).foregroundStyle(.secondary)
                 }
-            } header: { Text(L10n.pick("Характер общения", "Personality")) } footer: {
+            } header: { Text(L10n.pick("Совместимость", "Compatibility")) } footer: {
                 SettingsFooter(L10n.text("Изменение действует со следующего сообщения. Оно не даёт дополнительных разрешений и не стирает прежнюю историю модели."))
             }
             Section {

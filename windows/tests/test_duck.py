@@ -13,10 +13,11 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtCore import QEventLoop, Qt
+from PySide6.QtCore import QEventLoop, QPoint, QPointF, Qt
+from PySide6.QtGui import QWheelEvent
 from PySide6.QtWidgets import QApplication
 
-from windows.duck import Behavior, DuckOptions, screen_gaze
+from windows.duck import GESTURES, Behavior, DuckOptions, screen_gaze
 from windows.private_http import Refused
 from windows.shell import Desktop
 from windows.storage import Profile, Store, encode
@@ -35,8 +36,8 @@ class DuckMoods(unittest.TestCase):
             return state.pose(n, gaze, False, **kwargs)["mood"]
 
         self.assertEqual(mood(1), "idle")
-        self.assertEqual(mood(8), "sleepy")
-        self.assertEqual(mood(17), "sleeping")
+        self.assertEqual(mood(8), "idle")
+        self.assertEqual(mood(17), "idle")
         self.assertEqual(mood(18, idle=0.2), "idle")
         state.action("sleeping", 19)
         self.assertEqual(mood(24), "sleeping")
@@ -54,6 +55,73 @@ class DuckMoods(unittest.TestCase):
         self.assertEqual(mood(94), "happy")
         self.assertEqual(mood(95), "idle")
         self.assertEqual(state.pose(96, (50, -33), False, jobs=80)["jobs"], 9)
+
+    def test_day_night_and_stationary_input(self):
+        for night, rate in [(False, 1), (True, 2)]:
+            state = Behavior(0)
+            for t, mood, action in [
+                (119.99, "idle", None),
+                (120, "idle", "look"),
+                (132, "idle", None),
+                (149, "idle", "glasses"),
+                (182, "idle", "stretch"),
+                (214, "idle", "shrimp"),
+                (299.99, "idle", None),
+                (300, "sleepy", "yawn"),
+                (323, "sleepy", "nod"),
+                (599.99, "sleepy", None),
+                (600, "sleeping", None),
+            ]:
+                pose = state.pose(t / rate, (0, 0), False, night=night, idle=t / rate)
+                self.assertEqual((pose["mood"], pose.get("gesture")), (mood, action))
+                self.assertEqual(pose["event"], 0)
+            for invalid in [float("nan"), float("inf"), -1]:
+                self.assertEqual(
+                    state.pose(640, (0, 0), False, idle=invalid)["mood"], "sleeping"
+                )
+            self.assertEqual(state.pose(650, (0, 0), False, idle=0.03)["mood"], "idle")
+            self.assertAlmostEqual(state.quiet, 0.03)
+            for i in range(1, 40):
+                pose = state.pose(650 + 55 * i, (0, 0), False, night=night, idle=0.08)
+                self.assertEqual(pose["mood"], "idle")
+                self.assertNotIn("gesture", pose)
+        state = Behavior(0)
+        state.pose(110, (0, 0), False)
+        self.assertNotIn("gesture", state.pose(111, (0, 0), False, night=True))
+        self.assertEqual(state.pose(115, (0, 0), False, night=True)["gesture"], "look")
+        self.assertEqual(state.pose(355, (0, 0), False, night=True)["mood"], "sleeping")
+        self.assertEqual(state.pose(360, (0, 0), False)["mood"], "sleeping")
+
+    def test_manual_sleep_antics_and_priority(self):
+        state = Behavior(0)
+        state.action("sleeping", 1)
+        self.assertEqual(state.pose(700, (0, 0), True, idle=0)["mood"], "sleeping")
+        self.assertEqual(state.pose(702, (0, 0), False, jobs=1)["mood"], "working")
+        state.action("sleeping", 703)
+        self.assertEqual(state.pose(704, (0, 0), False, jobs=1)["mood"], "working")
+        state.action("night", 710)
+        self.assertEqual(state.pose(711, (0, 0), True)["mood"], "night")
+        self.assertEqual(state.pose(721, (0, 0), False)["mood"], "sleeping")
+        self.assertEqual(state.pose(722, (0, 0), False, idle=0.01)["mood"], "idle")
+        for i, gesture in enumerate(GESTURES):
+            t = 730 + 10 * i
+            state.play(gesture, t)
+            first = state.pose(t, (0, 0), False)
+            self.assertEqual(first["gesture"], gesture)
+            state.play(gesture, t + 1)
+            second = state.pose(t + 2, (0, 0), True)
+            self.assertNotEqual(first["event"], second["event"])
+            self.assertEqual(second["gesture"], gesture)
+            self.assertNotIn(
+                "gesture", state.pose(t + 3, (0, 0), False, voice="listening")
+            )
+            self.assertNotIn("gesture", state.pose(t + 4, (0, 0), False))
+        with self.assertRaises(ValueError):
+            state.play("file", 900)
+        state.play("nod", 910)
+        self.assertNotIn("gesture", state.pose(916, (0, 0), False))
+        self.assertIn("gesture", state.pose(1030, (0, 0), False))
+        self.assertNotIn("gesture", state.pose(1031, (0, 0), False, idle=0.05))
 
 
 class DuckDesktop(unittest.TestCase):
@@ -175,6 +243,53 @@ class DuckDesktop(unittest.TestCase):
         panel.styles.setCurrentIndex(0)
         self.assertEqual(self.duck.style, "cube")
 
+    def test_wheel_wakes_without_moving_or_swallowing_scroll(self):
+        self.assertFalse(self.duck.observing_scroll)
+        self.duck.set_style("duck")
+        self.assertTrue(self.duck.observing_scroll)
+        view = self.host.panes[0].chat.view
+        bar = view.verticalScrollBar()
+        bar.setRange(0, 1000)
+        bar.setValue(500)
+        state = self.duck.behavior = Behavior(time.monotonic() - 700)
+        self.assertEqual(
+            state.pose(time.monotonic(), (0, 0), False)["mood"], "sleeping"
+        )
+        wheel = QWheelEvent(
+            QPointF(5, 5),
+            QPointF(5, 5),
+            QPoint(),
+            QPoint(0, -120),
+            Qt.NoButton,
+            Qt.NoModifier,
+            Qt.ScrollPhase.NoScrollPhase,
+            False,
+        )
+        self.app.sendEvent(view.viewport(), wheel)
+        self.assertNotEqual(bar.value(), 500)
+        self.assertEqual(state.pose(time.monotonic(), (0, 0), False)["mood"], "idle")
+        self.duck.set_style("cube")
+        self.assertFalse(self.duck.observing_scroll)
+
+    def test_antics_menu_park_and_wake(self):
+        self.duck.set_style("duck")
+        self.host.toggle_cube()
+        pic = self.host.cube.picture
+        self.wait(lambda: pic and pic.loaded and pic.last)
+        menu = self.duck.gesture_menu(pic)
+        self.assertEqual(len(menu.actions()), len(GESTURES))
+        for gesture, action in zip(GESTURES, menu.actions()):
+            action.trigger()
+            self.wait(lambda key=gesture: pic.last.get("gesture") == key)
+        self.duck.action("sleeping", False)
+        self.wait(lambda: pic.parked and not pic.writing)
+        self.assertTrue(pic.last["paused"])
+        self.assertGreater(pic.timer.interval(), 100)
+        self.duck.play("shrimp")
+        self.wait(lambda: not pic.parked and pic.last.get("gesture") == "shrimp")
+        self.assertFalse(pic.last["paused"])
+        self.assertFalse(pic.dead)
+
     def test_same_named_home_across_models_and_ordinary_chats(self):
         self.duck.set_style("duck")
         self.host.open_home()
@@ -212,6 +327,11 @@ class DuckDesktop(unittest.TestCase):
             set(frame), {"version", "mood", "x", "y", "jobs", "event", "level"}
         )
         self.assertGreater(frame["x"], 0)
+        self.duck.play("glasses")
+        pose = second.sample()
+        self.assertEqual(pose["gesture"], "glasses")
+        self.assertEqual(set(pose), set(frame) | {"gesture"})
+        self.assertLess(len(encode(pose)), 500)
         self.remote.allow_duck(self.device, False)
         self.assertIsNone(second.sample())
         self.assertIsNone(self.duck.visitor)

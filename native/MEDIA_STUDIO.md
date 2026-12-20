@@ -1,6 +1,6 @@
 # Медиастудия и API-чаты
 
-Версия 0.90.2 для macOS и Windows x64. [English quick start](#english-quick-start)
+Версия 0.90.3 для macOS и Windows x64. [English quick start](#english-quick-start)
 
 ## Первый проект без платных сервисов
 

@@ -172,6 +172,8 @@ class NativeAPIReasoner(BaseReasoner):
         self.project_notes, self.skill_task = project_notes, skill_task
         self.before_provider_call = before_provider_call
         self.auto_skill_guidance = ""
+        self.personal_recall = False
+        self.shared_voice = ""
         self.project_notes_automatic = False
         self.last_instruction_receipt = None
 
@@ -180,6 +182,7 @@ class NativeAPIReasoner(BaseReasoner):
         hints = correction_hints or []
         mode = "full_access" if getattr(self.transport, "full_access", False) else "chat"
         prepared = prepare_local_instructions(self.instruction_provider, observer_state, retrieved_memory, hints,
+            personal_recall=self.personal_recall, shared_voice=self.shared_voice,
             claude_full_access=mode == "full_access", claude_workspace_tools=self.transport.workspace_tools is not None,
             control=getattr(self.transport.workspace_tools, "control", False),
             api_tools=not getattr(self.transport.workspace_tools, "restricted", False))

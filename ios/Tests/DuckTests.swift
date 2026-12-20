@@ -18,10 +18,79 @@ final class DuckTests: XCTestCase {
         }
     }
 
+    func testGesturesAreOptionalAndBounded() throws {
+        for gesture in DuckGesture.allCases {
+            let frame = DuckFrame(mood: gesture.mood, gesture: gesture)
+            let data = try JSONEncoder().encode(frame)
+            let map = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String:Any])
+            XCTAssertEqual(Set(map.keys), ["x","y","level","jobs","event","mood","version","gesture"])
+            XCTAssertEqual(try DuckFrame.decodeLine(Data("data: ".utf8)+data), frame)
+        }
+        for bad in [DuckFrame(mood: .sleeping, gesture: .nod), DuckFrame(gesture: .yawn),
+                    DuckFrame(level: 1, gesture: .look), DuckFrame(jobs: 1, gesture: .shrimp)] {
+            let json = try JSONEncoder().encode(bad)
+            XCTAssertThrowsError(try DuckFrame.decodeLine(Data("data: ".utf8)+json))
+        }
+    }
+
+    @MainActor func testReadingOnTabletOutlastsSleepingDesktop() {
+        let duck = TabletDuckModel()
+        defer { duck.background() }
+        let start = ProcessInfo.processInfo.systemUptime + 1
+        func sample(_ seconds: Double) -> DuckFrame {
+            duck.capture(DuckFrame(mood: .sleeping), at: start + seconds)
+            return duck.sample(at: start + seconds, night: false)
+        }
+        XCTAssertEqual(sample(0).mood, .sleeping)
+        XCTAssertTrue(duck.resting)
+        duck.activity(at: start + 1)
+        XCTAssertEqual(sample(1).mood, .idle)
+        XCTAssertFalse(duck.resting)
+        XCTAssertEqual(sample(10).mood, .idle)
+        XCTAssertEqual(sample(121).gesture, .look)
+        duck.activity(at: start + 122)
+        XCTAssertNil(sample(122).gesture)
+        XCTAssertEqual(sample(271).gesture, .glasses)
+        XCTAssertEqual(sample(304).gesture, .stretch)
+        XCTAssertEqual(sample(336).gesture, .shrimp)
+        XCTAssertEqual(sample(422).gesture, .yawn)
+        XCTAssertEqual(sample(445).gesture, .nod)
+        XCTAssertEqual(sample(721).mood, .sleepy)
+        XCTAssertEqual(sample(722).mood, .sleeping)
+        XCTAssertTrue(duck.resting)
+        duck.activity(at: start + 723)
+        XCTAssertEqual(sample(723).mood, .idle)
+        XCTAssertFalse(duck.resting)
+        duck.capture(DuckFrame(mood: .working, jobs: 1), at: start + 724)
+        XCTAssertEqual(duck.sample(at: start + 724).mood, .working)
+        XCTAssertFalse(duck.mic.active)
+        XCTAssertFalse(duck.player.audible)
+    }
+
+    @MainActor func testLocalSleepScrollAndIncomingPreview() {
+        let duck = TabletDuckModel()
+        defer { duck.background() }
+        duck.action(.sleeping)
+        duck.activity()
+        XCTAssertEqual(duck.sample().mood, .sleeping)
+        duck.point(.zero, direct: false)
+        XCTAssertEqual(duck.sample().mood, .sleeping)
+        duck.point(.zero)
+        XCTAssertEqual(duck.sample().mood, .idle)
+        duck.capture(DuckFrame())
+        duck.play(.shrimp)
+        XCTAssertEqual(duck.sample().gesture, .shrimp)
+        duck.capture(DuckFrame(event: 5, gesture: .glasses))
+        XCTAssertEqual(duck.sample().gesture, .glasses)
+        duck.capture(DuckFrame(mood: .speaking, level: 0.31, event: 5))
+        XCTAssertNil(duck.sample().gesture)
+        XCTAssertEqual(duck.sample().mood, .speaking)
+    }
+
     func testIdleAndVoicePriority() {
         var duck = DuckBehavior(now: 0)
-        XCTAssertEqual(duck.frame(now: 10, gaze: (0,0), motion: false).mood, .sleepy)
-        XCTAssertEqual(duck.frame(now: 17, gaze: (0,0), motion: false).mood, .sleeping)
+        XCTAssertEqual(duck.frame(now: 10, gaze: (0,0), motion: false).mood, .idle)
+        XCTAssertEqual(duck.frame(now: 17, gaze: (0,0), motion: false).mood, .idle)
         XCTAssertEqual(duck.frame(now: 18, gaze: (0,0), motion: true).mood, .idle)
         duck.action(.night, now: 18)
         XCTAssertEqual(duck.frame(now: 21, gaze: (0,0), motion: true).mood, .night)

@@ -8,9 +8,12 @@ final class TabletDuckModel: ObservableObject {
     enum Link: Equatable { case local, connecting, online, refused, busy, lost }
     @Published private(set) var link: Link = .local
     @Published private(set) var mood: DuckMood = .idle
+    @Published private(set) var gesture: DuckGesture?
     @Published private(set) var answering = false
     @Published private(set) var showingReply = false
-    @Published var draft = ""
+    @Published var draft = "" {
+        didSet { if !draft.isEmpty && oldValue != draft { activity() } }
+    }
     @Published private(set) var reply = ""
     @Published private(set) var replyTruncated = false
     @Published private(set) var readingReply = false
@@ -30,6 +33,9 @@ final class TabletDuckModel: ObservableObject {
     private var owner = UUID()
     private var behavior = DuckBehavior()
     private var localUntil: Double = 0
+    private var localInput = false
+    private var nextClockCheck: Double = 0
+    private var nightPace = false
     private var touch: CGPoint?
     private var touchUntil: Double = 0
     private var now: Double { ProcessInfo.processInfo.systemUptime }
@@ -54,6 +60,9 @@ final class TabletDuckModel: ObservableObject {
         feedID = UUID()
         lastFrame = nil; lastReceived = -100
         link = .local; touch = nil
+        touchUntil = 0
+        nextClockCheck = 0
+        localInput = false
     }
 
     func follow(model: RemoteModel, seat: DuckSeat) async {
@@ -88,13 +97,13 @@ final class TabletDuckModel: ObservableObject {
         feedID == id && !Task.isCancelled && model.connected && model.duckAvailable && model.connection == target
     }
 
-    func capture(_ value: DuckFrame) {
+    func capture(_ value: DuckFrame, at time: Double = ProcessInfo.processInfo.systemUptime) {
         guard value.valid else { return }
-        let time = now
         if lastFrame?.mood != value.mood || lastFrame?.event != value.event {
             let isCall = [.listening, .speaking, .muted].contains(value.mood)
-            if isCall || [.working, .waiting, .thinking, .happy, .error, .limit].contains(value.mood) {
-                localUntil = 0; resting = false; behavior.action(.idle, now: time)
+            let requested = value.gesture != nil && lastFrame?.event != value.event && lastFrame != nil
+            if isCall || requested || [.working, .waiting, .thinking, .happy, .error, .limit].contains(value.mood) {
+                localUntil = 0; resting = false; localInput = false; behavior.action(.idle, now: time)
                 if isCall || !showingReply { player.stop() }
             }
             if lastFrame != nil && !answering && !showingReply && !mic.active && !player.audible && localUntil <= time &&
@@ -104,7 +113,6 @@ final class TabletDuckModel: ObservableObject {
         }
         lastFrame = value; lastReceived = time
         if link != .online { link = .online }
-        if mood != value.mood { mood = value.mood }
     }
 
     func action(_ cue: DuckMood) {
@@ -112,6 +120,7 @@ final class TabletDuckModel: ObservableObject {
         let stamp = now
         behavior.action(cue, now: stamp)
         resting = behavior.resting
+        localInput = !resting
         localUntil = resting ? .greatestFiniteMagnitude : stamp + 1.7
         if cue != .happy || sound == .chirp {
             player.play(cue, mode: sound, russian: russian)
@@ -119,32 +128,70 @@ final class TabletDuckModel: ObservableObject {
             player.play(.idle, mode: sound, russian: russian)
         }
     }
-    func point(_ point: CGPoint) {
-        touch = point; touchUntil = now+1.6
-        if resting { behavior.action(.idle, now: now); resting = false; localUntil = now+1.6 }
+    func play(_ gesture: DuckGesture) {
+        guard !mic.active, !answering, !readingReply else { return }
+        let time = now
+        player.stop()
+        behavior.play(gesture, now: time)
+        resting = false; localInput = true
+        localUntil = time + DuckRhythm.duration
     }
-    func sample() -> DuckFrame {
+
+    /// Reading, scrolling or typing on this device is local activity. No
+    /// input event is sent upstream on the read-only companion connection.
+    func activity(at time: Double = ProcessInfo.processInfo.systemUptime) {
+        behavior.activity(at: time)
+        if !behavior.resting {
+            if localUntil == .greatestFiniteMagnitude { localUntil = 0 }
+            localInput = true
+        }
+    }
+    func point(_ point: CGPoint, direct: Bool = true) {
+        let time = now
+        touch = point; touchUntil = time+1.6
+        if direct && behavior.resting {
+            behavior.action(.idle, now: time); resting = false; localUntil = time+1.6
+        }
+        activity(at: time)
+    }
+    func sample(at time: Double = ProcessInfo.processInfo.systemUptime, night: Bool? = nil) -> DuckFrame {
         // The surface samples this on the main actor. Publish speech edges
         // only, so the stop button appears even between network updates.
         let reading = showingReply && player.speaking
         if reading != readingReply { readingReply = reading }
-        let time = now, touched = touchUntil > time
-        let aim: (Double, Double) = touched ? (Double(touch?.x ?? 0), Double(touch?.y ?? 0)) : (0.13*sin(time*0.64), -0.12+0.07*sin(time*0.72))
-        var frame = behavior.frame(now: time, gaze: aim, motion: touched)
-        let recentlyWoke = !resting && time - behavior.lastActivity < 8 && localUntil > 0
-        if let remote = lastFrame, time - lastReceived < 2.7 && localUntil < time &&
-                !(remote.mood == .sleeping && recentlyWoke) {
-            frame = remote
-            if touched {
-                frame.x = DuckFrame.unit(aim.0); frame.y = DuckFrame.unit(aim.1)
-                if [.sleeping, .sleepy, .night].contains(frame.mood) { frame.mood = .idle }
-            }
+        if time >= nextClockCheck {
+            nightPace = DuckRhythm.isNight(Calendar.current.component(.hour, from: Date()))
+            nextClockCheck = time + 1
+        }
+        let touched = touchUntil > time
+        let aim: (Double, Double) = touched ? (Double(touch?.x ?? 0), Double(touch?.y ?? 0)) :
+            UIAccessibility.isReduceMotionEnabled ? (0, -0.12) : (0.13*sin(time*0.64), -0.12+0.07*sin(time*0.72))
+        let remote = time-lastReceived < 2.7 ? lastFrame : nil
+        let busy = remote.map { ![.idle,.sleepy,.sleeping,.night].contains($0.mood) || $0.jobs > 0 } ?? false
+        let interacting = mic.active || answering || reading
+        var frame = behavior.frame(now: time, gaze: aim, motion: interacting || busy, night: night ?? nightPace)
+        if interacting { localInput = true }
+        if frame.mood == .sleeping { localInput = false }
+        if let remote {
+            // A heartbeat is not activity. Let the more awake surface win,
+            // while explicit local sleep and real desktop signals have priority.
+            let localLeads = localInput && (remote.mood == .sleeping ||
+                (remote.mood == .sleepy && frame.mood == .idle) ||
+                (remote.gesture != nil && behavior.quiet < DuckRhythm.curious))
+            if busy || (localUntil <= time && !localLeads) { frame = remote }
+            if touched { frame.x = DuckFrame.unit(aim.0); frame.y = DuckFrame.unit(aim.1) }
         }
         if mic.listening {
-            frame.mood = .listening; frame.level = mic.level
-        } else if player.audible && frame.mood != .night && frame.mood != .sleeping {
-            frame.mood = .speaking; frame.level = DuckFrame.unit(player.level)
-        } else if answering && frame.mood == .idle { frame.mood = .thinking }
+            frame.mood = .listening; frame.level = mic.level; frame.gesture = nil
+        } else if reading || (player.audible && frame.mood != .night && frame.mood != .sleeping) {
+            frame.mood = .speaking; frame.level = DuckFrame.unit(player.level); frame.gesture = nil
+        } else if answering && [.idle,.sleepy,.sleeping].contains(frame.mood) {
+            frame.mood = .thinking; frame.gesture = nil
+        }
+        if mood != frame.mood { mood = frame.mood }
+        if gesture != frame.gesture { gesture = frame.gesture }
+        let asleep = frame.mood == .sleeping || frame.mood == .night
+        if resting != asleep { resting = asleep }
         return frame
     }
 

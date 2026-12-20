@@ -1,6 +1,6 @@
 # Proto-Mind for Windows
 
-**0.90.2 · Windows x64 preview** · [Первый запуск на русском](START_RU.md)
+**0.90.3 · Windows x64 preview** · [Первый запуск на русском](START_RU.md)
 
 The Windows desktop runs locally on the PC. It shares the Python engine and
 provider protocols with macOS. The Qt interface, floating cube, audio devices,
@@ -13,7 +13,14 @@ You can also right-click the floating cube and choose **Use Duck**. Existing dra
 preview, task badges and voice controls keep working. Click the microphone for the
 normal voice experience. Short reactions are silent until you choose Chirps or Voice.
 
-On iPad or iPhone, open [PM Remote 0.3.2](../ios/README.md). Approve pairing over your
+Right-click Duck and select **Duck antics** to preview any of the six gestures.
+After two idle minutes Duck looks around, adjusts her glasses, stretches or
+catches a shrimp. At five minutes she yawns and nods off. After ten minutes
+she sleeps. From midnight to 5 AM local time, those waits are halved.
+Scrolling also counts, even if the pointer stays still. Choose **Sleep**
+to keep her asleep while you read, or **Wake** to bring her back.
+
+On iPad or iPhone, open [PM Remote 0.3.3](../ios/README.md). Approve pairing over your
 private Tailscale Serve connection and enable Duck next to the device on the PC.
 The pose-only stream shares gaze, voice level and aggregate activity, including
 tasks in chats without transcript access. Close the tablet view to bring Duck back.
@@ -79,8 +86,8 @@ available. The preview does not grant screen access or save images in chat histo
 
 ## Install the preview
 
-Download the [Windows x64 installer](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.90.2-beta/Proto-Mind-0.90.2-Windows-x64-Setup.exe)
-and [SHA256SUMS](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.90.2-beta/SHA256SUMS).
+Download the [Windows x64 installer](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.90.3-beta/Proto-Mind-0.90.3-Windows-x64-Setup.exe)
+and [SHA256SUMS](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.90.3-beta/SHA256SUMS).
 This preview has no publisher signature. It has been tested on
 a hosted Windows Server x64 desktop. A Windows 11 PC with real audio devices
 is the recommended next testing environment. No ARM64 build has been tested.
@@ -89,7 +96,7 @@ is the recommended next testing environment. No ARM64 build has been tested.
    Compare against a checksum obtained through a trusted channel before running.
 
    ```powershell
-   $setup = 'Proto-Mind-0.90.2-Windows-x64-Setup.exe'
+   $setup = 'Proto-Mind-0.90.3-Windows-x64-Setup.exe'
    $rows = @(Get-Content -LiteralPath .\SHA256SUMS | Where-Object {
        $_ -match ('^[0-9a-f]{64}\s+\*?' + [regex]::Escape($setup) + '$')
    })

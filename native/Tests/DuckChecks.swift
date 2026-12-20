@@ -7,16 +7,70 @@ extension NativeChecks {
     @MainActor
     static func duckChecks(fixture: URL, python: URL, root: URL) async throws {
         _ = NSApplication.shared
-        var motion = DuckBehavior(now: 0)
         let straight = (0.0, -0.2)
+        let stages: [(Double, DuckMood, DuckGesture?)] = [
+            (119.99, .idle, nil), (120, .idle, .look), (132, .idle, nil),
+            (149, .idle, .glasses), (182, .idle, .stretch), (214, .idle, .shrimp),
+            (299.99, .idle, nil), (300, .sleepy, .yawn), (323, .sleepy, .nod),
+            (599.99, .sleepy, nil), (600, .sleeping, nil)
+        ]
+        for night in [false, true] {
+            var clock = DuckBehavior(now: 0)
+            for (day, expected, gesture) in stages {
+                let time = night ? day / 2 : day
+                let pose = clock.frame(now: time, gaze: straight, motion: false, keyboardIdle: time,
+                                       scrollIdle: time, night: night)
+                try check(pose.valid && pose.mood == expected && pose.gesture == gesture && pose.event == 0,
+                          "Idle beat at \(time) seconds, night=\(night)")
+            }
+            for invalid in [-1.0, .nan, .infinity] {
+                let pose = clock.frame(now: 620, gaze: straight, motion: false, scrollIdle: invalid)
+                try check(pose.mood == .sleeping, "Invalid ages do not wake the character")
+            }
+            let awake = clock.frame(now: 630, gaze: straight, motion: false, scrollIdle: 0.12, night: night)
+            try check(awake.mood == .idle && awake.gesture == nil,
+                      "A stationary scroll wakes Duck from automatic sleep")
+            var reading = true
+            for t in stride(from: 680.0, through: 2800.0, by: 50) {
+                let pose = clock.frame(now: t, gaze: straight, motion: false, scrollIdle: 0.08, night: night)
+                reading = reading && pose.mood == .idle && pose.gesture == nil
+            }
+            try check(reading, "Scrolling alone keeps Duck awake for long reading sessions")
+        }
+        var crossing = DuckBehavior(now: 0)
+        _ = crossing.frame(now: 110, gaze: straight, motion: false)
+        try check(crossing.frame(now: 111, gaze: straight, motion: false, night: true).gesture == nil &&
+                  crossing.frame(now: 115, gaze: straight, motion: false, night: true).gesture == .look &&
+                  crossing.frame(now: 355, gaze: straight, motion: false, night: true).mood == .sleeping &&
+                  crossing.frame(now: 360, gaze: straight, motion: false).mood == .sleeping,
+                  "Crossing midnight and 05:00 never jumps the idle timer")
+        var preview = DuckBehavior(now: 0)
+        for (i, cue) in DuckGesture.allCases.enumerated() {
+            let start = Double(i) * 12
+            preview.play(cue, now: start)
+            let a = preview.frame(now: start + 1, gaze: straight, motion: true)
+            preview.play(cue, now: start + 2)
+            let b = preview.frame(now: start + 3, gaze: straight, motion: false)
+            let c = preview.frame(now: start + 4, gaze: straight, motion: false, jobs: 1)
+            let d = preview.frame(now: start + 5, gaze: straight, motion: false)
+            try check(a.valid && a.gesture == cue && b.gesture == cue && a.event != b.event &&
+                      c.mood == .working && c.gesture == nil && d.gesture == nil,
+                      "Manual \(cue) can repeat and yields to work without replay")
+        }
+        preview.action(.night, now: 100)
+        try check(preview.frame(now: 103, gaze: straight, motion: true).mood == .night &&
+                  preview.frame(now: 111, gaze: straight, motion: false).mood == .sleeping &&
+                  preview.frame(now: 112, gaze: straight, motion: false, scrollIdle: 0.2).mood == .idle,
+                  "The night greeting ends in light sleep and yields to subsequent scrolling")
+        var motion = DuckBehavior(now: 0)
         try check(motion.frame(now: 0, gaze: straight, motion: false).mood == .idle &&
-                  motion.frame(now: 8, gaze: straight, motion: false).mood == .sleepy &&
-                  motion.frame(now: 17, gaze: straight, motion: false).mood == .sleeping,
-                  "Duck dozes in two stages")
+                  motion.frame(now: 8, gaze: straight, motion: false).mood == .idle &&
+                  motion.frame(now: 17, gaze: straight, motion: false).mood == .idle,
+                  "Short pauses keep Duck awake")
         try check(motion.frame(now: 20, gaze: straight, motion: false, keyboardIdle: 0.12).mood == .idle,
                   "Typing alone keeps Duck awake")
         motion.action(.sleeping, now: 20.1)
-        try check(motion.frame(now: 22, gaze: straight, motion: true).mood == .sleeping &&
+        try check(motion.frame(now: 22, gaze: straight, motion: true, keyboardIdle: 0.1, scrollIdle: 0.05).mood == .sleeping &&
                   motion.frame(now: 22.1, gaze: straight, motion: true, jobs: 2).mood == .working,
                   "Explicit sleep ignores ordinary mouse jitter and wakes for a new task")
         try check(motion.frame(now: 40, gaze: straight, motion: false, jobs: 2, question: true).mood == .waiting &&
@@ -117,10 +171,15 @@ extension NativeChecks {
         duck.feedback(.night, audible: false)
         try await awaitMessenger { received.contains(where: { $0.mood == .night }) || stopped }
         try check(received.contains(where: { $0.mood == .night }), "Controller actions travel over the same open socket")
+        duck.play(.shrimp)
+        try await awaitMessenger { received.contains(where: { $0.gesture == .shrimp }) || stopped }
+        try check(received.contains(where: { $0.gesture == .shrimp }), "A preview reaches PM Remote without user input data")
         for frame in received {
             let data = try JSONEncoder().encode(frame)
+            let ordinary: Set<String> = ["version","mood","x","y","event","jobs","level"]
+            let expected = frame.gesture == nil ? ordinary : ordinary.union(["gesture"])
             guard let object = try JSONSerialization.jsonObject(with: data) as? [String:Any],
-                  Set(object.keys) == ["version","mood","x","y","event","jobs","level"] else {
+                  Set(object.keys) == expected, data.count + 6 <= 512, frame.valid else {
                 throw NativeError.message("Unexpected private metadata in Duck")
             }
         }
@@ -136,6 +195,49 @@ extension NativeChecks {
         try check(duck.onDesktop, "Closing the tablet returns Duck without another command")
         try remote.revoke(id)
         remote.stop()
+    }
+
+    @MainActor
+    private static func checkDuckWake(_ duck: DesktopDuck, web: DuckWebDriver) async throws {
+        guard let app = duck.app else { throw NativeError.message("Missing Duck host") }
+        let key = "duck.click." + UUID().uuidString
+        let prefs = UserDefaults(suiteName: key)!
+        let desktop = DesktopPresentation(stateDirectory: FileManager.default.temporaryDirectory.appendingPathComponent(key),
+                                          defaults: prefs, presentsWindows: false, pointerLocation: nil)
+        let workspace = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 960, height: 675),
+                                 styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        workspace.isReleasedWhenClosed = false
+        defer { desktop.shutdown(); workspace.close(); prefs.removePersistentDomain(forName: key) }
+        desktop.attach(window: workspace, app: app)
+        desktop.enable(animated: false)
+        desktop.collapse(animated: false)
+        func button(_ v: NSView) -> DesktopCoreDragView? {
+            if let handle = v as? DesktopCoreDragView { return handle }
+            return v.subviews.compactMap { button($0) }.first
+        }
+        desktop.corePanel?.contentView?.layoutSubtreeIfNeeded()
+        guard let panel = desktop.corePanel, let handle = panel.contentView.flatMap({ button($0) }) else {
+            throw NativeError.message("Missing Duck button")
+        }
+        func mouse(_ type: NSEvent.EventType) -> NSEvent {
+            let center = handle.convert(NSPoint(x: handle.bounds.midX, y: handle.bounds.midY), to: nil)
+            return NSEvent.mouseEvent(with: type, location: center, modifierFlags: [], timestamp: 1,
+                                     windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+        }
+        handle.mouseDown(with: mouse(.leftMouseDown))
+        handle.mouseUp(with: mouse(.leftMouseUp))
+        try await awaitMessenger { !web.parked }
+        try check(desktop.expanded && !web.parked && duck.sample().mood == .happy,
+                  "A single click wakes the parked Duck and opens the workspace")
+        duck.feedback(.sleeping, audible: false)
+        try await awaitMessenger { web.parked }
+        duck.toggleNap()
+        try await awaitMessenger { !web.parked }
+        try check(!duck.resting && duck.sample().mood == .idle, "Wake menu ends a deliberate nap")
+        duck.feedback(.sleeping, audible: false)
+        try check(handle.accessibilityPerformPress() && !duck.resting && !desktop.expanded,
+                  "An accessible press also wakes Duck and toggles the workspace")
+        duck.wake(silent: true)
     }
 
     @MainActor
@@ -181,10 +283,8 @@ extension NativeChecks {
                 duck.feedback(.sleeping, audible: false)
                 try await awaitMessenger { web.parked }
                 try check(web.parked, "Sleeping compact Duck parks its animation after tucking in")
-                duck.pat()
-                try await awaitMessenger { !web.parked }
-                try check(!web.parked && duck.sample().mood == .happy, "A new interaction wakes the parked Duck")
-                duck.wake(silent: true)
+                // DuckWindow also checks the actual eye pixels in a live AppKit loop.
+                try await checkDuckWake(duck, web: web)
             }
         }
     }

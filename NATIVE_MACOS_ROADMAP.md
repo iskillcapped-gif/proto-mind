@@ -4,6 +4,14 @@ Decision date: 2026-08-31. This is post-contest work for the operator's personal
 
 For the current priority map, see [Current Direction](PROTO_MIND_EVOLUTION_ROADMAP.md). This file preserves release contracts and historical evidence; a limitation or proposal in an older section is scoped to that release.
 
+## Duck antics and personal memory — Native 0.90.3 (175)
+
+The compact [Duck](native/DUCK.md) resumes drawing after sleep. Scrolling
+keeps her awake, and six local gestures are available from the context menu.
+The desktop rhythm is shared with PM Remote 0.3.3. On macOS, people can
+search a local ChatGPT export and opt in to selected memories and a shared
+identity. See the [storage and access guide](LOCAL_DATA.md#chatgpt-archive-and-shared-identity-on-macos).
+
 ## Duck and Media Studio — Native 0.90.2 (169)
 
 This desktop beta includes the [Duck companion](native/DUCK.md), [Media Studio](native/MEDIA_STUDIO.md)

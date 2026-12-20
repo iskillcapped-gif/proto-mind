@@ -22,8 +22,8 @@ Open **Pulse** in the sidebar to coordinate multiple chats. For a first
 offline check, open **Automations → Reminder**, review the time and choose
 **Save and enable**. Leave PM running. External ACP agents require separate
 installation and sign-in with their own tools.
-[Examples and privacy](https://github.com/iskillcapped-gif/proto-mind/blob/v0.90.2-beta/AUTOMATIONS.md)
-· [Инструкция](https://github.com/iskillcapped-gif/proto-mind/blob/v0.90.2-beta/AUTOMATIONS_RU.md)
+[Examples and privacy](https://github.com/iskillcapped-gif/proto-mind/blob/v0.90.3-beta/AUTOMATIONS.md)
+· [Инструкция](https://github.com/iskillcapped-gif/proto-mind/blob/v0.90.3-beta/AUTOMATIONS_RU.md)
 
 Python, Codex and the official Claude Code runtime are included. Homebrew, Node,
 Xcode and the source repository
@@ -161,7 +161,7 @@ no account, API key or pre-generated answer.
   with **Audio only** off. In a connected call, press the eye and choose
   a window or screen in the Mac picker. Drag over the preview to narrow
   the area, then press **Share**. Stop video with the orange square.
-  [Privacy and API rates](https://github.com/iskillcapped-gif/proto-mind/blob/v0.90.2-beta/native/LIVE_SCREEN.md)
+  [Privacy and API rates](https://github.com/iskillcapped-gif/proto-mind/blob/v0.90.3-beta/native/LIVE_SCREEN.md)
 - **Manage a task by voice.** With Mac voice, say “Task status” or “Stop the
   task” in the current chat. Give a correction while a supported Codex or
   Claude task is taking updates. The chat’s access and send rules still
@@ -181,21 +181,28 @@ no account, API key or pre-generated answer.
   the conversation. API/local routes do not inherit those screen tools.
 - **Claude:** uses the unmodified Claude Code sign-in and the account's available
   models and usage limits. PM supports one Claude login; multiple ChatGPT
-  accounts remain independent. See [Claude setup](https://github.com/iskillcapped-gif/proto-mind/blob/v0.90.2-beta/CLAUDE_CONNECTION.md).
+  accounts remain independent. See [Claude setup](https://github.com/iskillcapped-gif/proto-mind/blob/v0.90.3-beta/CLAUDE_CONNECTION.md).
 - **Connected tools:** add your own MCP connections in Settings → Connections.
   Enabled services can perform actions on your behalf in authorized tasks.
 - **Saved attachments:** Library → Images / Files keeps copies of sent pictures,
   PDFs and project text files until you delete them. Picture previews support
   zooming. These copies are outside the private-backup scope.
-- **Desktop character.** Choose Duck under Settings → Appearance. You can return
-  to the cube from the character’s menu. [Duck guide](https://github.com/iskillcapped-gif/proto-mind/blob/v0.90.2-beta/native/DUCK.md)
+- **Personal memory.** In Settings → Memory, choose ChatGPT archive to index an
+  extracted export locally. Importing an archive does not enable recall. Review the
+  notes and the chats allowed to use them. Shared identity is optional. The index
+  sits outside PM chat encryption and private backups.
+  [Privacy and removal](https://github.com/iskillcapped-gif/proto-mind/blob/v0.90.3-beta/LOCAL_DATA.md#chatgpt-archive-and-shared-identity-on-macos)
+- **Desktop character.** Choose Duck under Settings → Appearance. Right-click
+  Duck to preview six gestures. Scrolling wakes her after idle sleep.
+  Click Duck or choose Wake to end a manual nap. You can return
+  to the cube from the character’s menu. [Duck guide](https://github.com/iskillcapped-gif/proto-mind/blob/v0.90.3-beta/native/DUCK.md)
 - **Media Studio.** Open + → Media Studio to edit local video and audio. Generating
   new clips or sound uses the connected service and can cost money. Supported API
-  chats can take images and use web tools when enabled. [Setup and limits](https://github.com/iskillcapped-gif/proto-mind/blob/v0.90.2-beta/native/MEDIA_STUDIO.md)
-- **iPad and iPhone preview.** PM Remote 0.3.2 is a separate Xcode project.
+  chats can take images and use web tools when enabled. [Setup and limits](https://github.com/iskillcapped-gif/proto-mind/blob/v0.90.3-beta/native/MEDIA_STUDIO.md)
+- **iPad and iPhone preview.** PM Remote 0.3.3 is a separate Xcode project.
   It requires private Tailscale pairing. Authorize Duck and shared chats separately.
   This DMG contains only the desktop app. The mobile client was tested in simulators.
-  See [PM Remote setup](https://github.com/iskillcapped-gif/proto-mind/blob/v0.90.2-beta/ios/README.md).
+  See [PM Remote setup](https://github.com/iskillcapped-gif/proto-mind/blob/v0.90.3-beta/ios/README.md).
 - **GitHub:** connect your own account in Settings → Connections. GitHub CLI
   (`gh`) is currently a separate prerequisite; follow the connection screen.
 - **Local models:** install and run Ollama separately, then select it in

@@ -5,6 +5,32 @@ On Mac, open **Settings → Data and backups**. On Windows, open
 stores. Its categories vary by platform. macOS manages WebKit's storage
 separately, so the Mac total excludes website storage.
 
+## ChatGPT archive and shared identity on macOS
+
+In **Settings → Memory → ChatGPT archive**, select the extracted export
+directory. PM builds a local search index and keeps a separate set of
+notes you choose to use. Review each note and its source. The importer
+filters likely credentials, but you should still check the text yourself.
+
+- Importing is local and does not authorize a model to see your notes.
+  Enable recall for the chats and connections you trust. Preview what a
+  question would bring up before sending it. A shared default can apply
+  to new personal chats as well. You can exclude individual chats.
+- **Shared identity** lets you set the assistant’s name, how it addresses
+  you and its conversational style. If you enable handoff, recent conversation
+  context can follow a change of model in an eligible chat.
+- An authorized provider can receive selected notes, preferences or context
+  with a request. Search results and the full archive are not automatically
+  included. Turning access off affects future requests. Previously sent
+  messages, provider records and replies may still contain these details.
+- PM stores the index, access settings and notes in a separate per-profile
+  folder under `ProtoMindPersonalMemory`. PM does not encrypt this index.
+  It is outside chat history protection and PM private backups. Protect the
+  Mac account and the original export. Guest windows have no archive access.
+- Use the archive controls to disconnect access or remove the local index
+  and its notes. Removing the index leaves the original export in place.
+  Keep that export if you might want to index it again.
+
 ## Interface color
 
 Your choice under **Settings → Appearance** stays on this device, separate

@@ -309,6 +309,12 @@ extension AppModel {
             if conversation.id == homeChatID, duck.present, !operatorInput, delegatedBy == nil {
                 params["duck_companion"] = .bool(true)
             }
+            if useDraft, !operatorInput, !providerClient.configuration.isGuest, queued == nil, delegatedBy == nil,
+               grant == nil || conversation.id == homeChatID && conversation.provider == "codex",
+               project == nil, showMe == nil, videoBatch == nil, skillTask == nil,
+               files.isEmpty, images.isEmpty, pdfs.isEmpty, projectNotes.isEmpty, criteria.isEmpty, continuation == nil {
+                attachPersonalRoute(for: conversation, to: &params)
+            }
             if control {
                 params["pm_control"] = .bool(true)
                 params["workspace_tools_version"] = .number(1)
@@ -421,6 +427,11 @@ extension AppModel {
             let raw = result["text"].text
             let body = result["exit_requested"].flag ? L10n.text("Сессия ядра завершена. История диалога сохранена локально.") : evidence.isNull ? raw : evidence["response"].text
             var notices = result["notices"].items.map(\.text)
+            let personalCount = result["personal_note_count"].integer
+            if (1...5).contains(personalCount) {
+                notices.append(L10n.pick("Из архива ChatGPT подобрано заметок: \(personalCount)",
+                                         "Notes selected from ChatGPT history: \(personalCount)"))
+            }
             var suggestions: JSONValue?
             if !result["memory_suggestions"].isNull {
                 do {
@@ -455,6 +466,7 @@ extension AppModel {
             }
             let message = ChatMessage(role: result["operator"].flag ? "report" : "assistant", text: body,
                                       raw: raw, evidence: evidence, notices: notices,
+                                      personalTurn: result["shared_persona"].isNull ? nil : true,
                                       fileContext: result["workspace_context"].items,
                                       imageContext: result["image_context"].items,
                                       pdfContext: result["pdf_context"].items,

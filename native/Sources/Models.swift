@@ -55,6 +55,8 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     var createdAt = Date()
     var isError = false
     var operatorInput: Bool? = nil
+    /// This successful answer belonged to a direct turn with shared personal history enabled.
+    var personalTurn: Bool? = nil
     var fileContext: [JSONValue]? = nil
     var imageContext: [JSONValue]? = nil
     var pdfContext: [JSONValue]? = nil

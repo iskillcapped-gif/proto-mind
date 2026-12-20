@@ -1,5 +1,12 @@
 # Proto-Mind: Current Direction
 
+## Duck antics and optional personal memory — December 20
+
+**0.90.3** adds six idle gestures to [Duck](native/DUCK.md) on both desktops
+and in PM Remote 0.3.3. It fixes a stalled first frame when the compact
+character wakes up. On Mac, the [ChatGPT archive and shared identity](LOCAL_DATA.md#chatgpt-archive-and-shared-identity-on-macos)
+are opt-in features for personal chats.
+
 ## A desktop companion and a media editor — December 20
 
 **0.90.2** brings [Duck](native/DUCK.md) to the Mac and Windows workspace.

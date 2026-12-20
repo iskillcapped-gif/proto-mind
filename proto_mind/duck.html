@@ -223,8 +223,9 @@ html, body, #pm-duck-night {width:100%;height:100%;margin:0;overflow:hidden;back
     W=surface.clientWidth;H=surface.clientHeight;
     dpi=min(2,devicePixelRatio||1,1800/max(W,H));
     surface.width=Math.round(W*dpi);surface.height=Math.round(H*dpi);
-    scale=compact?min(W/350,H/388):min(W/378,H/442);
-    originY=.5*H-(compact?208:212)*scale;
+    // The tuft rises above the usual silhouette during a stretch or happy hop.
+    scale=compact?min(W/350,H/394):min(W/378,H/442);
+    originY=.5*H-(compact?201:212)*scale;
     theme();
     if(!plumes.head||shade!==skin.fur){shade=skin.fur;feathers()}
     if(!compact)world();paint();
@@ -280,50 +281,98 @@ html, body, #pm-duck-night {width:100%;height:100%;margin:0;overflow:hidden;back
   }
   const xs=spring(0),ys=spring(-.08),neck=spring(0),pitch=spring(0),droop=spring(0),deck=spring(0),jaw=spring(0),wink=spring(0),alert=spring(0),sway=spring(0);
 
-  let t=0,poked=-10,script=-100,xAim=0,yAim=-.13,follow=-10,nextBlink=2.3,blink=-10,twice=false;
+  let t=0,flow=0,poked=-10,script=-100,xAim=0,yAim=-.13,follow=-10,nextBlink=2.3,blink=-10,twice=false;
   let openL=1,openR=1,drowsy=0,tilt=0,headX=0,headY=0,lean=0,napDepth=0,breath=0;
   let dx=0,dy=0,beam=0,active=true,raf=0,prev=0;
   const glasses=spring(0),question=spring(0),down=spring(0),hear=spring(0);
   const wearsGlasses=m=>m==="working"||m==="thinking";
   let glassesOn=-10;
   const asleep=()=>mood==="sleeping"||mood==="night"||mood==="limit";
+  // Native hosts choose only the beat. The curves, timing, contacts and
+  // secondary movement are local to this canvas, even on a paired tablet.
+  const antics=new Set(["look","glasses","stretch","shrimp","yawn","nod"]);
+  let trick=null,trickAt=-100;
+  const stillPose={look:1.88,glasses:2.34,stretch:1.6,shrimp:2.36,yawn:1.8,nod:3.26};
+  const ageOfTrick=()=>trick&&(reduce||less.matches)?stillPose[trick]:t-trickAt;
+  let look=0,readers=0,reach=0,nudge=0,stretch=0,shrimp=0,hop=0,gulp=0,yawn=0,nodding=0;
+  let aimX=0,aimY=0,sideTilt=0,lift=0,blinkCue=0,grin=0;
+  const phase=(q,a,b,c,d)=>band(q,a,b)*(1-band(q,c,d));
+  const pose={wave:spring(0),tip:spring(0),bend:spring(0),push:spring(0)};
+  function actOut(dt){
+    const q=ageOfTrick();
+    const moving=trick!==null&&q<6;
+    const pulse=(a,b,c,d)=>phase(q,a,b,c,d);
+    look=moving&&trick==="look"?pulse(0,.32,4.46,5.22):0;
+    readers=moving&&trick==="glasses"?pulse(.22,.60,4.1,4.65):0;
+    // The wing anticipates the slip. Its tip reaches the rim just before
+    // each upward push, then retreats behind the cheek on release.
+    const adjust=moving&&trick==="glasses";
+    reach=step(pose.tip,adjust?pulse(.95,1.62,2.62,3.38):0,16,.89,dt);
+    nudge=step(pose.push,adjust?pulse(1.61,1.76,1.91,2.19)+.64*pulse(2.14,2.29,2.46,2.76):0,24,.73,dt);
+    stretch=step(pose.wave,moving&&trick==="stretch"?pulse(.51,1.19,2.48,3.48):0,12,.76,dt);
+    shrimp=moving&&trick==="shrimp"?pulse(.03,.45,3.38,3.56):0;
+    hop=moving&&trick==="shrimp"?pulse(1.36,1.83,2.91,3.32):0;
+    gulp=moving&&trick==="shrimp"?pulse(3.4,3.58,3.7,4.12):0;
+    yawn=moving&&trick==="yawn"?pulse(.12,1.28,2.3,3.68):0;
+    nodding=step(pose.bend,moving&&trick==="nod"?
+        .67*pulse(.05,.98,1.25,1.65)+pulse(1.78,3.02,3.59,4.06):0,10,.74,dt);
+    const turn=look+readers+clamp(stretch)+shrimp+yawn+clamp(nodding);
+    const left=pulse(.03,.28,1.04,1.4),right=pulse(1.25,1.56,2.77,3.16);
+    const up=pulse(2.92,3.29,4.07,4.5);
+    const peering=right-left;
+    aimX=idx(xAim,0,clamp(turn))+look*(peering-.3*up)+readers*(-.4+.98*reach)
+        +shrimp*(.98-.9*band(q,2.8,3.44))+.15*yawn;
+    aimY=idx(yAim,0,clamp(turn))+look*(left*.36-.22*right-.89*up)
+        +readers*(.56-.2*reach)+shrimp*(.87-1.75*pulse(1.72,2.24,2.43,2.88))
+        -.5*clamp(stretch)-.87*yawn+.93*nodding;
+    sideTilt=look*(.185*peering-.12*up)+readers*(.16-.29*reach+.1*nudge)
+        +shrimp*(.15-.32*hop)+stretch*.09*sin(4.8*q)+.16*yawn-.2*nodding;
+    const coil=moving&&trick==="stretch"?pulse(.04,.41,.54,.96):0;
+    lift=coil*10-4*stretch+4*nudge+8*gulp-6*yawn+12*nodding;
+    grin=max(clamp(stretch),gulp,moving&&trick==="shrimp"?pulse(3.62,3.93,4.36,4.84):0);
+    blinkCue=max(look*pulse(1.03,1.14,1.2,1.33),readers*pulse(1.7,1.81,1.92,2.12),
+       .99*band(yawn,.25,.85),band(nodding,.2,.72),band(grin,.37,.93));
+  }
   function update(dt){
     t+=dt;
+    // Decorative motion stops independently of timed scenes and voice.
+    const still=reduce||less.matches;
+    flow=still?0:t;
+    actOut(dt);
     const act=t-script;
     const bedtime=mood==="night"&&act<9.9;
     const joke=bedtime&&act>=1.62;
     const peek=joke?band(act,1.63,2.41)*(1-band(act,7.7,8.86)):0;
-    const wantSleep=asleep()?1:mood==="sleepy"?.59:0;
-    step(glasses,wearsGlasses(mood)?1:0,12,.73,dt);
+    const wantSleep=asleep()?1:mood==="sleepy"?clamp(.33+.44*nodding+.13*yawn):0;
+    step(glasses,wearsGlasses(mood)?1:readers,12,.73,dt);
     step(question,mood==="waiting"?1:0,9,.69,dt);
     step(down,mood==="error"?1:0,8,.79,dt);
     step(hear,mood==="listening"?1:0,10,.81,dt);
     const pat=t-poked;
-    if(!bedtime&&t>nextBlink){
+    if(!bedtime&&!still&&t>nextBlink){
       blink=t;twice=random()<.23;nextBlink=t+2.25+random()*3.75
     }
     drowsy=step(droop,wantSleep,bedtime?5.3:6.5,.83,dt);
     const eye=step(wink,peek,12,.87,dt);
     const sudden=step(alert,pat>.1&&pat<.93?1:0,11,.68,dt);
     const late=clamp(drowsy-eye*.18);
-    const a=bedtime?-.16:xAim+.023*sin(3*t);
-    const b=bedtime?-.27:yAim-.18*glasses.p+.016*sin(t*2);
+    const a=bedtime?-.16:aimX+.023*sin(3*flow);
+    const b=bedtime?-.27:aimY-.18*glasses.p+.016*sin(flow*2);
     const followAmount=clamp(1-late+eye*.85);
     dx=step(xs,followAmount*a,22,.74,dt);dy=step(ys,followAmount*b+late*.12,21,.75,dt);
     headX=step(neck,12*a*followAmount+10*late,8.6,.82,dt);
-    headY=step(pitch,10*b*followAmount+28*drowsy-12*eye+10*down.p-5*hear.p-5*speechLevel,7.4,.79,dt);
+    headY=step(pitch,10*b*followAmount+28*drowsy-12*eye+10*down.p-5*hear.p-5*speechLevel+lift,7.4,.79,dt);
     lean=step(sway,clamp(.36*a+xs.v*.012,-.4,.4),6.8,.98,dt);
     const blinkLength=idx(.17,.51,drowsy);
     const closedPulse=age=>age>=0&&age<blinkLength?sin(age*pi/blinkLength):0;
-    const shut=bedtime?0:max(closedPulse(t-blink),twice?closedPulse(t-blink-.24):0);
+    const shut=bedtime?0:still?blinkCue:max(blinkCue,closedPulse(t-blink),twice?closedPulse(t-blink-.24):0);
     napDepth=clamp(drowsy);
     const closeEyes=(1-band(napDepth,.18,.93))*(1-band(down.p,.22,.74));
     const smile=pat<1.1?band(pat,.12,.27)*(1-band(pat,.44,.68)):0;
     openL=(1-shut)*clamp(max(eye*.74,closeEyes)-smile);
     openR=(1-shut)*clamp(closeEyes-smile);
     breath=(less.matches||reduce)?0:sin(t*(napDepth>.74?1.42:2.18));
-    const nod=wantSleep>.16&&wantSleep<.95?.076*sin(t*5):0;
-    tilt=step(deck,-.13*napDepth+eye*.23+lean*.19+nod+sudden*.08+question.p*.25+hear.p*(-.088-.08*speechLevel)+glasses.p*.039*sin(t*3.2),7.6,.78,dt);
+    tilt=step(deck,-.13*napDepth+eye*.23+lean*.19+sideTilt+sudden*.08+question.p*.25+hear.p*(-.088-.08*speechLevel)+glasses.p*.039*sin(flow*3.2),7.6,.78,dt);
     const pop=pat<1.16?sin(pat*9.3)*env(pat,.12,.33):0;
     beam=(less.matches||reduce)?0:19*pop;
     const speech=act>=2.5&&act<5.35&&bedtime;
@@ -331,7 +380,9 @@ html, body, #pm-duck-night {width:100%;height:100%;margin:0;overflow:hidden;back
     let open=mood!=="listening"&&!bedtime?clamp(speechLevel*1.5):0;
     if(speech)for(const [u,v] of [[2.57,2.85],[3.28,3.48],[3.51,3.68],[3.75,3.94],[3.95,4.12],[4.15,4.32],[4.35,4.56],[4.72,5.1]])open+=syllables(act,u,v)*.63;
     if(pat<1.4)open+=syllables(pat,.05,.32)+.7*syllables(pat,.31,.57)+.76*syllables(pat,.59,.94);
-    if(!joke&&napDepth>.2&&napDepth<.9)open+=.69*sin(pi*band(napDepth,.24,.89));
+    if(!joke&&asleep()&&napDepth>.35&&napDepth<.9)open+=.54*sin(pi*band(napDepth,.35,.89));
+    const bite=trick==="shrimp"?ageOfTrick():-100;
+    open+=yawn+phase(bite,2.86,3.22,3.39,3.55)+.35*phase(bite,3.72,3.84,3.9,4.06);
     step(jaw,open,35,.86,dt);
     const show=bedtime&&act>=2.36&&act<=8.44;
 
@@ -353,7 +404,7 @@ html, body, #pm-duck-night {width:100%;height:100%;margin:0;overflow:hidden;back
     c.scale(1.035,1.002);
     const sleepy=clamp(napDepth*.86+peeking*.12);
     const o=clamp(op);
-    const excited=clamp(alert.p);
+    const excited=clamp(max(alert.p,grin,.84*hop));
     const w=30.8+.6*excited;
     const base=idx(6,0,o);
     const curve=8-17*excited;
@@ -418,8 +469,8 @@ html, body, #pm-duck-night {width:100%;height:100%;margin:0;overflow:hidden;back
     c.scale(.55,.65);
     puff(0,12,56,26+travel*8,"#a24e0e",.38);
     c.save();
-    c.translate(0,2.7+travel);
-    c.scale(1,1+.72*travel);
+    c.translate(0,2.7+travel+8*yawn);
+    c.scale(1,1+.72*travel+.45*yawn);
     shape("M-39 1 C-40 15 -21 22 0 22 C21 22 40 15 39 1 Q0 -10 -39 1Z",
       grad(0,4,0,22,"#8d350c","#e76c10","#ff9828","#d7600f"));
     if(travel>.01){
@@ -449,7 +500,7 @@ html, body, #pm-duck-night {width:100%;height:100%;margin:0;overflow:hidden;back
   }
   function fringe(){
     c.save();c.translate(-2,-100);
-    c.rotate(.04*sin(t*2.3)+lean*.18+tilt*.35);
+    c.rotate(.04*sin(flow*2.3)+lean*.18+tilt*.35+.23*stretch*sin(8*flow)+.12*gulp);
     c.scale(1,1-napDepth*.15);
     const tuft=grad(15,-26,-14,5,"#fff691",skin.fur,skin.mid);
     shape("M -27 4 C -38 -15 -26 -33 -9 -37 Q -19 -18 -9 -17 C -7 -35 21 -43 35 -30 Q 15 -27 11 -13 Q 25 -22 36 -11 Q 27 -11 24 4 Q -1 11 -27 4Z",tuft);
@@ -478,7 +529,7 @@ html, body, #pm-duck-night {width:100%;height:100%;margin:0;overflow:hidden;back
   }
   function foot(side){
     c.save();c.translate(side*54,363);c.scale(side,1);
-    c.rotate(.14+beam*.007);
+    c.rotate(.14+beam*.007+side*.26*stretch);
     const toes=shape("M -28 -11 C -40 7 -33 21 -21 17 Q -8 27 2 18 Q 15 23 23 14 C 43 12 36 -4 24 -10 Q 11 -17 0 -20 Q -16 -24 -28 -11Z",
       grad(-5,-21,0,22,[0,"#ba4812"],[.46,"#ff8019"],[.72,"#ff9b28"],[1,"#d85512"]));
     c.save();c.clip(toes);
@@ -519,7 +570,7 @@ html, body, #pm-duck-night {width:100%;height:100%;margin:0;overflow:hidden;back
   function scarfEnd(){
     c.save();
     c.translate(15,25);c.scale(.97,.80);
-    c.rotate(-.27-.08*lean-.01*beam+.044*breath);
+    c.rotate(-.27-.08*lean-.01*beam+.044*breath+.28*stretch*sin(5*flow)+.21*hop);
     puff(5,30,25,34,"#8e420a",.31,-.15);
     for(let i=-10;i<16;i+=5){
       brush(i,42,i+1.2*sin(i),53+1.3*cos(i),i+1,50,3.8,"#078b98");
@@ -594,17 +645,25 @@ html, body, #pm-duck-night {width:100%;height:100%;margin:0;overflow:hidden;back
     oval(0,7,72,61,gradient(c.createRadialGradient(-7,1,5,0,7,70),[[0,"#fff9c8"],[.62,"#ffefa0"],[.93,"#ffdc6690"],[1,"#ffce5300"]]));
     c.restore();foot(-1);foot(1);scarf();
   }
-  function wings(){
+  function wings(inFront,front){
     const hide=clamp(down.p);
     const tuck=napDepth*(1-hide);
-    const flutter=clamp(alert.p)*(1.67+.39*sin(t*24))*(1-hide)*(1-tuck);
+    const flutter=clamp(alert.p)*(1.67+.39*sin(flow*24))*(1-hide)*(1-tuck);
     const wing=plumes.wing;
     for(const side of [-1,1]){
+      const q=ageOfTrick();
+      const liftArm=side>0?reach:0,cover=side<0?yawn:0,flick=side>0?hop:0;
+      const overlap=max(front,band(liftArm,.28,.55),band(cover,.38,.72));
+      if(inFront?overlap<=.001:overlap>=.999)continue;
+      const unfurl=clamp(stretch)*(2.12+.26*sin(5.8*q+side*.54));
       c.save();
+      if(inFront)c.globalAlpha=overlap;
       c.translate(lean*9,0);c.scale(side,1);
-      c.translate(85+side*lean*2,270+18*tuck+breath-12*hide);
-      c.rotate(.20+.78*tuck+.023*breath-.095*lean*side-flutter+2.37*hide);
-      c.scale(1.02,.98+.016*tuck+.012*breath+.23*hide);
+      c.translate(85+side*lean*2-7*cover,270+18*tuck+breath-12*hide+4*liftArm-7*liftArm*nudge-5*stretch);
+      c.rotate(.20+.78*tuck+.023*breath-.095*lean*side-flutter+2.37*hide
+        +liftArm*(2.6+.045*nudge)+cover*(1.44-.12*tuck)-unfurl
+        -(2.18+.21*phase(q,1.62,1.87,2.02,2.22)+.16*phase(q,2.75,2.93,3,3.22))*flick-.48*gulp);
+      c.scale(1.02,.98+.016*tuck+.012*breath+.23*hide+.068*liftArm+.11*cover);
       puff(-15,45,36,48,"#934d08",.43,-.02);
       c.drawImage(wing.tile,-45,-35,wing.w,wing.h);
       c.restore();
@@ -617,7 +676,9 @@ html, body, #pm-duck-night {width:100%;height:100%;margin:0;overflow:hidden;back
     // and keep the fine edge readable at the compact desktop size.
     const on=clamp(glasses.p);
     c.globalAlpha=on;
-    c.translate(dx*2.6,19.5+1.7*dy-22*(1-glasses.p));
+    const slip=readers*phase(ageOfTrick(),.49,1.41,1.67,2.51);
+    c.translate(dx*2.6,19.5+1.7*dy-22*(1-glasses.p)+9*slip-6*nudge);
+    c.rotate(.073*slip-.031*nudge);
     const ink=compact?6.25:4.25,trim=compact?4.55:2.85;
     const brow=grad(0,-18,0,-9,"#365267","#11263b","#0c1b30");
     for(const s of [-1,1]){
@@ -658,16 +719,66 @@ html, body, #pm-duck-night {width:100%;height:100%;margin:0;overflow:hidden;back
     }
     c.restore()
   }
+  // One locally drawn curled shrimp. The launch is a short ballistic arc
+  // from the outstretched wing; the last part tracks the moving beak.
+  function snack(){
+    const age=ageOfTrick();
+    if(trick!=="shrimp"||age<0||age>4.92)return;
+    if(shrimp>.001){
+      // First a toss beside the cheek, then a soft rebound off the wing
+      // towards the bill. Keep the descending arc clear of the eyes.
+      const toss=clamp((age-1.83)/1.06),q=clamp((age-2.89)/.64);
+      const flutter=sin(8*age),settle=band(age,1.3,1.83);
+      const sx=121+5*flutter*(1-settle)+9*settle+4*sin(toss*pi);
+      const sy=275-33*settle-12*sin(age*3)*(1-settle);
+      const bx=headX*.63+4.35*dx,by=42+dy*4.3;
+      const targetX=headX+lean*8+bx*cos(tilt)-by*sin(tilt);
+      const targetY=175+headY+breath*1.9+bx*sin(tilt)+by*cos(tilt);
+      const x=idx(sx,targetX,ease(q)),y=idx(sy,targetY,q)-464*toss*(1-toss)-18*q*(1-q);
+      const k=shrimp*(compact?1.15:1.03)*(1-.58*band(q,.82,1));
+      c.save();c.translate(x,y);c.rotate(-.27+.28*flutter*(1-q)+.43*sin(toss*tau)-q*.4);
+      c.scale(k,k);
+      puff(0,0,40,35,"#fdaa79",.52);
+      c.save();c.translate(0,13);c.rotate(.25*sin(13*age));
+      shape("M2 2 Q-8 -3 -18 2 Q-12 12 -4 9 Q-7 12 -4 17 Q5 14 7 3 Z",
+            grad(-9,0,4,14,"#ffbd8d","#ff5545","#b52835"),"#a73235",1.6);c.restore();
+      const curl=shape("M-23 -6 C-17 -25 10 -24 19 -10 C30 7 14 24 1 18 L-2 12 C10 10 8 1 2 0 C-8 -1 -14 8 -23 -6Z",
+            grad(0,-19,8,20,[0,"#ffe6bb"],[.3,"#ff9570"],[.62,"#ff624b"],[1,"#db3841"]),"#a53738",1.8);
+      c.save();c.clip(curl);
+      for(const a of [-.87,-.18,.55,1.25]){
+        c.save();c.translate(1,0);c.rotate(a);
+        brush(4,-7,22,-8,13,-3,4.7,"#ffedc7");c.restore()
+      }
+      brush(-13,-14,6,-16,-5,-18,2.4,"#fff7da");c.restore();
+      oval(-14,-7,3.6,4.2,"#522039");
+      oval(-15,-8,1.1,1.2,"white");
+      brush(-20,-7,-32,-17,-34,-7+flutter*3,1.65,"#ff9b73");
+      brush(-19,-10,-27,-24,-26,-18+flutter*3,1.55,"#ffb880");
+      c.restore()
+    }
+    if(age>3.42){
+      const u=clamp((age-3.42)/1.45);
+      c.save();c.globalAlpha=sin(pi*u);
+      for(let i=0;i<5;i++){
+        const a=i*1.35+.4;
+        star(cos(a)*(37+94*u),211+sin(a)*(14+41*u)-29*u,6+4*sin(u*pi),i%2?"#ffbe71":"#fffcef")
+      }
+      c.translate(99+8*sin(4*u),110-48*u);c.rotate(.21);c.scale(sin(pi*u),sin(pi*u));
+      shape("M0 17 C-6 13 -26 0 -17 -12 Q-9 -22 0 -11 Q9 -22 17 -12 C26 0 6 13 0 17Z",
+        grad(0,-17,1,13,"#ffa793","#fa445c"),"#fff1ce",2.2);
+      c.restore()
+    }
+  }
   function signal(){
     const k=question.p;
     if(k>.02){
-      c.save();c.translate(128,84-33*k);c.scale(k,k);c.rotate(.12*sin(t*2));
+      c.save();c.translate(128,84-33*k);c.scale(k,k);c.rotate(.12*sin(flow*2));
       oval(0,0,24,24,"#173b46");c.fillStyle="#a4fff0";c.textAlign="center";
       c.font="700 36px system-ui";c.fillText("?",0,12);c.restore()
     }
     if(jobs>1&&glasses.p>.5){
       // Leave the tuft and top edge clear even when looking up on a small desktop.
-      for(let i=0;i<3;i++)oval(-91+(i-1)*16,38+3.5*sin(t*5-i),5.6,5.6,skin.line)
+      for(let i=0;i<3;i++)oval(-91+(i-1)*16,38+3.5*sin(flow*5-i),5.6,5.6,skin.line)
     }
   }
   function paint(){
@@ -678,7 +789,7 @@ html, body, #pm-duck-night {width:100%;height:100%;margin:0;overflow:hidden;back
     if(!compact){
     const ww=W/scale;
     for(const [u,v,s,f] of motes){
-      const n=t*(.25+s*.59)+f*tau,X=(u-.5)*ww+sin(n)*12,Y=v*329+7+cos(n*.7)*9;
+      const n=flow*(.25+s*.59)+f*tau,X=(u-.5)*ww+sin(n)*12,Y=v*329+7+cos(n*.7)*9;
       c.globalAlpha=.27+.19*sin(n*1.8);
       if(s>.63){puff(X,Y,8*s,8*s,skin.line,.9);star(X,Y,3.6*s,skin.star)}
       else oval(X,Y,s*1.4+.25,s*1.4+.25,skin.star)
@@ -687,7 +798,7 @@ html, body, #pm-duck-night {width:100%;height:100%;margin:0;overflow:hidden;back
     const aqua=skin.line;
     puff(0,376,187,43,"#ffba33",.28);
     for(let k=0;k<5;k++){
-      const m=(t*.127+k/5)%1;
+      const m=(flow*.127+k/5)%1;
       c.globalAlpha=(1-m)*.47*ease(m*8);
       c.beginPath();c.ellipse(0,373,100+153*m,10+24*m,.005,0,tau);
       c.strokeStyle=aqua;c.lineWidth=.6+1.4*(1-m);c.stroke()
@@ -698,21 +809,19 @@ html, body, #pm-duck-night {width:100%;height:100%;margin:0;overflow:hidden;back
     }
     c.save();c.translate(0,383-beam);
     const z=1-.099*napDepth;
-    c.scale(z*(1+.007*breath),z*(1-.003*breath));
+    c.scale(z*(1+.007*breath-.023*stretch),z*(1-.003*breath+.024*stretch));
     c.translate(0,-383);
     torso();
     const front=max(band(down.p,.04,.35),band(napDepth,.17,.65));
-    if(front<1)wings();
+    wings(false,front);
     puff(headX*.8,255+headY*.68,121,34,"#854318",.32);
     head();
-    if(front>0){
-      // A continuous overlap as the tips tuck over the cheeks.
-      c.save();c.globalAlpha=front;wings();c.restore()
-    }
+    wings(true,front);
+    snack();
     signal();
     if(napDepth>.45&&wink.p<.45){
       for(let i=0;i<3;i++){
-        const u=(t*.35+i/3)%1;
+        const u=(flow*.35+i/3)%1;
         c.globalAlpha=sin(u*pi)*clamp(2.2*(napDepth-.45))*clamp(1-2.6*wink.p);
         c.save();c.translate(112+42*u,138-95*u);c.rotate(-.23+sin(u*6.2)*.18);
         c.font="600 "+(17+u*16)+"px -apple-system, sans-serif";
@@ -734,8 +843,9 @@ html, body, #pm-duck-night {width:100%;height:100%;margin:0;overflow:hidden;back
     if(!active||paused||document.hidden)return;
     const elapsed=prev?now-prev:34;
     const interval=less.matches||reduce?100:napDepth>.98&&mood!=="night"?115:
-      (mood==="speaking"||mood==="listening"||t-follow<.45||t-poked<1.36)?31:compact?58:42;
-    if(elapsed>=interval){prev=now;update(clamp(elapsed/1000,.001,.13));paint()}
+      (trick||mood==="speaking"||mood==="listening"||t-follow<.45||t-poked<1.36)?31:
+      compact&&mood==="idle"?80:compact?58:42;
+    if(!prev||elapsed>=interval){prev=now;update(clamp(elapsed/1000,.001,.13));paint()}
     raf=requestAnimationFrame(draw)
   }
   function start(){
@@ -750,6 +860,13 @@ html, body, #pm-duck-night {width:100%;height:100%;margin:0;overflow:hidden;back
     xAim=nextX;yAim=nextY;speechLevel=clamp(frame.level);jobs=frame.jobs;
     reduce=frame.reduced===true;
     const onset=mood!==frame.mood||seen!==frame.event;
+    const sleepyTrick=frame.gesture==="nod"||frame.gesture==="yawn";
+    const nextTrick=antics.has(frame.gesture)&&!jobs&&!speechLevel&&
+      frame.mood===(sleepyTrick?"sleepy":"idle")?frame.gesture:null;
+    if(nextTrick!==trick||onset){
+      trick=nextTrick;trickAt=t;
+      if(trick==="glasses")glassesOn=t+1.74
+    }
     if(onset&&frame.mood==="night")script=t;
     if(wearsGlasses(frame.mood)&&!wearsGlasses(mood))glassesOn=t;
     if(onset&&frame.mood==="happy")poked=t;

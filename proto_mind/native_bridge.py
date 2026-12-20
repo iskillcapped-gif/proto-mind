@@ -102,6 +102,8 @@ from proto_mind.observer import Observer
 from proto_mind.reasoners.mock_reasoner import MockReasoner
 from proto_mind.reasoners.ollama_reasoner import OllamaReasoner
 from proto_mind.session_log import SessionOperatorLogger
+from proto_mind.personal_archive import METHODS as PERSONAL_METHODS, PersonalArchive, memory_block, projection_for_turn
+from proto_mind.shared_persona import Projection
 
 
 BRIDGE_VERSION = 1
@@ -188,6 +190,8 @@ class NativeOllamaReasoner(OllamaReasoner):
         self.project_notes = project_notes or []
         self.skill_task, self.before_provider_call = skill_task, before_provider_call
         self.auto_skill_guidance = ""
+        self.personal_recall = False
+        self.shared_voice = ""
         self.project_notes_automatic = False
 
     def _post(self, path: str, payload: dict) -> dict:
@@ -204,6 +208,7 @@ class NativeOllamaReasoner(OllamaReasoner):
             retrieved_memory,
             hints,
             persona_activation=self.persona_activation,
+            personal_recall=self.personal_recall, shared_voice=self.shared_voice,
         )
         instructions = prepared.text
         self.last_persona_receipt = prepared.persona_receipt
@@ -329,6 +334,7 @@ class NativeBackend:
         self.agent_grants = AgentGrants()
         self.github = GitHubConnection(self.state_dir)
         self.private_backup = PrivateRestore(self.root, self.state_dir)
+        self.personal_archive = PersonalArchive(self.root, self.state_dir)
         self._private_generation = (generation(self.root / "proto_mind/data"), generation(self.state_dir))
         self._private_restart_required = False
         self._last_bootstrap_computer_use: dict | None = None
@@ -399,7 +405,7 @@ class NativeBackend:
         return (
             self.root / "proto_mind" / "data", self.root / "proto_mind" / "exports",
             self.root / "exports", self.root / "logs", self.root / "desktop_prefs.json",
-            self.root / "backups", self.state_dir,
+            self.root / "backups", self.state_dir, self.personal_archive.path.parent,
         )
 
     def workspace(self, params: dict) -> WorkspaceReader:
@@ -709,7 +715,16 @@ class NativeBackend:
         recall_report = project_recall.report if project_recall else None
         skill_task = None if description["operator"] else self._selected_skill_task(params, session_id, text=text, criteria=criteria)
         auto_skills = None
+        personal = Projection([])
+        recollections = []
+        claude_ref = ""
+        def personal_context():
+            return projection_for_turn(self.personal_archive, params, session_id, self.memory_profile,
+                                       operator=description["operator"], history=history, claude_ref=claude_ref,
+                                       resumed=bool(history and not provider_history))
         def revalidate_knowledge():
+            if (recollections or personal.personality) and personal_context() != personal:
+                raise WorkSessionError("Personal memory changed before sending. Review the current selection.")
             if project_recall is not None:
                 project_recall.revalidate()
             elif project_notes and self._selected_project_notes(params, session_id) != project_notes:
@@ -750,6 +765,8 @@ class NativeBackend:
                         raise ValueError("Sign in through Claude Code in Settings → Connections first.")
                     from proto_mind.native_claude_metadata import account_ref
                     owner = account_ref(account)
+                    if account.get("email"):
+                        claude_ref = owner
                     if "expected_claude_account" in params and (not owner or params["expected_claude_account"] != owner):
                         raise ValueError("Claude account changed. Scheduled continuation cancelled before dispatch.")
                     if params.get("queue_owner") is True:
@@ -760,6 +777,8 @@ class NativeBackend:
                         contract=claude_session_contract(full_access=mode == "full_access",
                                                          workspace_tools=mode == "full_access" and bool(tools_version), control=control))
                     provider_history, provider_thread = claude_plan.history, claude_plan.public()
+                personal = personal_context()
+                recollections = personal.notes
                 continuation = params.get("continuation")
                 if continuation is not None:
                     prepared = self.work_sessions.continuation(continuation, session_id, workspace)
@@ -878,6 +897,13 @@ class NativeBackend:
                     )
                 from proto_mind.studio_catalog import direction_for
                 directing = direction_for(text)
+                system_voice = provider in {"api","ollama"} and persona_activation is None
+                if personal.personality:
+                    if not system_voice:
+                        guidance += "\n" + personal.instructions() + "\n"
+                    guidance += personal.context()
+                if recollections:
+                    guidance += memory_block(recollections, guidance_in_system=system_voice, shared=bool(personal.personality))
                 if directing:
                     guidance += "\n" + directing
                 if policy and policy["capture"] and logical_workspace and mode in {"full_access", "project"}:
@@ -949,7 +975,10 @@ class NativeBackend:
                     coordinator.reasoner = MockReasoner()
                 if provider in {"api", "claude", "ollama", "acp"}:
                     coordinator.reasoner.project_notes_automatic = project_recall is not None
-                    if policy or project_recall or directing or duck:
+                    if provider in {"api", "ollama"}:
+                        coordinator.reasoner.personal_recall = bool(recollections)
+                        coordinator.reasoner.shared_voice = personal.instructions() if system_voice else ""
+                    if policy or project_recall or directing or duck or recollections or personal.personality:
                         coordinator.reasoner.auto_skill_guidance = (NOTE_HISTORY_BOUNDARY if policy or project_recall else "") + guidance
             if work_session is not None:
                 saved_workspace = work_session.record["workspace"]
@@ -980,6 +1009,11 @@ class NativeBackend:
                                              "Send it again as a new message if it still matters; nothing was resent automatically.")
             persona_receipt = getattr(coordinator.reasoner, "last_persona_receipt", None)
             instruction_receipt = getattr(coordinator.reasoner, "last_instruction_receipt", None)
+            if recollections:
+                serialized["personal_note_count"] = len(recollections)
+            if personal.personality:
+                serialized["shared_persona"] = {"scene":personal.scene, "reason":personal.selection,
+                                                "handoff_count":len(personal.handoff)}
             if (not description["operator"] and provider in {"codex", "ollama", "api", "claude", "acp"}
                     and not isinstance(instruction_receipt, dict)):
                 raise ValueError("Provider instruction assembly did not produce a validated content-free receipt.")
@@ -1090,6 +1124,8 @@ class NativeBackend:
         mode: str,
         operator: bool,
         logical_workspace: dict | None = None,
+        personal_recall: bool = False,
+        shared_voice: str = "",
     ) -> dict:
         persona_enabled = params.get("persona_enabled", False)
         if type(persona_enabled) is not bool:
@@ -1149,6 +1185,7 @@ class NativeBackend:
             correction_hints,
             persona_activation=persona_activation,
             control=params.get("pm_control") is True, api_tools=params.get("api_workspace_tools") is True,
+            personal_recall=personal_recall, shared_voice=shared_voice,
             claude_full_access=provider == "claude" and mode == "full_access",
             claude_workspace_tools=provider == "claude" and mode == "full_access" and params.get("workspace_tools_version") == 1,
         )
@@ -1194,10 +1231,15 @@ class NativeBackend:
                                                            mode=mode, **({"workspace_tools": True} if params.get("workspace_tools_version") == 1 else {}), **({"control": True} if control else {}))
                            if provider == "codex" and not operator else None)
         provider_history = [] if provider_thread and provider_thread["linked"] else local_history
+        claude_ref = ""
         if provider == "claude" and not operator:
             from proto_mind.native_claude_sessions import ClaudeSessionPlan
             tools = params.get("workspace_tools_version") == 1
-            plan = ClaudeSessionPlan(self.state_dir, params.get("conversation_id", ""), account=claude_status(self.state_dir),
+            from proto_mind.native_claude_metadata import account_ref
+            account = claude_status(self.state_dir)
+            if account.get("email"):
+                claude_ref = account_ref(account)
+            plan = ClaudeSessionPlan(self.state_dir, params.get("conversation_id", ""), account=account,
                 workspace=logical_workspace, full_access=mode == "full_access", tools=tools, history=local_history,
                 contract=claude_session_contract(full_access=mode == "full_access", workspace_tools=mode == "full_access" and tools, control=control))
             provider_history, provider_thread = plan.history, plan.public()
@@ -1208,6 +1250,24 @@ class NativeBackend:
                                  criteria=validate_criteria(params.get("criteria", [])),
                                  reader=reader, specifications=params.get("files", []), cloud_consent=params.get("cloud_consent") is True,
                                  provider_thread=provider_thread)
+        projected = Projection([])
+        if params.get("personal_archive") and text and not operator:
+            # Ephemeral read-only preview, never embedded in the durable manifest.
+            preview_params = {**params, "text": text}
+            if provider == "api":
+                preview_params["api_connection"] = {"endpoint": params.get("personal_preview_endpoint")}
+            if provider == "acp":
+                preview_params["acp_program"] = {"digest":params.get("personal_preview_agent")}
+            projected = projection_for_turn(
+                self.personal_archive, preview_params, str(UUID(params["conversation_id"])),
+                self.memory_profile, operator=False, history=local_history, claude_ref=claude_ref,
+                resumed=bool(local_history and not provider_history)
+            )
+            if projected.notes:
+                result["personal_recall"] = projected.notes
+            if projected.personality:
+                result["shared_persona"] = projected.preview()
+                result["personal_handoff"] = list(projected.handoff)
         result["instruction_preview"] = self._instruction_preview(
             params,
             text=text,
@@ -1215,6 +1275,8 @@ class NativeBackend:
             mode=mode,
             operator=operator,
             logical_workspace=logical_workspace,
+            personal_recall=bool(projected.notes),
+            shared_voice=projected.instructions() if not params.get("persona_enabled") else "",
         )
         if not operator and provider in {"codex", "ollama", "api", "claude", "acp"}:
             result["manifest"]["recall"] = "read_only_current_projection_recomputed_at_send"
@@ -1515,6 +1577,16 @@ class NativeBackend:
         require_available(self.root / "proto_mind/data")
         if self._private_restart_required or self._private_generation != (generation(self.root / "proto_mind/data"), generation(self.state_dir)):
             raise ValueError("Данные восстановлены. Перезапустите Proto-Mind перед продолжением.")
+        if method in PERSONAL_METHODS:
+            if self.closing.is_set() or not self.busy.acquire(blocking=False):
+                raise ValueError("Wait for the local operation to finish.")
+            try:
+                return self.personal_archive.dispatch(method,params)
+            except Exception:
+                # File paths, titles and excerpts never belong in a bridge error.
+                raise ValueError("The private history could not be read or changed. Check the local archive.") from None
+            finally:
+                self.busy.release()
         if method == "acp_agents":
             if self.closing.is_set():
                 return {"error": "closed"}

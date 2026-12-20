@@ -32,6 +32,8 @@ final class DesktopDuck: ObservableObject {
     private let player = DuckVoice()
     private var behavior = DuckBehavior()
     private var pointer: CGPoint?
+    private var nextInputSample: Double = 0
+    private var night = false
     private var observers: [NSObjectProtocol] = []
     private var blocked = false
     private var closed = false
@@ -66,6 +68,11 @@ final class DesktopDuck: ObservableObject {
                     guard let self else { return }
                     self.blocked = note.name == NSWorkspace.sessionDidResignActiveNotification || note.name == NSWorkspace.screensDidSleepNotification
                     if self.blocked { self.player.stop(); self.clearBubble(); self.returnHome() }
+                    else {
+                        self.behavior.activity(at: self.now)
+                        self.nextInputSample = 0
+                        self.pointer = nil
+                    }
                 }
             })
         }
@@ -160,6 +167,13 @@ final class DesktopDuck: ObservableObject {
         player.play(mood, mode: sound, russian: L10n.language.rawValue == "ru")
     }
     func wake(silent: Bool = false) { feedback(.idle, audible: !silent) }
+    func play(_ gesture: DuckGesture) {
+        guard canTravel, app?.liveVoice.inCall != true else { return }
+        clearBubble()
+        player.stop()
+        behavior.play(gesture, now: now)
+        resting = false
+    }
     func toggleNap() { resting ? wake() : feedback(.sleeping) }
     func pat() {
         feedback(.happy, audible: sound == .chirp)
@@ -216,13 +230,25 @@ final class DesktopDuck: ObservableObject {
         let question = tasks.contains { !$0.currentQuestions.isEmpty || $0.flow.approval != nil }
         if question && !lastQuestion && live == nil && present { feedback(.waiting) }
         lastQuestion = question
-        let keyboardIdle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown)
+        // Ask only for event ages, never keys, delta values, window identities
+        // or page contents. A stationary two-finger scroll is real activity.
+        var inputIdle: Double?
+        var scrollIdle: Double?
+        if time >= nextInputSample {
+            nextInputSample = time + 0.16
+            night = DuckRhythm.isNight(Calendar.current.component(.hour, from: Date()))
+            inputIdle = [CGEventType.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+                .map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) }
+                .filter { $0.isFinite && $0 >= 0 }.min()
+            scrollIdle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .scrollWheel)
+        }
         var frame = behavior.frame(now: time, gaze: gaze, motion: moved, voice: live,
                                    volume: reading ? app.responseReader.duckLevel : live == .speaking ? call.outputLevel : call.inputLevel,
                                    jobs: tasks.count + app.studio.active.count + (app.automations.active.isEmpty ? 0 : 1),
-                                   question: question, keyboardIdle: keyboardIdle)
+                                   question: question, keyboardIdle: inputIdle, scrollIdle: scrollIdle, night: night)
         if player.audible && live == nil && frame.mood != .night && frame.mood != .sleeping {
             if frame.mood == .idle { frame.mood = .speaking }
+            frame.gesture = nil
             frame.level = DuckFrame.unit(player.level)
         }
         let asleep = frame.mood == .night || frame.mood == .sleeping
@@ -257,7 +283,17 @@ struct DuckSettings: View {
                     Button(L10n.pick("Ещё один проект · 03:00", "One more project · 03:00")) { duck.feedback(.night) }
                         .help(L10n.pick("Показать ночную сценку сейчас. Папка проекта останется прежней.", "Play the night scene now. Keeps the current project folder."))
                     Button(L10n.pick("Погладить", "Pet")) { duck.pat() }
+                    Menu {
+                        ForEach(DuckGesture.allCases, id: \.self) { gesture in
+                            Button(gesture.title(russian: ru)) { duck.play(gesture) }
+                        }
+                    } label: {
+                        Label(L10n.pick("Утиные дела", "Duck antics"), systemImage:"sparkles")
+                    }.fixedSize().disabled(app.liveVoice.inCall)
                 }
+                Text(L10n.pick("Через 2 минуты без движения, ввода или прокрутки Уточка займётся своими делами, через 5 начнёт дремать, через 10 уснёт. С полуночи до пяти — вдвое быстрее.",
+                               "Duck gets curious after 2 idle minutes, dozes at 5 and sleeps at 10. Scrolling counts as activity. From midnight to 5 AM, these times are halved."))
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                 Picker(L10n.pick("Реакции на Mac", "Reactions on Mac"), selection: Binding(get: { duck.sound }, set: duck.setSound)) {
                     ForEach(DuckSound.allCases, id: \.self) { opt in Text(opt.title).tag(opt) }
                 }.pickerStyle(.segmented)

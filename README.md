@@ -10,15 +10,15 @@ jump in a screen recording and checks the total. Try the same
 [eight-second clip](https://virencore.com/assets/show-me/seat-picker.mp4)
 in **+ → Show Me → Analyze clip**. [Walkthrough and privacy notes](native/SHOW_ME.md).
 
-## Download 0.90.2
+## Download 0.90.3
 
 | Platform | Package | First launch |
 | --- | --- | --- |
-| macOS 14+ · Apple Silicon | [Mac beta · DMG](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.90.2-beta/Proto-Mind-0.90.2-arm64-beta.dmg) | [Mac instructions](INSTALL_MACOS.md) · Ad-hoc signed, without Apple notarization |
-| Windows x64 | [Windows preview · EXE](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.90.2-beta/Proto-Mind-0.90.2-Windows-x64-Setup.exe) | [Windows instructions](windows/README.md) · [Первый запуск](windows/START_RU.md) · Unsigned |
+| macOS 14+ · Apple Silicon | [Mac beta · DMG](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.90.3-beta/Proto-Mind-0.90.3-arm64-beta.dmg) | [Mac instructions](INSTALL_MACOS.md) · Ad-hoc signed, without Apple notarization |
+| Windows x64 | [Windows preview · EXE](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.90.3-beta/Proto-Mind-0.90.3-Windows-x64-Setup.exe) | [Windows instructions](windows/README.md) · [Первый запуск](windows/START_RU.md) · Unsigned |
 
-[Checksums for both installers](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.90.2-beta/SHA256SUMS)
-· [Release notes](https://github.com/iskillcapped-gif/proto-mind/releases/tag/v0.90.2-beta)
+[Checksums for both installers](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.90.3-beta/SHA256SUMS)
+· [Release notes](https://github.com/iskillcapped-gif/proto-mind/releases/tag/v0.90.3-beta)
 · [Send private feedback](https://virencore.com/feedback/) · [Оставить отзыв](https://virencore.com/ru/feedback/)
 
 Both packages include their own runtimes and use per-user profiles. The Windows
@@ -27,7 +27,7 @@ x64. Physical microphone and speaker testing on a personal PC is still pending.
 The [portable Mac installation](native/Distribution/README.md) keeps the
 development profile separate.
 
-## New in 0.90.2 for Mac and Windows
+## New in 0.90.3 for Mac and Windows
 
 <img src="assets/duck.png" width="128" align="right" alt="Duck wearing a knitted scarf and a glass Proto-Mind cube" />
 
@@ -36,10 +36,23 @@ your pointer, nods off when idle, puts on reading glasses while PM is working
 and moves her bill with speech. Try **Settings → Appearance → Desktop character**.
 Choose silent reactions, soft chirps or a system voice.
 
-Open **Duck** in [PM Remote 0.3.2](ios/README.md) for iPad or iPhone. Move the
+Right-click Duck and choose **Duck antics** to see six new gestures. After
+two minutes of inactivity she looks around. At five minutes she starts yawning,
+and at ten she falls asleep. Scrolling counts even if the pointer stays still.
+Click once to wake Duck and toggle the workspace, or choose **Wake** to leave
+your windows in place. [Try Duck on the web](https://virencore.com/#duck)
+
+Open **Duck** in [PM Remote 0.3.3](ios/README.md) for iPad or iPhone. Move the
 character between a paired computer and the tablet with a separate, optional
 animation stream. Shared chats support reviewed voice messages and on-device
 reading of the new reply. [Как подключить Уточку](native/DUCK.md)
+
+### Personal memory on macOS
+
+Search an extracted ChatGPT export on your Mac and choose which notes to recall.
+Set a name, tone and conversational preferences with **Shared identity**. Importing
+history grants no model access. The local index is separate from PM chat encryption
+and private backups. [What is stored and shared](LOCAL_DATA.md#chatgpt-archive-and-shared-identity-on-macos)
 
 ### Media Studio and API chats
 
@@ -153,7 +166,7 @@ For current development guidance, see [`AGENTS.md`](AGENTS.md). The [current pri
 
 ## Native macOS Direction
 
-The current development workspace is **Native 0.90.2 / PM Remote 0.3.2 Preview**, built with SwiftUI/AppKit over the existing Python cognitive core. Models can work with PM projects, conversations, browser pages, documents and explicitly connected services. This development line is separate from the earlier submitted Build Week baseline.
+The current development workspace is **Native 0.90.3 / PM Remote 0.3.3 Preview**, built with SwiftUI/AppKit over the existing Python cognitive core. Models can work with PM projects, conversations, browser pages, documents and explicitly connected services. This development line is separate from the earlier submitted Build Week baseline.
 
 **[Project memory and experience](native/LEARNING.md)** lets you
 choose **Review first** or **Automatic** under Settings → Memory. A new chat

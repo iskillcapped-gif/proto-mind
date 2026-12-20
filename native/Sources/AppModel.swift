@@ -475,6 +475,9 @@ final class AppModel: ObservableObject {
             if conversation.provider == "api" { params["api_workspace_tools"] = .bool(apiWorkspaceToolsAllowed(conversation)) }
         }
         if let pendingSkillTask = preparedSkillTasks[id] { params["skill_task"] = pendingSkillTask.selection }
+        if validProjectGrant(conversation) == nil {
+            attachPersonalRoute(for: conversation, to: &params, preview: true)
+        }
         if context.fullAccess, let grant = agentGrants[conversation.id] {
             params["access_token"] = .string(grant.token)
             params["workspace_tools_version"] = .number(1)

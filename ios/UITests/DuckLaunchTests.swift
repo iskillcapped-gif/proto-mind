@@ -47,6 +47,33 @@ import UIKit
     }
     #endif
 
+    func testAnticsMenuAndWake() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--duck-preview", "-AppleLanguages", "(ru)", "-AppleLocale", "ru_UA"]
+        app.launch()
+        defer { app.terminate() }
+        let pet = app.buttons["duck.pet"]
+        XCTAssertTrue(pet.waitForExistence(timeout: 12))
+        app.buttons["Спать"].tap()
+        XCTAssertTrue(app.buttons["Разбудить"].waitForExistence(timeout: 4))
+        app.buttons["duck.options"].tap()
+        let actions = app.descendants(matching: .any)["Утиные дела"]
+        XCTAssertTrue(actions.waitForExistence(timeout: 4))
+        actions.tap()
+        let shrimp = app.descendants(matching: .any)["Поймать креветку"]
+        XCTAssertTrue(shrimp.waitForExistence(timeout: 4))
+        shrimp.tap()
+        let preview = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Поймать креветку"), object: pet)
+        XCTAssertEqual(XCTWaiter.wait(for: [preview], timeout: 4), .completed)
+        XCTAssertTrue(app.buttons["Спать"].exists)
+        let sample = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        sample.name = "Duck antics"
+        sample.lifetime = .keepAlways
+        add(sample)
+        pet.tap()
+        XCTAssertTrue(app.buttons["Спать"].exists)
+    }
+
     func testTouchAndNightSequence() throws {
         let app = XCUIApplication()
         app.launchArguments = ["--duck-preview", "-AppleLanguages", "(ru)", "-AppleLocale", "ru_UA"]

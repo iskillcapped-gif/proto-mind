@@ -711,7 +711,6 @@ final class DesktopCoreDragView: NSView {
     private var startPoint = NSPoint.zero
     private var startFrame = NSRect.zero
     private var dragged = false
-    override func hitTest(_ point: NSPoint) -> NSView? { bounds.contains(point) ? self : nil }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
     override func mouseDown(with event: NSEvent) {
@@ -733,10 +732,13 @@ final class DesktopCoreDragView: NSView {
     override func mouseUp(with event: NSEvent) {
         desktop?.endCoreInteraction()
         if dragged { desktop?.coreMoved() }
-        else {
-            if let duck = desktop?.character, duck.onDesktop { duck.pat() }
-            desktop?.toggleWorkspace()
-        }
+        else { pressCore() }
+    }
+    // VoiceOver and a mouse click must both wake the desktop character.
+    // Keep the usual pin/unpin behavior and never pet the Duck on drag.
+    private func pressCore() {
+        if let duck = desktop?.character, duck.onDesktop { duck.pat() }
+        desktop?.toggleWorkspace()
     }
     override func rightMouseDown(with event: NSEvent) {
         desktop?.beginCoreInteraction()
@@ -755,6 +757,17 @@ final class DesktopCoreDragView: NSView {
                     let option = NSMenuItem(title: title, action: selector, keyEquivalent: "")
                     option.target = self; menu.addItem(option)
                 }
+                let activities = NSMenuItem(title: L10n.pick("Утиные дела", "Duck antics"), action: nil, keyEquivalent: "")
+                let choices = NSMenu()
+                for action in DuckGesture.allCases {
+                    let item = NSMenuItem(title: action.title(russian: L10n.language.rawValue == "ru"),
+                                          action: #selector(duckPlay(_:)), keyEquivalent: "")
+                    item.representedObject = action.rawValue
+                    item.target = self
+                    choices.addItem(item)
+                }
+                activities.submenu = choices
+                menu.addItem(activities)
             }
         }
         let voice = NSMenuItem(title: L10n.text("Голос Proto-Mind"), action: #selector(openVoice), keyEquivalent: "")
@@ -773,6 +786,10 @@ final class DesktopCoreDragView: NSView {
     }
     @objc private func duckHome() { desktop?.showHomeWithDuck() }
     @objc private func duckNap() { desktop?.character?.toggleNap() }
+    @objc private func duckPlay(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String, let trick = DuckGesture(rawValue: name) else { return }
+        desktop?.character?.play(trick)
+    }
     @objc private func duckNight() { desktop?.character?.feedback(.night) }
     @objc private func restoreWorkspace() { desktop?.restoreWindow() }
     @objc private func openVoice() { desktop?.openVoice() }
@@ -785,7 +802,7 @@ final class DesktopCoreDragView: NSView {
         return desktop?.voiceFolded == true ? L10n.text("Голос Proto-Mind") : L10n.text("Ядро Proto-Mind")
     }
     override func accessibilityHelp() -> String? { L10n.text("Наведите курсор, чтобы заглянуть в чат и боковую панель. Нажмите, чтобы оставить открытыми, ещё раз — свернуть. Перетащите в удобное место.") }
-    override func accessibilityPerformPress() -> Bool { toggleWorkspace(); return true }
+    override func accessibilityPerformPress() -> Bool { pressCore(); return true }
     override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
         [NSAccessibilityCustomAction(name: L10n.text("Голос Proto-Mind"), handler: { [weak self] in
             guard let desktop = self?.desktop else { return false }; desktop.openVoice(); return true

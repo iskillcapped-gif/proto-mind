@@ -3,12 +3,20 @@
 Native iOS and iPadOS 17+ companion to **Proto-Mind for macOS or Windows**.
 The paired computer owns the conversations and runs the tasks.
 
-## PM Remote 0.3.2 · Duck
+## PM Remote 0.3.3 · Duck
 
 Open **Duck** in the top bar for a full-screen local preview. Drag your finger,
 tap the character, or try **One more project**. Duck starts silent. For a live
 companion, use desktop 0.90.0 or later and complete the pairing steps below.
 
+- Open **Duck options → Duck antics** to preview six silent gestures. When idle,
+  Duck gets curious after two minutes, dozes after five and sleeps after ten.
+  From midnight to 5 AM the idle clock runs twice as fast. Use desktop 0.90.3
+  or later for synchronized gestures.
+- Scrolling an expanded reply, typing, touching Duck and using a trackpad in
+  the Duck view count as local activity. A sleeping computer companion won't
+  interrupt reading. Manual sleep can be ended by tapping Duck or **Wake**.
+  PM Remote does not track scrolls in other apps or send them upstream.
 - Enable **Duck** beside the paired device on the computer. iPad opens Duck on
   first connection by default. The menu lets you change this behavior, choose
   which side of the display the tablet is on, keep the screen awake while this

@@ -171,6 +171,8 @@ def prepare_local_instructions(
     claude_workspace_tools: bool = False,
     control: bool = False,
     api_tools: bool = False,
+    personal_recall: bool = False,
+    shared_voice: str = "",
 ) -> PreparedLocalInstructions:
     """Build the production local instruction text for one supported provider."""
     if provider not in {"codex", "ollama", "api", "claude", "acp"}:
@@ -178,7 +180,11 @@ def prepare_local_instructions(
     memory = list(retrieved_memory)
     hints = list(correction_hints)
     reasoner = OllamaReasoner(ProtoMindConfig())
-    turn = reasoner._build_turn_context(observer_state, memory, hints)
+    turn = reasoner._build_turn_context(
+        observer_state, memory, hints, personal_recall=personal_recall and provider in {"api", "ollama"}
+    )
+    if shared_voice and provider in {"api", "ollama"}:
+        turn = shared_voice + "\n" + turn
     legacy = reasoner.STATIC_PROMPT + turn
     if provider == "codex":
         legacy = legacy_subscription_instructions(legacy)

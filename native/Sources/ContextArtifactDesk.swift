@@ -236,6 +236,24 @@ struct NativeContextPreview: Equatable {
 
     init(_ value: JSONValue) throws {
         let claude = value["manifest"]["provider"].text == "claude"
+        if !value["shared_persona"].isNull {
+            guard case .array(let pairs) = value["personal_handoff"], pairs.count <= 3,
+                  value["shared_persona"]["handoff_count"].integer == pairs.count,
+                  value["shared_persona"]["name"].text.count <= 36,
+                  value["shared_persona"]["address"].text.count <= 36,
+                  pairs.allSatisfy({ !$0["user"].text.isEmpty && !$0["assistant"].text.isEmpty }),
+                  pairs.reduce(0, { $0 + $1["user"].text.unicodeScalars.count + $1["assistant"].text.unicodeScalars.count }) <= 3800,
+                  !value["manifest"]["operator"].flag, value["manifest"]["workspace"].isNull else {
+                throw NativeError.message(L10n.pick("Не удалось проверить личный контекст.", "Personal context could not be verified."))
+            }
+        }
+        if !value["personal_recall"].isNull {
+            guard case .array(let cards) = value["personal_recall"], (1...5).contains(cards.count),
+                  cards.allSatisfy({ (1...420).contains($0["note"].text.unicodeScalars.count) && $0["day"].text.count == 10 }),
+                  cards.reduce(0, { $0 + $1["note"].text.unicodeScalars.count }) <= 1300 else {
+                throw NativeError.message(L10n.pick("Не удалось проверить личные заметки.", "Could not verify personal notes."))
+            }
+        }
         guard value["schema"].text == "proto_mind.native_context_preview.v1",
               value["read_only"] == .bool(true), value["no_execution"] == .bool(true),
               value["manifest"]["schema"].text == "proto_mind.native_context_manifest.v1",
@@ -434,6 +452,43 @@ struct ContextDeskView: View {
                             Text(L10n.format("Текст запроса: \(manifest["input"]["characters"].integer) символов. История: \(manifest["history"]["messages"].integer) сообщений, \(manifest["history"]["characters"].integer) символов."))
                             Text(L10n.format("Модель: \(manifest["requested_model"].text.isEmpty ? L10n.text("по умолчанию аккаунта/провайдера") : manifest["requested_model"].text). Это выбранные настройки, не подтверждение доступности модели."))
                                 .font(.caption).foregroundStyle(.secondary)
+                        }
+                        let personal = preview.value["personal_recall"].items
+                        let character = preview.value["shared_persona"]
+                        if !character.isNull {
+                            DeskSection(L10n.pick("Единая личность","Shared identity"), icon: "person.wave.2") {
+                                Text(verbatim: [character["name"].text, SharedPersonality.heading(character)]
+                                    .filter { !$0.isEmpty }.joined(separator:" · ")).fontWeight(.medium)
+                                let pairs = preview.value["personal_handoff"].items
+                                if !pairs.isEmpty {
+                                    DisclosureGroup(L10n.pick("После смены модели · пар реплик: \(pairs.count)",
+                                                             "After a model change · \(pairs.count) exchanges")) {
+                                        ForEach(Array(pairs.enumerated()),id:\.offset) { _,pair in
+                                            VStack(alignment:.leading,spacing:6) {
+                                                Text(L10n.pick("Вы","You")).font(.caption).foregroundStyle(.secondary)
+                                                Text(verbatim:pair["user"].text)
+                                                Text(L10n.pick("Помощник","Assistant")).font(.caption).foregroundStyle(.secondary)
+                                                Text(verbatim:pair["assistant"].text)
+                                            }.frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,6).textSelection(.enabled)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if !personal.isEmpty {
+                            DeskSection(L10n.pick("Личная память", "Personal memory"), icon: "books.vertical") {
+                                DisclosureGroup(L10n.pick("Воспоминания · \(personal.count)", "Memories · \(personal.count)")) {
+                                    ForEach(Array(personal.enumerated()), id: \.offset) { _, item in
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text(verbatim: item["day"].text).font(.caption).foregroundStyle(.secondary)
+                                            Text(verbatim: item["note"].text).font(.callout).textSelection(.enabled)
+                                        }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
+                                    }
+                                }
+                                Text(L10n.pick("Перед отправкой ПМ ещё раз проверит заметки и доступ чата.",
+                                               "PM checks notes and chat permissions again before sending."))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
                         }
                         if manifest["provider"].text == "codex" {
                             let thread = manifest["provider_thread"]

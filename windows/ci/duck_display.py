@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 
 from PySide6.QtCore import QCoreApplication, QEvent, QEventLoop, Qt
 from PySide6.QtGui import QFontInfo, QTextLayout
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from windows import language
@@ -107,6 +108,23 @@ def run(out):
             flush=True,
         )
 
+    def open_eyes(view):
+        # Verify the rendered pupils, not just a native mood or timer flag.
+        result = []
+        view.surface.page.runJavaScript(
+            """(()=>{const a=document.querySelector('canvas'),w=a.width,h=a.height,
+            px=a.getContext('2d').getImageData(0,0,w,h).data;
+            let n=0;for(let y=Math.floor(.28*h);y<.57*h;y++)for(let x=Math.floor(.23*w);x<.77*w;x++){
+              const i=(y*w+x)*4;
+              if(px[i+3]>245&&px[i]<65&&px[i+1]<95&&px[i+2]<160)n++;
+            }return n/(w*h)>.006})()""",
+            0,
+            result.append,
+        )
+        wait(lambda: result)
+        assert isinstance(result[0], bool)
+        return result[0]
+
     with TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         profile = Profile(Path(tmp).resolve() / "Desktop")
         profile.prepare()
@@ -124,11 +142,38 @@ def run(out):
             if windows:
                 russian(panel.styles.font(), panel.styles.currentText())
                 russian(panel.rest.font(), panel.rest.text())
+                russian(panel.antics.font(), panel.antics.text())
+            # A still pose lets the test inspect the new scene regardless of
+            # the runner's frame rate. Only this disposable profile is used.
+            actions = panel.antics.menu().actions()
+            assert len(actions) == 6
+            panel.set_reduced(True)
+            actions[3].trigger()
+            wait(lambda: panel.preview.last.get("gesture") == "shrimp")
+            for _ in range(12):
+                advance()
+            picture(panel.preview, "duck-shrimp")
+            panel.set_reduced(False)
+            host.duck.action("idle", False)
             sheet.accept()
             advance()
             host.toggle_cube()
             picture(host.cube.picture, "duck-compact")
             assert host.cube.grab().save(str(out / "duck-desktop.png"))
+            cube = host.cube
+            pic = cube.picture
+            host.duck.action("sleeping", False)
+            wait(lambda: pic.parked and not pic.writing)
+            assert "разбудить" in cube.toolTip()
+            assert not open_eyes(pic)
+            picture(pic, "duck-sleep")
+            pinned = cube.pinned
+            QTest.mouseClick(cube, Qt.LeftButton, Qt.NoModifier, cube.area.center())
+            wait(lambda: not pic.parked and cube.pinned != pinned)
+            wait(lambda: open_eyes(pic))
+            assert "разбудить" not in cube.toolTip()
+            picture(pic, "duck-wake")
+            print("Duck woke on first click and toggled the workspace", flush=True)
             host.duck.project(3)
             wait(lambda: host.duck.message and host.duck.message.isVisible())
             assert host.duck.message.testAttribute(Qt.WA_TransparentForMouseEvents)

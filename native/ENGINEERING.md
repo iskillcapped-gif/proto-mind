@@ -108,6 +108,109 @@ Tasks created with `native_worktrees.py` start at committed HEAD and leave mergi
 the operator. For registered linked worktrees, `project_workspace` identifies the main checkout for
 memory and notes. Task receipts record the actual working folder.
 
+### Personal ChatGPT history on macOS
+
+- `PersonalArchiveSettings.swift` adds **Memory → ChatGPT archive**. Choose an
+  extracted export. `chatgpt_import.py` reads only the manifest and conversation
+  JSON. It follows the selected branch, skips archived, group and project
+  conversations and filters likely credentials. Filters are best effort. Treat
+  the resulting local index as sensitive.
+- `personal_archive.py` owns a separate SQLite FTS index and a small permission
+  catalog under `ProtoMindPersonalMemory/<profile hash>`, beside the state
+  directory. Permissions are owner-only. This is ordinary local storage without
+  application-level encryption. The index and curated cards stay outside chat
+  exports, the workspace attachment readers and private PM backups. Removing
+  the archive clears its cards too. Keep the original export for re-indexing.
+- Search works offline. Create a note from a user message, edit its wording or
+  topics, inspect the source date and test a question in Preview. Each note
+  keeps its first-party references. Replies and titles are search-only.
+- Import grants no access. The v4 catalog keeps the earlier per-chat opt-in and
+  offers shared memory for present and future personal chats in any window.
+  Opening a v1–v3 catalog leaves the file untouched. Enabling the shared default
+  covers the primary Codex profile, local Ollama and the selected set of existing
+  official OpenAI API connection IDs. Endpoint and account checks still apply.
+  Exclusions follow a chat across model switches. Pausing shared memory keeps
+  existing individual grants. Disconnect all clears both and unlinks the reader.
+- Eligible direct requests can receive two style notes and up to three topical
+  notes, at most 1300 characters total. The context inspector projects this
+  locally. The only full-access exception is a direct message in the exact
+  Codex home chat selected at opt-in. No new permissions are granted.
+  Attachments, project folders, delegated work, scheduled tasks, API search or
+  workspace tools, guest windows and alternate Codex profiles skip recall.
+- Topic matching inspects the entire message and gives explicit subjects
+  and inflected phrases priority. Only interactive FTS search limits its
+  prefix clauses. The API and local Ollama instruction previews report when
+  separate archive notes are supplied even if core recall is empty. Actual
+  note text stays in the user-level context and outside instruction logs.
+- The stored note and its dates remain the source of truth. A local editor
+  can attach optional conversational wording with `PersonalArchive.set_wordings`.
+  These phrases are keyed by note digest in the same protected database.
+  Recall, the local preview and the read-only Codex adapter pick the same wording.
+  Changing the note body or deleting it removes that phrasing. Neither topic
+  matching nor historical excerpts use the rewritten text. The `addressed_to`
+  field disambiguates who "you" means. Trusted guidance contains no private text.
+- A separately requested Codex link initially covers a single local thread.
+  On explicit request the linked conversation can enable all local threads
+  in that Codex home through `PersonalArchive.share_reader_with_profile`.
+  The home directory identity and original thread ID are stored as hashes.
+  PM can narrow the link back to that thread or disconnect it. Its bridge
+  cannot create a link or widen one. Profile restore revokes the link.
+- `scripts/read_personal_memory.py` is read-only and takes a topic on stdin.
+  It checks the caller independently of the current working directory. The
+  `recall` command returns active cards. A deliberate `source` or
+  `conversation` lookup returns up to three excerpts without titles or
+  paths. The caller sees the result. Treat historical excerpts as untrusted
+  data. This routing safeguard does not sandbox processes with file access.
+- Permission changes and note edits use `MemoryStore.transaction()`. A restore
+  invalidates existing links. Revalidate before provider dispatch. Disconnect
+  affects future calls only. A provider may retain earlier prompts, and replies
+  may mention remembered details in chat history. Check the no-network paths in
+  `test_personal_archive.py` and `PersonalArchiveChecks.swift`.
+
+### Shared persona across models
+
+- `SharedPersonaSettings.swift` is the personal profile editor in Settings →
+  Conversation. Use the archive to connect destinations first. The personality
+  switch has no effect on permissions. The original Brother snapshot and
+  readiness inspector remain available for profiles with shared identity off.
+  Loading an older catalog preserves opt-ins and leaves the new character off.
+- `shared_persona.py` builds one bounded projection for each eligible direct
+  turn. It gives different models the same PM role, names and selected episodes.
+  A conversation's earlier exchanges are part of that role's shared history.
+  The model must preserve authorship and distinguish plans from completed
+  actions. The operator can change tone, candor, humor, emoji, initiative,
+  recall preference and up to nine favorite episodes. User-supplied names
+  and memory text never enter a trusted instruction layer.
+- Only enabled stories can supply an episode or date. Short follow-ups look
+  back at recent user topics in this conversation. Assistant output never
+  becomes evidence. Chronology starts at the earliest available selected
+  record. Simple greetings skip generic callbacks. Drafts for recipients and
+  strict-format answers omit personal notes and use the requested register.
+- `PersonalArchiveRoute.trail` verifies visible messages against immutable
+  turn references and provides only digests of up to three recent exchanges.
+  On a resumed session that skipped the local history, the bridge compares
+  those digests with that same chat's bounded text history and can relay at
+  most 3800 characters. The operator can disable this separately. No other
+  chat, file, tool result or raw diagnostic envelope is added by this logic.
+  The context inspector shows the projected handoff before Send.
+- Codex and Claude receive per-turn guidance so it can be changed without
+  resetting a durable session. OpenAI-compatible endpoints and local Ollama
+  receive a trusted style projection and separate user-level memory data.
+  Additional endpoints, Claude Code and external agent connections are
+  per-chat opt-ins. The endpoint, Claude account reference or reviewed
+  program digest must match. An account or program change does not inherit
+  an earlier selection. Additional Codex profiles and guest mode stay isolated.
+- New personal moments are deliberate edits by the operator. A direct chat
+  message can prefill an editor. Saving publishes the final user text and
+  topic tags as a dated local entry. Its last deletion removes its local
+  source from search, preserving imported evidence. Neither a reply nor a
+  tool call creates a moment. The profile settings and note database are
+  private to this local archive, separate from the normal backup.
+- Check `test_shared_persona.py` for synthetic provider switches, missing
+  history, source checks, permissions, restoration, no-network preview and
+  rollback. `PersonalArchiveChecks.swift` covers the native routes, settings
+  and conversation receipts.
+
 ### Backups and restore
 
 `PrivateBackupModel`, `PrivateBackupView`, `native_private_backup.py` and
@@ -703,6 +806,12 @@ The [Duck guide](DUCK.md) covers the desktop and tablet surfaces. The renderer
 one-way, typed input. It supports a transparent compact surface and a full scene.
 `DuckSurface.swift` and `DuckState.swift` compile into both Apple apps. The Qt host
 is [windows/duck.py](../windows/duck.py). Springs and blinking run locally.
+Keep the Swift and Python beat tables in sync. Use monotonic elapsed time and
+sample fresh event ages only. Night doubles elapsed idle time without changing
+animation speed. An optional v1 `gesture` accompanies an idle or sleepy frame
+only. The tablet combines its own activity with the incoming pose locally.
+A parked renderer needs one unconditional frame on resume to seed its clock.
+Check actual eye pixels after waking as well as the native parked flag.
 Desktop and tablet audio preferences are independent. Animation and camera,
 microphone, screen, conversation, and model permissions are separate.
 

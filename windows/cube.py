@@ -144,6 +144,7 @@ class Cube(QWidget):
                 self.duck_badges.hide()
         self.setAccessibleName(t("Proto-Mind Duck", "Уточка Proto-Mind") if guest.on_desktop else
                                t("Proto-Mind cube","Куб Proto-Mind"))
+        self.describe_core()
         self.update()
 
     def duck_fallback(self):
@@ -166,6 +167,7 @@ class Cube(QWidget):
             return
         action(menu, "chat", t("Home chat","Главный чат"), self.host.open_home)
         action(menu, "pin", t("Wake Duck","Разбудить") if guest.resting else t("Let Duck sleep","Уложить спать"), guest.nap)
+        menu.addMenu(guest.gesture_menu(menu))
         action(menu, "schedule", t("One more project · 03:00","Ещё один проект · 03:00"), lambda:guest.action("night"))
 
     def menu(self, position):
@@ -307,6 +309,10 @@ class Cube(QWidget):
         if self.folded:
             status = self.folded.title.text() or t("Voice conversation", "Голосовой разговор")
             self.setToolTip(status + "\n" + action)
+        elif self.host.duck.on_desktop:
+            if self.host.duck.resting:
+                action = t("Click to wake Duck", "Нажмите, чтобы разбудить Уточку")
+            self.setToolTip(action + "\n" + t("Right-click for Duck antics", "Правая кнопка мыши — «Утиные дела»"))
         else:
             self.setToolTip(action + "\n" + t("Drag to move the cube", "Потяните, чтобы переместить куб"))
 

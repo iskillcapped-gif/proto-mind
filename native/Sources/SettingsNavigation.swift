@@ -25,7 +25,7 @@ enum SettingsDestination: Hashable, Identifiable {
         case .page(.appearance): return "оформление appearance цвет оттенок тема палитра аватар color colour hue theme avatar язык language english русский английский панели transparency прозрачность панель окна windows куб cube уведомления notifications"
         case .page(.keyboard): return "клавиши сочетания keyboard shortcuts горячие хоткеи hotkeys"
         case .page(.learning): return "память учиться автоматически опыт обучение выводы знания навыки оценка заметки memory learning skills feedback review automatic remember experience"
-        case .page(.persona): return "общение характер персона personality persona brother стиль память memory project skills навыки заметки контекст context"
+        case .page(.persona): return "общение личность имя помощник обращение юмор инициатива тон возражения эмодзи воспоминание история характер персона personality persona shared identity humor tone name brother стиль память memory project skills навыки заметки контекст context"
         case .page(.services): return "подключения connections сервисы services integrations интеграции"
         case .page(.data): return "данные и копии диалоги экспорт архив резерв восстановление data storage conversations backups restore export folder папка профиль удалить аккаунт сброс очистить кэш журнал шифрование гость гостевое загрузки privacy delete remove accounts profile reset clean cache logs encrypt decrypt guest downloads"
         case .page(.advanced): return "дополнительно доступ настройки full access permissions mac control управление компьютером сессия sessions codex advanced build about version приложение версия обновить обновления релиз updates check release python"
