@@ -109,6 +109,10 @@ class VoicePanel(QDialog):
         self.orb = Orb()
         self.orb.setMinimumHeight(105)
         self.main.addWidget(self.orb, 1)
+        self.duck_picture = None
+        if hasattr(host, "duck"):
+            host.duck.changed.connect(self.sync_character)
+            self.sync_character()
         self.screen_card = None
         if not self.local and not self.store.get("voice.audioOnly", False):
             self.screen_card = ScreenCard(self)
@@ -217,6 +221,21 @@ class VoicePanel(QDialog):
         p.setPen(QPen(QColor("#323b48"), 1))
         p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 21, 21)
         p.end()
+
+    def sync_character(self):
+        # Retain the voice meter even when the visible performer is Duck.
+        show = self.host.duck.on_desktop and not self.host.cube.enabled_mode
+        if show and self.duck_picture is None:
+            from windows.duck import DuckPicture
+            self.duck_picture = DuckPicture(self.host.duck, parent=self)
+            self.duck_picture.setMinimumHeight(105)
+            self.duck_picture.setAttribute(Qt.WA_TransparentForMouseEvents)
+            self.duck_picture.broken.connect(self.sync_character)
+            self.main.insertWidget(self.main.indexOf(self.orb) + 1, self.duck_picture, 1)
+        if self.duck_picture is not None:
+            show = show and not self.duck_picture.dead
+            self.duck_picture.setVisible(show)
+        self.orb.setVisible(not show)
 
     def tick(self):
         elapsed = int(time.monotonic() - self.started)
@@ -487,6 +506,8 @@ class Voices:
         self.settings(parent if parent.isVisible() else self, "voice")
 
     def voice_for(self, key, parent):
+        if hasattr(self, "duck") and self.duck.present:
+            self.duck.action("idle", False)
         if self.voice and self.voice_active():
             self.voice.restore()
             return
@@ -554,6 +575,9 @@ class Voices:
         self.reader.failed.connect(self.toast)
         if not self.reader.synth:
             return self.configure_voice(parent)
+        if hasattr(self, "duck"):
+            self.duck.silence()
+            self.reader.synth.sayingWord.connect(self.duck.reading_word)
         try:
             self.reader.say(spoken_markdown(value)[:12000])
         except ValueError as exc:

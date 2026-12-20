@@ -571,6 +571,52 @@ class ClaudeTests(unittest.TestCase):
         binding = json.loads((self.state / 'claude_sessions' / (params['conversation_id'] + '.json')).read_text())['binding']
         self.assertEqual(binding['contract'], claude_session_contract(full_access=False, workspace_tools=False))
 
+    def test_duck_keeps_scoped_memory_but_grants_no_powers_across_three_routes(self):
+        from proto_mind.tests.test_native_api import APIFixture
+        root = self.root / "duck"
+        backend = NativeBackend(root, self.state, subscription_factory=FakeSubscription)
+        self.addCleanup(backend.close)
+        server = APIFixture([
+            {"type": "response.output_text.delta", "delta": "Synthetic API turn"},
+            {"type": "response.completed", "response": {"status": "completed"}},
+        ])
+        self.addCleanup(server.close)
+        session = str(uuid4())
+        params = dict(conversation_id=session, text="What do you remember about the Pinewheel scarf?", cloud_consent=True,
+                      duck_companion=True, history=[])
+        note = "The Pinewheel scarf is turquoise."
+        command = "/memory remember " + note
+        data = root / "proto_mind/data"
+        with patch.object(ProtoMindConfig, "from_env", return_value=ProtoMindConfig(data_dir=data)):
+            backend.process(dict(conversation_id=session, provider="mock", text=command,
+                                 confirmed_text=command), lambda _: None, "note")
+            stored = (data / "persistent_memory.json").read_bytes()
+            first = backend.process(dict(params, provider="codex", model=""), lambda _: None, "first")
+            adapter_input = [str(backend.subscription.calls[-1])]
+            params["history"] = [{"role":"user","content":params["text"]},
+                                 {"role":"assistant","content":first["cognitive_turn"]["response"]}]
+            second = backend.process(dict(params, provider="claude", model="sonnet"), lambda _: None, "second")
+            observed = json.loads((self.state / "claude-profile/sdk-observed.json").read_text())
+            adapter_input.append(json.dumps(observed,ensure_ascii=False))
+            self.assertFalse(observed.get("workspace_tools"))
+            params["history"].extend([{"role":"user","content":params["text"]},
+                                      {"role":"assistant","content":second["cognitive_turn"]["response"]}])
+            api = dict(endpoint=server.endpoint, key="fixture-only", format="responses")
+            backend.process(dict(params,provider="api",model="gpt-4o",api_connection=api),lambda _:None,"third")
+            adapter_input.append(json.dumps(server.calls[-1][2], ensure_ascii=False))
+            self.assertNotIn("tools",server.calls[-1][2])
+            for index,prompt in enumerate(adapter_input):
+                self.assertIn("visual companion is Duck",prompt,str(index))
+                self.assertIn("turquoise",prompt,str(index))
+            self.assertEqual(stored,(data / "persistent_memory.json").read_bytes())
+            backend.process(dict(params,duck_companion=False,provider="api",model="gpt-4o",
+                                 api_connection=api),lambda _:None,"no-duck")
+            self.assertNotIn("visual companion is Duck",json.dumps(server.calls[-1][2]))
+            with self.assertRaises(ValueError):
+                backend.process(dict(params,provider="api",model="gpt-4o",api_connection=api,
+                                     cloud_consent=False),lambda _:None,"refuse")
+            self.assertEqual(len(server.calls),2)
+
     def test_bridge_history_receipts_recall_and_access_are_claude_bound(self):
         root = self.root / 'project'
         backend = NativeBackend(root, self.state, subscription_factory=FakeSubscription)

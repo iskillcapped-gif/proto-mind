@@ -37,6 +37,17 @@ jobs:
       - name: Install verified desktop wheels
         run: |
           python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r windows/packaging/ui.txt
+      - name: Check the desktop character and text on Windows
+        env:
+          QT_QPA_PLATFORM: windows
+        run: python -X faulthandler -u -m windows.ci.duck_display "$env:RUNNER_TEMP\screens"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: duck-rendering-check
+          path: ${{ runner.temp }}/screens/duck*.png
+          if-no-files-found: ignore
+          retention-days: 1
       - name: Check offline Live media on Windows
         run: python -I -B scripts/test_live_peer.py -v
       - name: Test the portable core
@@ -44,6 +55,8 @@ jobs:
           PM_LIVE_PEER_CHECK: '1'
           PM_COLORS_GALLERY: ${{ runner.temp }}/screens
         run: |
+          python -X faulthandler -u -m unittest -v proto_mind.tests.test_native_studio
+          if ($LASTEXITCODE -ne 0) { throw 'Media Studio checks failed' }
           python -X faulthandler -u -m unittest discover -v -s windows/tests
           if ($LASTEXITCODE -ne 0) {
             Write-Host "Test runner exited with $LASTEXITCODE"

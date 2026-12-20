@@ -115,10 +115,63 @@ class Cube(QWidget):
         self.ticker = QTimer(self, interval=55)
         self.ticker.timeout.connect(self.watch)
         self.area = QRect(35, 0, 76, 76)
+        self.picture = None
+        self.duck_badges = None
+        self.picture_failed = False
+        self.host.duck.changed.connect(self.sync_character)
+        self.sync_character()
+
+    def sync_character(self):
+        guest = self.host.duck
+        if guest.on_desktop and not self.picture and not self.picture_failed and self.isVisible():
+            try:
+                from windows.duck import DuckBadges, DuckPicture
+                self.picture = DuckPicture(guest, compact=True, parent=self)
+                self.picture.broken.connect(self.duck_fallback)
+                self.duck_badges = DuckBadges(self)
+            except (OSError, RuntimeError, ImportError, ValueError):
+                self.duck_fallback()
+        if self.picture:
+            if guest.on_desktop and not self.picture_failed:
+                self.picture.setGeometry(self.area)
+                self.picture.lower()
+                self.picture.show()
+                self.duck_badges.show()
+                self.duck_badges.raise_()
+                self.stop_video.raise_()
+            else:
+                self.picture.hide()
+                self.duck_badges.hide()
+        self.setAccessibleName(t("Proto-Mind Duck", "Уточка Proto-Mind") if guest.on_desktop else
+                               t("Proto-Mind cube","Куб Proto-Mind"))
+        self.update()
+
+    def duck_fallback(self):
+        self.picture_failed = True
+        if self.picture:
+            self.picture.hide()
+        if self.duck_badges:
+            self.duck_badges.hide()
+        self.update()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.sync_character()
+
+    def character_menu(self, menu):
+        guest = self.host.duck
+        action(menu, "orbit", t("Use cube", "Вернуть куб") if guest.style == "duck" else t("Use Duck","Позвать Уточку"),
+               lambda: guest.set_style("cube" if guest.style=="duck" else "duck"))
+        if not guest.present:
+            return
+        action(menu, "chat", t("Home chat","Главный чат"), self.host.open_home)
+        action(menu, "pin", t("Wake Duck","Разбудить") if guest.resting else t("Let Duck sleep","Уложить спать"), guest.nap)
+        action(menu, "schedule", t("One more project · 03:00","Ещё один проект · 03:00"), lambda:guest.action("night"))
 
     def menu(self, position):
         self.tips.track_cube(self, None)
         m = QMenu(self)
+        self.character_menu(m)
         if self.host.update_release:
             label = t("Update", "Обновить") + " · " + self.host.update_release.version
             action(m, "download", label, self.update_app, color=MINT)
@@ -201,6 +254,9 @@ class Cube(QWidget):
         self.stop_video.setVisible(bool(screen and screen.sharing))
         # In classic mode there are no side buttons to the left of the voice orb.
         self.area.moveLeft(18 if self.folded and not self.enabled_mode else 35)
+        if self.picture:
+            self.picture.setGeometry(self.area)
+            if self.duck_badges: self.duck_badges.update()
         for i, ctl in enumerate(self.controls):
             ctl.setVisible(self.enabled_mode and self.hovered and (i < 2 or not self.folded))
         for ctl in self.call_controls:
@@ -254,7 +310,13 @@ class Cube(QWidget):
         else:
             self.setToolTip(action + "\n" + t("Drag to move the cube", "Потяните, чтобы переместить куб"))
 
+    def moveEvent(self, event):
+        super().moveEvent(event)
+        if hasattr(self,"host"):
+            self.host.duck.position_bubble()
+
     def hideEvent(self, event):
+        self.host.duck.clear_bubble()
         self.tips.track_cube(self, None)
         super().hideEvent(event)
 
@@ -337,16 +399,31 @@ class Cube(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
         rect = QRectF(self.area).adjusted(5, 5, -5, -5)
-        if self.folded:
+        if self.picture and self.picture.isVisible() and not self.picture_failed:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(10, 20, 30, 1))
+            p.drawEllipse(rect)
+            self.duck_badges.update()
+            p.end()
+            return
+        if self.folded or self.host.duck.style == "sphere":
             p.setPen(Qt.NoPen)
             p.setBrush(QColor("#0b1323"))
             p.drawEllipse(rect)
-            orb = self.folded.orb
+            panel = self.folded or getattr(self.host, "voice", None)
             tick = time.monotonic()
-            level = orb.level * max(0, 1 - max(tick - orb.stamp - 0.075, 0) * 5)
-            draw(p, QRectF(self.area), self.folded.phase, tick % 24000, level)
+            if panel and self.host.voice_active():
+                orb = panel.orb
+                level = orb.level * max(0, 1 - max(tick - orb.stamp - 0.075, 0) * 5)
+                draw(p, QRectF(self.area), panel.phase, tick % 24000, level)
+            else:
+                draw(p, QRectF(self.area), "connecting", tick % 24000, 0)
         else:
             p.drawImage(rect, appearance.artwork("cube", appearance.CURRENT))
+        self.paint_badges(p)
+        p.end()
+
+    def paint_badges(self, p):
         if self.active_tasks or (self.voice_busy and not self.folded):
             p.setPen(QPen(QColor(appearance.accent()), 2.2, Qt.SolidLine, Qt.RoundCap))
             p.drawArc(
@@ -368,7 +445,6 @@ class Cube(QWidget):
             font.setPixelSize(11)
             p.setFont(font)
             p.drawText(bubble, Qt.AlignCenter, str(count) if count < 10 else "9+")
-        p.end()
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton and self.area.contains(e.position().toPoint()):
@@ -391,4 +467,6 @@ class Cube(QWidget):
                 self.move(fit_rect(None, self.geometry()).topLeft())
                 self.host.store.set("cube_pos", list(self.geometry().getRect()))
             else:
+                if self.host.duck.on_desktop and not self.folded:
+                    self.host.duck.pat()
                 self.pin()

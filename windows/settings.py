@@ -52,6 +52,7 @@ class Settings(Sheet):
                 lambda: Connections(host, self.initial_model, self.choose_model),
             ),
             ("voice", "audio", t("Voice", "Голос"), self.voice),
+            ("studio", "video", t("Media Studio", "Медиастудия"), self.media_studio),
             ("windows", "cube", t("Appearance", "Оформление"), self.windows),
             ("memory", "memory", t("Memory", "Память"), self.memory),
             ("services", "link", t("Connections", "Подключения"), lambda: Services(host)),
@@ -199,6 +200,20 @@ class Settings(Sheet):
         l.addStretch()
         return w
 
+    def media_studio(self):
+        w, layout = self.base()
+        self.section(layout, t("Media Studio", "Медиастудия"),
+                     t("Choose defaults for video, music, speech and effects. Open Studio from + in any chat.",
+                       "Выбери модели для видео, музыки, озвучки и эффектов. Студия доступна в меню + в каждом чате."))
+        layout.addWidget(text("Google Gemini   ·   ElevenLabs   ·   Runway   ·   Suno", 14, SOFT, wrap=True))
+        layout.addWidget(button("link", t("Media services", "Сервисы студии"),
+                         lambda: self.host.studio.open(self, self.chat_key, page="accounts"),
+                         label=t(" Connections and models", " Сервисы и модели"), style="tag", color=MINT))
+        layout.addWidget(text(t("You can edit local files without any accounts.",
+                                "Для монтажа локальных файлов аккаунты не нужны."), 13, SOFT, wrap=True))
+        layout.addStretch()
+        return w
+
     def voice(self):
         from windows.voice_preferences import VoicePreferences
 
@@ -206,7 +221,11 @@ class Settings(Sheet):
 
     def windows(self):
         from windows.color_settings import WorkspaceColors
+        from windows.duck import DuckOptions
         w, l = self.base()
+        self.section(l, t("Desktop character", "Персонаж на рабочем столе"))
+        l.addWidget(DuckOptions(self.host))
+        l.addWidget(line())
         self.section(l, t("Interface color", "Цвет интерфейса"))
         l.addWidget(WorkspaceColors(self.store))
         l.addWidget(line())

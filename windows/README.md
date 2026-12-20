@@ -1,14 +1,34 @@
 # Proto-Mind for Windows
 
-**0.88.0 · Windows x64 preview** · [Первый запуск на русском](START_RU.md)
+**0.90.2 · Windows x64 preview** · [Первый запуск на русском](START_RU.md)
 
 The Windows desktop runs locally on the PC. It shares the Python engine and
 provider protocols with macOS. The Qt interface, floating cube, audio devices,
 terminal and window controls run on Windows. No Mac or remote desktop is required.
 
+## Duck on the desktop
+
+Choose **Settings → Appearance → Desktop character → Duck** and **Show Duck on desktop**.
+You can also right-click the floating cube and choose **Use Duck**. Existing drag,
+preview, task badges and voice controls keep working. Click the microphone for the
+normal voice experience. Short reactions are silent until you choose Chirps or Voice.
+
+On iPad or iPhone, open [PM Remote 0.3.2](../ios/README.md). Approve pairing over your
+private Tailscale Serve connection and enable Duck next to the device on the PC.
+The pose-only stream shares gaze, voice level and aggregate activity, including
+tasks in chats without transcript access. Close the tablet view to bring Duck back.
+Share the home chat separately to use its model and existing memory for reviewed
+voice messages. No new model account or subscription is required for the animation.
+
+## Appearance
+
 Open **Settings → Appearance → Interface color**. Pick a swatch or drag the
 spectrum to recolor your windows, floating cube and Pulse avatar. **Reset**
 restores the original look. The color belongs to this local profile.
+
+The desktop app includes [Media Studio](../native/MEDIA_STUDIO.md#english-quick-start).
+Open **+ → Media Studio** to edit clips locally. Use **Services** to connect generators.
+API chats support a web toggle and image attachments on compatible models.
 
 [GPT Live 1.2 screen sharing](../native/LIVE_SCREEN.md) uses a separately billed OpenAI API key.
 With **Audio only** off, click the eye during a call. Choose a window or screen,
@@ -59,8 +79,8 @@ available. The preview does not grant screen access or save images in chat histo
 
 ## Install the preview
 
-Download the [Windows x64 installer](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.88.0-beta/Proto-Mind-0.88.0-Windows-x64-Setup.exe)
-and [SHA256SUMS](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.88.0-beta/SHA256SUMS).
+Download the [Windows x64 installer](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.90.2-beta/Proto-Mind-0.90.2-Windows-x64-Setup.exe)
+and [SHA256SUMS](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.90.2-beta/SHA256SUMS).
 This preview has no publisher signature. It has been tested on
 a hosted Windows Server x64 desktop. A Windows 11 PC with real audio devices
 is the recommended next testing environment. No ARM64 build has been tested.
@@ -69,7 +89,7 @@ is the recommended next testing environment. No ARM64 build has been tested.
    Compare against a checksum obtained through a trusted channel before running.
 
    ```powershell
-   $setup = 'Proto-Mind-0.88.0-Windows-x64-Setup.exe'
+   $setup = 'Proto-Mind-0.90.2-Windows-x64-Setup.exe'
    $rows = @(Get-Content -LiteralPath .\SHA256SUMS | Where-Object {
        $_ -match ('^[0-9a-f]{64}\s+\*?' + [regex]::Escape($setup) + '$')
    })
@@ -220,4 +240,4 @@ profile activates the existing window. Keep profiles on a local user drive.
 tests and a hardware checklist. Entry points are [the launcher](__main__.py),
 [desktop](shell.py), [task ownership](tasks.py), [private bridge processes](bridge.py),
 [history](storage.py), [voice](voice.py) and [Windows packaging](packaging/assemble.py).
-The Mac and iPhone targets stay in their own directories.
+The macOS and PM Remote targets stay in their own directories.

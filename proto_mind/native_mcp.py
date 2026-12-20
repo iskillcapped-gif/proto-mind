@@ -68,7 +68,7 @@ class MCPClient:
         try:
             if self.closed.is_set(): raise ValueError("MCP connection closed. No action was started.")
             result = self.request("initialize", {"protocolVersion": VERSION, "capabilities": {}, "clientInfo": {"name": "Proto-Mind", "version": "0.72.0"}})
-            if result.get("protocolVersion") not in {VERSION, "2025-03-26", "2024-11-05"}:
+            if result.get("protocolVersion") not in {VERSION, "2025-11-25", "2025-03-26", "2024-11-05"}:
                 raise ValueError("Unsupported MCP protocol version.")
             self.protocol = result["protocolVersion"]
             self.notify("notifications/initialized", {})

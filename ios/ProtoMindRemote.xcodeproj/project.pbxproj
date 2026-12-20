@@ -8,18 +8,35 @@
 
 /* Begin PBXBuildFile section */
 		2219DA3C82A78B51210BDE16 /* RemoteStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78D5D3D1AE338E89ADAEF796 /* RemoteStorage.swift */; };
+		2F83A91CA55A7A8532F97568 /* TabletDuckView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E381E4F81618574CAE7B5303 /* TabletDuckView.swift */; };
+		316FF497F84C97D053A3B6D4 /* duck-chirp.wav in Resources */ = {isa = PBXBuildFile; fileRef = 963920C4104D37CDFF8B9FDA /* duck-chirp.wav */; };
 		31762088F6383C188ABACC28 /* RemotePreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35BC1F9089270EF8E8596B1F /* RemotePreview.swift */; };
+		36B261FC47167A9ACDC6738F /* DuckState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 047D28D82D8C6693FE62A23F /* DuckState.swift */; };
 		3EF6B3B5FE8C0962F0FE8F62 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = D86FFDB0174B412D5A981138 /* Assets.xcassets */; };
+		474F6074C60A60FD74B4F12E /* DuckLaunchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7DB50A450CB28A69484CEED /* DuckLaunchTests.swift */; };
+		4D25D0F6777C191447412835 /* TabletDuckModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90F8A38352EA1BA89CEDEB7B /* TabletDuckModel.swift */; };
 		6722E03C21A2BE92713317DB /* ProtoMindRemoteApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F54E89E1B63E167EA8EA0EC /* ProtoMindRemoteApp.swift */; };
 		6C29F394A7F1D6D2A1E187A0 /* RemoteChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F088CEA78FDA41439AD51AB7 /* RemoteChatView.swift */; };
 		7B4EFA76D5F6BBA4E1AA9765 /* RemoteStorageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55F3A9024B5483ED7EF73A66 /* RemoteStorageTests.swift */; };
 		7E68DDB414B57FD9B449D694 /* RemoteQRScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A06EDCE39CB7B94D27BA094 /* RemoteQRScanner.swift */; };
 		7F1E2629D49B17BC6DE2727C /* RemoteModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAEC6453CD972778947040EE /* RemoteModel.swift */; };
+		8E77522B104B0EAD8F6C53F3 /* DuckTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A629D3E41E4B53AC4D2DC1F /* DuckTests.swift */; };
+		8EA8D5115A81F4C83020FC26 /* duck.html in Resources */ = {isa = PBXBuildFile; fileRef = 8525DC953FEEECCE76015133 /* duck.html */; };
 		B151599735AFB01137E33BB8 /* MobileRemoteProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 776D537570CB42434E383CA5 /* MobileRemoteProtocol.swift */; };
+		BE62A0EDFBF0BFD28CA873B4 /* DuckDictation.swift in Sources */ = {isa = PBXBuildFile; fileRef = B253CE5E651BB87DCA927BD4 /* DuckDictation.swift */; };
 		BEA142160CBF74A8F81AE8B4 /* RemoteTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDCA711E61D365A04BA29F9D /* RemoteTransport.swift */; };
+		E7176A64B6A27C1B6FEE945F /* DuckSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B7163B3C4521C1E0A1AEEF7 /* DuckSurface.swift */; };
+		F6985CFE8AE376B5743A3CC5 /* RemoteDuckStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F09241864618A6B2F0AFF67 /* RemoteDuckStream.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		87CC3F842F067E42A6AD146E /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 40A6DE67014909AAC905FB97 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F15A1257D87EDC40365194AF;
+			remoteInfo = ProtoMindRemote;
+		};
 		A9B53145F8432B50EE985D34 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 40A6DE67014909AAC905FB97 /* Project object */;
@@ -31,7 +48,10 @@
 
 /* Begin PBXFileReference section */
 		0133694016339518E6064CE0 /* ProtoMindRemoteTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = ProtoMindRemoteTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		047D28D82D8C6693FE62A23F /* DuckState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DuckState.swift; sourceTree = "<group>"; };
 		24C37BFDC92F1C3C85573261 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		2A629D3E41E4B53AC4D2DC1F /* DuckTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DuckTests.swift; sourceTree = "<group>"; };
+		2F09241864618A6B2F0AFF67 /* RemoteDuckStream.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteDuckStream.swift; sourceTree = "<group>"; };
 		35BC1F9089270EF8E8596B1F /* RemotePreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemotePreview.swift; sourceTree = "<group>"; };
 		4F54E89E1B63E167EA8EA0EC /* ProtoMindRemoteApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProtoMindRemoteApp.swift; sourceTree = "<group>"; };
 		55F3A9024B5483ED7EF73A66 /* RemoteStorageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteStorageTests.swift; sourceTree = "<group>"; };
@@ -39,9 +59,17 @@
 		735ACEC005136F89BADCC7D0 /* ProtoMindRemote.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = ProtoMindRemote.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		776D537570CB42434E383CA5 /* MobileRemoteProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileRemoteProtocol.swift; sourceTree = "<group>"; };
 		78D5D3D1AE338E89ADAEF796 /* RemoteStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteStorage.swift; sourceTree = "<group>"; };
+		8525DC953FEEECCE76015133 /* duck.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; path = duck.html; sourceTree = "<group>"; };
+		90F8A38352EA1BA89CEDEB7B /* TabletDuckModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabletDuckModel.swift; sourceTree = "<group>"; };
+		963920C4104D37CDFF8B9FDA /* duck-chirp.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "duck-chirp.wav"; sourceTree = "<group>"; };
+		9B7163B3C4521C1E0A1AEEF7 /* DuckSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DuckSurface.swift; sourceTree = "<group>"; };
 		AAEC6453CD972778947040EE /* RemoteModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteModel.swift; sourceTree = "<group>"; };
+		B253CE5E651BB87DCA927BD4 /* DuckDictation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DuckDictation.swift; sourceTree = "<group>"; };
+		D7DB50A450CB28A69484CEED /* DuckLaunchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DuckLaunchTests.swift; sourceTree = "<group>"; };
 		D86FFDB0174B412D5A981138 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		E381E4F81618574CAE7B5303 /* TabletDuckView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabletDuckView.swift; sourceTree = "<group>"; };
 		F088CEA78FDA41439AD51AB7 /* RemoteChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteChatView.swift; sourceTree = "<group>"; };
+		F591A62B66D33E0F21457D02 /* ProtoMindRemoteUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = ProtoMindRemoteUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		FDCA711E61D365A04BA29F9D /* RemoteTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteTransport.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -51,6 +79,7 @@
 			children = (
 				735ACEC005136F89BADCC7D0 /* ProtoMindRemote.app */,
 				0133694016339518E6064CE0 /* ProtoMindRemoteTests.xctest */,
+				F591A62B66D33E0F21457D02 /* ProtoMindRemoteUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -58,10 +87,12 @@
 		5A58626C3159A8825A5EC1FA = {
 			isa = PBXGroup;
 			children = (
+				7CF48EC66B7AD645DF7812A7 /* proto_mind */,
 				FEBA922C6862F8F3C40E5E57 /* ProtoMindRemote */,
 				60E1C288EC7D67E4EA6FEB8A /* Shared */,
 				668082B9C79F8F6FAFF013BF /* Sources */,
 				EA660C241C029F8C66132A9D /* Tests */,
+				70E8E2F2BCF6989D07893CCA /* UITests */,
 				167339529328E53130EF716F /* Products */,
 			);
 			sourceTree = "<group>";
@@ -69,6 +100,7 @@
 		60E1C288EC7D67E4EA6FEB8A /* Shared */ = {
 			isa = PBXGroup;
 			children = (
+				2F09241864618A6B2F0AFF67 /* RemoteDuckStream.swift */,
 				AAEC6453CD972778947040EE /* RemoteModel.swift */,
 				FDCA711E61D365A04BA29F9D /* RemoteTransport.swift */,
 			);
@@ -78,15 +110,36 @@
 		668082B9C79F8F6FAFF013BF /* Sources */ = {
 			isa = PBXGroup;
 			children = (
+				047D28D82D8C6693FE62A23F /* DuckState.swift */,
+				9B7163B3C4521C1E0A1AEEF7 /* DuckSurface.swift */,
 				776D537570CB42434E383CA5 /* MobileRemoteProtocol.swift */,
 			);
 			name = Sources;
 			path = ../native/Sources;
 			sourceTree = "<group>";
 		};
+		70E8E2F2BCF6989D07893CCA /* UITests */ = {
+			isa = PBXGroup;
+			children = (
+				D7DB50A450CB28A69484CEED /* DuckLaunchTests.swift */,
+			);
+			path = UITests;
+			sourceTree = "<group>";
+		};
+		7CF48EC66B7AD645DF7812A7 /* proto_mind */ = {
+			isa = PBXGroup;
+			children = (
+				963920C4104D37CDFF8B9FDA /* duck-chirp.wav */,
+				8525DC953FEEECCE76015133 /* duck.html */,
+			);
+			name = proto_mind;
+			path = ../proto_mind;
+			sourceTree = "<group>";
+		};
 		EA660C241C029F8C66132A9D /* Tests */ = {
 			isa = PBXGroup;
 			children = (
+				2A629D3E41E4B53AC4D2DC1F /* DuckTests.swift */,
 				55F3A9024B5483ED7EF73A66 /* RemoteStorageTests.swift */,
 			);
 			path = Tests;
@@ -96,12 +149,15 @@
 			isa = PBXGroup;
 			children = (
 				D86FFDB0174B412D5A981138 /* Assets.xcassets */,
+				B253CE5E651BB87DCA927BD4 /* DuckDictation.swift */,
 				24C37BFDC92F1C3C85573261 /* Info.plist */,
 				4F54E89E1B63E167EA8EA0EC /* ProtoMindRemoteApp.swift */,
 				F088CEA78FDA41439AD51AB7 /* RemoteChatView.swift */,
 				35BC1F9089270EF8E8596B1F /* RemotePreview.swift */,
 				5A06EDCE39CB7B94D27BA094 /* RemoteQRScanner.swift */,
 				78D5D3D1AE338E89ADAEF796 /* RemoteStorage.swift */,
+				90F8A38352EA1BA89CEDEB7B /* TabletDuckModel.swift */,
+				E381E4F81618574CAE7B5303 /* TabletDuckView.swift */,
 			);
 			path = ProtoMindRemote;
 			sourceTree = "<group>";
@@ -109,6 +165,24 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		9E54826BC9E861F3E5577FF1 /* ProtoMindRemoteUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = CBA11C50C4BB9D2303B2ABD3 /* Build configuration list for PBXNativeTarget "ProtoMindRemoteUITests" */;
+			buildPhases = (
+				CD1D2E4346F8525DA3A70B1F /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				D8C007C25D56EE876B3CF3A1 /* PBXTargetDependency */,
+			);
+			name = ProtoMindRemoteUITests;
+			packageProductDependencies = (
+			);
+			productName = ProtoMindRemoteUITests;
+			productReference = F591A62B66D33E0F21457D02 /* ProtoMindRemoteUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 		C3DEEA7688896DC011F47EE3 /* ProtoMindRemoteTests */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 0184DBFD98F3FD1181702DC9 /* Build configuration list for PBXNativeTarget "ProtoMindRemoteTests" */;
@@ -154,6 +228,10 @@
 				BuildIndependentTargetsInParallel = YES;
 				LastUpgradeCheck = 1430;
 				TargetAttributes = {
+					9E54826BC9E861F3E5577FF1 = {
+						ProvisioningStyle = Automatic;
+						TestTargetID = F15A1257D87EDC40365194AF;
+					};
 					C3DEEA7688896DC011F47EE3 = {
 						ProvisioningStyle = Automatic;
 					};
@@ -178,6 +256,7 @@
 			targets = (
 				F15A1257D87EDC40365194AF /* ProtoMindRemote */,
 				C3DEEA7688896DC011F47EE3 /* ProtoMindRemoteTests */,
+				9E54826BC9E861F3E5577FF1 /* ProtoMindRemoteUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -188,6 +267,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				3EF6B3B5FE8C0962F0FE8F62 /* Assets.xcassets in Resources */,
+				316FF497F84C97D053A3B6D4 /* duck-chirp.wav in Resources */,
+				8EA8D5115A81F4C83020FC26 /* duck.html in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -198,14 +279,20 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				BE62A0EDFBF0BFD28CA873B4 /* DuckDictation.swift in Sources */,
+				36B261FC47167A9ACDC6738F /* DuckState.swift in Sources */,
+				E7176A64B6A27C1B6FEE945F /* DuckSurface.swift in Sources */,
 				B151599735AFB01137E33BB8 /* MobileRemoteProtocol.swift in Sources */,
 				6722E03C21A2BE92713317DB /* ProtoMindRemoteApp.swift in Sources */,
 				6C29F394A7F1D6D2A1E187A0 /* RemoteChatView.swift in Sources */,
+				F6985CFE8AE376B5743A3CC5 /* RemoteDuckStream.swift in Sources */,
 				7F1E2629D49B17BC6DE2727C /* RemoteModel.swift in Sources */,
 				31762088F6383C188ABACC28 /* RemotePreview.swift in Sources */,
 				7E68DDB414B57FD9B449D694 /* RemoteQRScanner.swift in Sources */,
 				2219DA3C82A78B51210BDE16 /* RemoteStorage.swift in Sources */,
 				BEA142160CBF74A8F81AE8B4 /* RemoteTransport.swift in Sources */,
+				4D25D0F6777C191447412835 /* TabletDuckModel.swift in Sources */,
+				2F83A91CA55A7A8532F97568 /* TabletDuckView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -213,13 +300,27 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				8E77522B104B0EAD8F6C53F3 /* DuckTests.swift in Sources */,
 				7B4EFA76D5F6BBA4E1AA9765 /* RemoteStorageTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		CD1D2E4346F8525DA3A70B1F /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				474F6074C60A60FD74B4F12E /* DuckLaunchTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		D8C007C25D56EE876B3CF3A1 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = F15A1257D87EDC40365194AF /* ProtoMindRemote */;
+			targetProxy = 87CC3F842F067E42A6AD146E /* PBXContainerItemProxy */;
+		};
 		DE6227202F53A6CDE1BFECC5 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = F15A1257D87EDC40365194AF /* ProtoMindRemote */;
@@ -228,6 +329,23 @@
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
+		0D3C8CBE4E7FA347EBF1B0BC /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.virencore.ProtoMindRemoteUITests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = ProtoMindRemote;
+			};
+			name = Release;
+		};
 		3E8F614CD909DC230175F5BE /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -263,7 +381,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 5;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -276,7 +394,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 0.2.0;
+				MARKETING_VERSION = 0.3.2;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -340,7 +458,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 5;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -359,7 +477,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 0.2.0;
+				MARKETING_VERSION = 0.3.2;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -423,6 +541,23 @@
 			};
 			name = Release;
 		};
+		E187C449C8330F0D7E810E65 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.virencore.ProtoMindRemoteUITests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = ProtoMindRemote;
+			};
+			name = Debug;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -449,6 +584,15 @@
 			buildConfigurations = (
 				C5B42A2BB21015E080D08513 /* Debug */,
 				4AAC00EF597C0802FCC5CB22 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		CBA11C50C4BB9D2303B2ABD3 /* Build configuration list for PBXNativeTarget "ProtoMindRemoteUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E187C449C8330F0D7E810E65 /* Debug */,
+				0D3C8CBE4E7FA347EBF1B0BC /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

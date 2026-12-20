@@ -95,6 +95,12 @@ struct ComposerView: View {
                         }
                     }.font(.caption).padding(.horizontal, 14).padding(.top, 9)
                 }
+                if context.state?.waitingForAPIKey == true {
+                    Label(L10n.pick("Жду доступа к Связке ключей. Запрос ещё не отправлен.",
+                                    "Waiting for Keychain access. Request not sent yet."), systemImage: "key")
+                        .font(.callout).foregroundStyle(.secondary)
+                        .padding(.horizontal, 14).padding(.top, 9)
+                }
                 if let phase = context.state?.videoPhase {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
@@ -130,6 +136,7 @@ struct ComposerView: View {
                         attachmentMenu
                         optionsButton
                         if let chat = context.conversation { ChatFlowButton(app: model, chat: chat, show: openFlow(chat.id)) }
+                        if let chat = context.conversation, chat.provider == "api" { APIWebButton(app: model, chat: chat) }
                         if ["codex", "claude"].contains(context.conversation?.provider ?? "") { ComposerAccessMenu(model: model, conversationID: context.id) }
                         Spacer(minLength: 8)
                         ModelSelectionMenu(model: model, conversationID: context.id, openSettings: { openSettings() })
@@ -141,7 +148,8 @@ struct ComposerView: View {
                             attachmentMenu
                             optionsButton
                         if let chat = context.conversation { ChatFlowButton(app: model, chat: chat, show: openFlow(chat.id)) }
-                            if ["codex", "claude"].contains(context.conversation?.provider ?? "") { ComposerAccessMenu(model: model, conversationID: context.id, compact: true) }
+                            if let chat = context.conversation, chat.provider == "api" { APIWebButton(app: model, chat: chat) }
+                        if ["codex", "claude"].contains(context.conversation?.provider ?? "") { ComposerAccessMenu(model: model, conversationID: context.id, compact: true) }
                             Spacer(minLength: 4)
                         }
                         HStack(spacing: 8) {
@@ -190,6 +198,12 @@ struct ComposerView: View {
                 let id = context.id
                 attachmentsOpen = false
                 Task { @MainActor in await Task.yield(); model.showMe.open(id) }
+            }
+            ComposerMenuRow(title: L10n.pick("Медиастудия", "Media Studio"), icon: "movieclapper",
+                            detail: L10n.pick("Видео, музыка, озвучка и монтаж", "Video, music, narration and editing")) {
+                attachmentsOpen = false
+                guard let id = context.id else { return }
+                Task { @MainActor in await Task.yield(); model.openMediaStudio(id, in: presentations) }
             }
             if let showInteractiveDemo {
                 ComposerMenuRow(title: L10n.pick("Интерактив", "Interactive demo"), icon: "waveform.path",

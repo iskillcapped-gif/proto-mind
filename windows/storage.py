@@ -342,6 +342,12 @@ class Store:
             ]
         return rows
 
+    def keep_studio(self, key, fallback):
+        """A studio containing imported media is real work, even before the first chat turn."""
+        with self.db:
+            self.db.execute("INSERT OR IGNORE INTO named_chats VALUES(?)", (key,))
+            self.db.execute("UPDATE chats SET title=? WHERE id=? AND title=''", (fallback, key))
+
     def prune_empty(self, keep):
         with self.db:
             rows = self.db.execute("""SELECT id FROM chats WHERE draft='' AND attachments='[]'

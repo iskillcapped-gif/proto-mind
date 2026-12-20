@@ -6,8 +6,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.2.0"
-    CURRENT_PROJECT_VERSION: "2"
+    MARKETING_VERSION: "0.3.2"
+    CURRENT_PROJECT_VERSION: "5"
     TARGETED_DEVICE_FAMILY: "1,2"
     CODE_SIGN_STYLE: Automatic
 targets:
@@ -18,6 +18,12 @@ targets:
       - ProtoMindRemote
       - Shared
       - path: ../native/Sources/MobileRemoteProtocol.swift
+      - path: ../native/Sources/DuckState.swift
+      - path: ../native/Sources/DuckSurface.swift
+      - path: ../proto_mind/duck.html
+        buildPhase: resources
+      - path: ../proto_mind/duck-chirp.wav
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.virencore.ProtoMindRemote
@@ -33,7 +39,9 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
-        NSCameraUsageDescription: Scan a one-time QR code to pair with Proto-Mind on your Mac.
+        NSCameraUsageDescription: Scan a one-time QR code to pair with Proto-Mind on your computer.
+        NSMicrophoneUsageDescription: Only the Duck voice button records a message for the selected shared chat. Review it before sending.
+        NSSpeechRecognitionUsageDescription: Turn your voice message into a draft on this device. Only text you send goes to your computer.
         CFBundleURLTypes:
           - CFBundleURLName: com.virencore.protomind.pair
             CFBundleURLSchemes: [protomind-remote]
@@ -48,10 +56,19 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
+  ProtoMindRemoteUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: ProtoMindRemote
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
 schemes:
   ProtoMindRemote:
     build:
       targets:
         ProtoMindRemote: all
     test:
-      targets: [ProtoMindRemoteTests]
+      targets: [ProtoMindRemoteTests, ProtoMindRemoteUITests]

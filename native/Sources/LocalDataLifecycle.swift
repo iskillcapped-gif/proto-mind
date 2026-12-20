@@ -32,7 +32,7 @@ enum LocalDataLifecycle {
         try TelegramKeychain(profile: profile).remove()
         let api = String(ChatHistoryFormat.hash(Data(profile.standardizedFileURL.path.utf8)).prefix(20))
         let mcp = String(ChatHistoryFormat.hash(Data(profile.path.utf8)).prefix(20))
-        for service in ["local.proto-mind.model-api." + api, "local.proto-mind.mcp." + mcp] {
+        for service in ["local.proto-mind.model-api." + api, "local.proto-mind.studio." + api, "local.proto-mind.mcp." + mcp] {
             let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service]
             let status = SecItemDelete(query as CFDictionary)
             guard status == errSecSuccess || status == errSecItemNotFound else {
@@ -103,7 +103,7 @@ extension AppModel {
         [serviceClient] + codexAccounts.items.map(\.client) + executions.values.map(\.client)
     }
     var localDataBusy: Bool {
-        globalBusy || showMe.busy || downloads.busy || dictation.active || liveVoice.inCall ||
+        globalBusy || studio.busy || showMe.busy || downloads.busy || dictation.active || liveVoice.inCall ||
             privateBackupRestartRequired || privateBackup.pending || privateBackup.working ||
             claudeAuthenticating || claudeAuthenticationTerminal?.running == true ||
             maintenanceClients.contains(where: \.turnOutstanding) ||

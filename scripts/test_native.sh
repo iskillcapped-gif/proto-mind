@@ -6,14 +6,14 @@ PROJECT_DIR="$(pwd)"
 source "${PROJECT_DIR}/scripts/python_common.sh"
 source "${PROJECT_DIR}/scripts/swift_common.sh"
 PYTHON_BIN="$(select_proto_mind_python "${PROJECT_DIR}")"
-if [[ " $* " == *" --live-peer-check "* ]]; then
+if [[ " $* " == *" --live-peer-check "* || " $* " == *" --studio-media "* ]]; then
   LIVE_VERSION="$("${PYTHON_BIN}" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
   "${PYTHON_BIN}" scripts/prepare_live_runtime.py --python "${PYTHON_BIN}" \
     --destination "${PROJECT_DIR}/dist/live-runtime-${LIVE_VERSION}"
 fi
 TEMP_DIR="$(mktemp -d -t proto-mind-native-tests)"
 trap 'rm -rf -- "$TEMP_DIR"' EXIT
-cp proto_mind/inline_app.html proto_mind/interactive_demo.html "$TEMP_DIR/"
+cp proto_mind/inline_app.html proto_mind/interactive_demo.html proto_mind/media_studio.html proto_mind/duck.html proto_mind/duck-chirp.wav "$TEMP_DIR/"
 
 swift build "${PROTO_MIND_SWIFT_BUILD_ARGS[@]}"
 PDF_HELPER="$(swift build "${PROTO_MIND_SWIFT_BUILD_ARGS[@]}" --show-bin-path)/ProtoMindPDF"
@@ -27,8 +27,11 @@ BIN_DIR="$(swift build "${PROTO_MIND_SWIFT_BUILD_ARGS[@]}" --show-bin-path)"
 TERMINAL_OBJECTS=("${BIN_DIR}"/SwiftTerm.build/*.o)
 swiftc -sdk "${PROTO_MIND_SELECTED_SDK}" -I "${BIN_DIR}/Modules" -parse-as-library "${SOURCES[@]}" ios/Shared/*.swift native/Tests/*.swift "${TERMINAL_OBJECTS[@]}" -o "${TEMP_DIR}/native-checks"
 "${PYTHON_BIN}" scripts/native_smoke_fixture.py "${TEMP_DIR}/project"
+if [[ " $* " == *" --studio-media "* ]]; then
+  ln -s "${PROJECT_DIR}/dist/live-runtime-${LIVE_VERSION}" "${TEMP_DIR}/project/live_packages"
+fi
 # The full and interface suites exercise real Office previews in their isolated bridge.
-if [[ $# -eq 0 || " $* " == *" --interface-only "* ||
+if [[ $# -eq 0 || " $* " == *" --interface-only "* || " $* " == *" --studio-capture "* ||
       ( " $* " == *" --live-peer-check "* && " $* " != *" --live-voice-only "* ) ]]; then
   DOCUMENT_VERSION="$("${PYTHON_BIN}" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
   DOCUMENT_PACKAGES="${PROJECT_DIR}/dist/document-runtime-${DOCUMENT_VERSION}"

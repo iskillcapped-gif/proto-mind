@@ -17,6 +17,8 @@ final class MobileRemoteModel: ObservableObject {
     private var restoreGeneration = ""
     private var pairingAttempts: [Date] = []
     private var readable = true
+    private var duckViewer: UUID?
+    private var duckLease: UUID?
     var port = MobileWire.port
 
     init(profile: URL, directory: URL? = nil) {
@@ -42,7 +44,59 @@ final class MobileRemoteModel: ObservableObject {
             } else if !enabled { value.allowed.removeAll { $0 == id } }
         }
     }
-    func revoke(_ id: UUID) throws { try change { $0.devices.removeAll { $0.id == id } } }
+    func revoke(_ id: UUID) throws {
+        try change { $0.devices.removeAll { $0.id == id } }
+        if duckViewer == id { releaseDuck() }
+    }
+    func allowDuck(_ id: UUID, enabled: Bool) throws {
+        try change { value in
+            guard let i = value.devices.firstIndex(where: { $0.id == id }) else { throw MobileHTTPFailure.badRequest }
+            value.devices[i].duck = enabled
+        }
+        if !enabled, duckViewer == id { releaseDuck() }
+    }
+
+    private func releaseDuck() {
+        if let lease = duckLease { app?.duck.returnHome(lease) }
+        duckViewer = nil; duckLease = nil
+    }
+
+    private func duckStream(_ request: MobileHTTPRequest, _ device: MobileDevice, app: AppModel) throws -> MobileHTTPResponse {
+        guard device.duck == true else { throw MobileHTTPFailure(status: 403, code: "duck_disabled") }
+        guard request.query.count == 1, let raw = request.query["seat"], let seat = DuckSeat(rawValue: raw) else {
+            throw MobileHTTPFailure.badRequest
+        }
+        guard app.duck.canTravel else { throw MobileHTTPFailure(status: 409, code: "duck_paused") }
+        if let lease = duckLease, app.duck.owns(lease), duckViewer != device.id {
+            throw MobileHTTPFailure(status: 409, code: "duck_visiting")
+        }
+        let generation = epoch, lease = UUID()
+        var began = false, finished = false
+        var validated = ProcessInfo.processInfo.systemUptime
+        let feed = MobileDuckFeed(frame: { [weak self, weak app] in
+            guard let self, let app, !finished, self.running, self.epoch == generation,
+                  app.duck.canTravel, self.state.devices.contains(device), !app.privateBackup.pending,
+                  !app.privateBackupRestartRequired, !app.historyPersistence.blocksSubmission else { return nil }
+            let now = ProcessInfo.processInfo.systemUptime
+            if now-validated > 0.9 {
+                guard (try? self.requireAvailable()) != nil else { return nil }
+                validated = now
+            }
+            if !began {
+                guard self.duckLease == nil || self.duckViewer == device.id ||
+                    self.duckLease.map({ !app.duck.owns($0) }) == true else { return nil }
+                began = true
+                self.duckLease = lease; self.duckViewer = device.id
+                app.duck.depart(to: device.name, lease: lease)
+            }
+            guard self.duckLease == lease, app.duck.owns(lease) else { return nil }
+            return app.duck.sample(seat: seat)
+        }, finish: { [weak self] in
+            finished = true
+            if self?.duckLease == lease { self?.releaseDuck() }
+        })
+        return MobileHTTPResponse(status: 200, data: Data(), duck: feed)
+    }
     func beginPairing() throws {
         guard running, MobileWire.endpoint(state.endpoint) != nil else { throw MobileHTTPFailure(status: 409, code: "connection_off") }
         pairing = MobilePairing(endpoint: state.endpoint, code: try MobileRemoteStore.secret(), expiresAt: Date().addingTimeInterval(600))
@@ -88,6 +142,7 @@ final class MobileRemoteModel: ObservableObject {
     }
     func stop() {
         epoch = UUID(); running = false; connecting = false; pairing = nil; pending = nil
+        releaseDuck()
         server.stop(); store.release()
     }
     private func generation(_ app: AppModel) throws -> String {
@@ -117,7 +172,7 @@ final class MobileRemoteModel: ObservableObject {
         return device
     }
     private func authorized(device: MobileDevice, chat: UUID, epoch: UUID) -> Bool {
-        guard running, self.epoch == epoch, state.allowed.contains(chat), state.devices.contains(device) else { return false }
+        guard running, self.epoch == epoch, state.allowed.contains(chat), state.devices.contains(where: { $0.id == device.id && $0.tokenHash == device.tokenHash }) else { return false }
         return (try? requireAvailable()) != nil
     }
     func handle(_ request: MobileHTTPRequest) async -> MobileHTTPResponse {
@@ -141,7 +196,10 @@ final class MobileRemoteModel: ObservableObject {
                 return .json(MobileServerInfo(name: "Proto-Mind", status: "awaiting_approval"), status: 202)
             }
             let device = try device(request)
-            if request.method == "GET", request.path == "/v1/status" { return .json(MobileServerInfo(name: "Proto-Mind", status: "connected")) }
+            if request.method == "GET", request.path == "/v1/duck" { return try duckStream(request, device, app: app) }
+            if request.method == "GET", request.path == "/v1/status" {
+                return .json(MobileServerInfo(name: "Proto-Mind", status: "connected", duck: device.duck == true))
+            }
             if request.method == "GET", request.path == "/v1/chats" {
                 let allowed = Set(state.allowed)
                 let chats = app.listedConversations.filter { allowed.contains($0.id) && !$0.archived }.sorted { $0.updatedAt > $1.updatedAt }
@@ -270,7 +328,8 @@ extension AppModel {
             projectName: chat.workspacePath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? L10n.pick("Без проекта", "No project"),
             provider: chat.provider, model: chat.model, effort: chat.reasoningEffort, account: account,
             fullAccess: hasAgentAccessSelection(chat), status: status, runID: execution?.activeRunID,
-            updatedAt: chat.updatedAt, canUpdate: execution.map { canUpdateTask($0) } ?? false)
+            updatedAt: chat.updatedAt, canUpdate: execution.map { canUpdateTask($0) } ?? false,
+            home: chat.id == homeChatID ? true : nil)
     }
     func mobileTranscript(_ chat: Conversation, before: UUID?) throws -> MobileTranscript {
         let messages = chat.messages.filter(\.visibleOnPhone)

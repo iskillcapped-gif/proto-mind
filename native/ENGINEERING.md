@@ -317,6 +317,34 @@ PM's state as an attachment. The library is excluded from private backups.
 - Run `python3 -m unittest proto_mind.tests.test_native_show_me` and `bash scripts/test_native.sh --show-me-only`. The integration check uses a generated movie, local Git repositories, the bridge and a fixture provider. The gallery exercises preview and compact layouts. To exercise a real replay, run `bash scripts/test_native.sh --show-me-only --show-me-replay` on macOS 15+ with existing screen capture permission. This optional check launches a temporary, non-activating test window. It records the synthetic animation in that window alone. It never requests a microphone or sends data to a provider.
 - Shared panel controls are in `PanelDesign.swift`. `SettingsNavigation` indexes both interface languages. `NativeSettingsView.context` holds the originating composer for model controls. `ComposerPopover` measures the current page against the parent window bounds.
 
+### Media Studio
+
+[Studio guide](MEDIA_STUDIO.md). Both apps ship the trusted editor
+[`media_studio.html`](../proto_mind/media_studio.html). Its native channel belongs only to
+the bundled editor. Inline chat previews have a different bridge. A `pm-media` answer is
+untrusted draft data. Validate model output with `studio_catalog.draft_from_text` before
+presenting it. Only a user-selected file can introduce a local asset reference.
+
+- Mac entry points are `StudioViews`, `StudioPageModel` and `MediaStudio`. On Windows use
+  [studio.py](../windows/studio.py). Keep service credentials on the native side. A running
+  job belongs to its original chat even if the editor closes. Progress and completion use
+  the dedicated job bridge.
+- [native_studio.py](../proto_mind/native_studio.py) revalidates the reviewed plan and inputs,
+  records the job before dispatch and retains the receipt when delivery is uncertain.
+  Recovery can check a known ID and assemble saved clips. Only a new reviewed job may
+  submit another billable request. [studio_services.py](../proto_mind/studio_services.py)
+  implements provider requests, `studio_login` and `studio_mcp` handle creator accounts,
+  and `studio_render` combines verified local assets with the packaged PyAV runtime.
+- [native_public_web.py](../proto_mind/native_public_web.py) supplies the optional API tools
+  for public text. It resolves and pins public destinations at every hop. Search and
+  workspace tool permissions are independent. API image bytes are validated by
+  `native_images` and attached only to the active user turn in `native_api`.
+- Run `python3 -B -m unittest proto_mind.tests.test_native_studio proto_mind.tests.test_api_media_web`,
+  `bash scripts/test_native.sh --studio-only` and `python -B -m unittest windows.tests.test_studio`
+  in the relevant desktop environments. Fixture tests use loopback endpoints and disposable
+  chat profiles. They do not establish that a live account has a particular model, quota,
+  OAuth permission or MCP tool schema.
+
 ## Model providers and live updates
 
 ### Task controls and history
@@ -418,8 +446,11 @@ allows at most three sends across repeated limit errors.
 ### API models and steering
 
 `ModelAPIConnections` keeps nonsecret profiles in namespaced UI preferences and destination-bound
-credentials in Keychain. Credentials and credential-bearing RPC parameters stay out of history, logs
-and exports. `native_api.py` supports Responses and Chat Completions with core memory and selected
+credentials in Keychain. API turns and automations read credentials off the main actor.
+Keep a waiting turn in preparation until macOS answers. After awaiting, verify the original launch,
+authorization and connection before consuming a draft or dispatching. A late grant after Stop must
+have no effect. Credentials and credential-bearing RPC parameters stay out of history, logs and
+exports. `native_api.py` supports Responses and Chat Completions with core memory and selected
 context. PM tools in `native_api_tools.py` require per-chat opt-in. Preserve completed function-call
 IDs and opaque Responses reasoning state. Stop closes owned connections. An uncertain action or paid
 request requires an explicit retry. API mode does not imply Brother Persona.
@@ -664,6 +695,32 @@ permissions on every read and splits text on character boundaries. The client re
 message IDs, parts and revisions. Both apps use `MobileRemoteProtocol.swift`.
 Integer milliseconds keep fingerprints stable. For the client, pairing
 and device checks, see [PM Remote for iPhone](../ios/README.md).
+
+### Duck and PM Remote
+
+The [Duck guide](DUCK.md) covers the desktop and tablet surfaces. The renderer
+[`duck.html`](../proto_mind/duck.html) is a local, silent Canvas app with a
+one-way, typed input. It supports a transparent compact surface and a full scene.
+`DuckSurface.swift` and `DuckState.swift` compile into both Apple apps. The Qt host
+is [windows/duck.py](../windows/duck.py). Springs and blinking run locally.
+Desktop and tablet audio preferences are independent. Animation and camera,
+microphone, screen, conversation, and model permissions are separate.
+
+`GET /v1/duck?seat=below` (also left, right or above) uses the existing private
+endpoint and paired bearer credential. Streaming requires per-device Duck
+permission, independent of the shared-chat allowlist. A single foreground lease
+carries bounded SSE records only. A stale transport cannot release its replacement.
+Initial authentication and permission checks precede the first frame. Recheck the
+lease, approved device and current connection while streaming. Stop, disconnect
+and revocation release it. The mobile client never retries mutations on reconnect.
+The character flag for the existing home chat is a style hint only. Never add
+credentials, chat titles, text, open paths, raw pointer coordinates or PCM to
+DuckFrame. Voice messages use the existing reviewed command protocol.
+
+Run `bash scripts/test_native.sh --duck-only`, `python3 -m unittest windows.tests.test_duck`
+and the ProtoMindRemote scheme tests. For iOS edits regenerate the project with
+`xcodegen generate --spec ios/project.yml`. Keep the portrait and landscape
+layouts, paired device scope and silent local preview covered.
 
 ## Checks and builds
 

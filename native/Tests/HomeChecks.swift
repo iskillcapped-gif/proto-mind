@@ -1,5 +1,7 @@
 import AppKit
 import Foundation
+import os
+import Security
 import SwiftUI
 
 extension NativeChecks {
@@ -112,7 +114,82 @@ extension NativeChecks {
         try check(restored.homeChat?.id == id && restored.homeChat?.title == "My Pulse" && restored.homeChildren.count == 1 && !restored.homeControls,
                   "Home identity, name, assignment links and opt-out survive reopening")
         try externalAgentChecks(configuration: config, defaults: defaults)
+        try await apiKeyPreparation(fixture: fixture, python: python, root: root)
         try await homeLoopback(fixture: fixture, python: python, root: root)
+    }
+
+    @MainActor static func apiKeyPreparation(fixture: URL, python: URL, root: URL) async throws {
+        let dir = root.appendingPathComponent("keychain-wait")
+        let suite = "test-api-cancel-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        let ready = OSAllocatedUnfairLock(initialState: false)
+        let release = DispatchSemaphore(value: 0)
+        let config = LaunchConfiguration(projectRoot: fixture, python: python, stateDirectory: dir)
+        var connection = ModelAPIConnection()
+        connection.name = "Delayed key"; connection.model = "test-only"; connection.endpoint = "http://127.0.0.1:9/v1"
+        let preference = ModelAPIConnections(stateDirectory: dir, defaults: defaults).preferenceKey
+        defaults.set(try JSONEncoder().encode([connection]), forKey: preference)
+        let app = AppModel(configuration: config, uiDefaults: defaults, apiKeyReader: { _ in
+            guard !Thread.isMainThread else { throw NativeError.message("Unexpected main-thread read") }
+            ready.withLock { $0 = true }
+            guard release.wait(timeout: .now() + 10) == .success else { throw CancellationError() }
+            return ""
+        })
+        defer { release.signal(); app.shutdown(); defaults.removePersistentDomain(forName: suite) }
+        let id = app.selectedID!
+        let state = app.execution(for: id)
+        app.cloudConsent = true
+        app.selectAPIConnection(connection, conversationID: id)
+        app.setComposer("Original unsent draft")
+        app.flushDraft()
+        func start() async throws -> Task<Void, Never> {
+            ready.withLock { $0 = false }
+            let task = Task { @MainActor in await app.submit(conversationID: id, detectSchedule: false) }
+            for _ in 0..<350 {
+                if ready.withLock({ $0 }) { return task }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            task.cancel()
+            throw NativeError.message("Missing off-main API preparation")
+        }
+        let first = try await start()
+        try check(state.waitingForAPIKey && state.activeRunID != nil && state.requestID == nil
+                  && ConversationComposerContext(app: app, id: id).showsStop
+                  && app.selected?.messages.isEmpty == true && app.composer == "Original unsent draft",
+                  "Keychain approval leaves the Mac UI and Stop active before consuming a draft")
+        app.newConversation()
+        app.setComposer("Another window")
+        await app.stop(conversationID: id)
+        try check(app.selectedID != id && !state.waitingForAPIKey && !state.running && app.composer == "Another window",
+                  "Stop while awaiting the key affects only the originating chat")
+        let replacement = state.beginPreparation()
+        release.signal()
+        await first.value
+        try check(state.activeRunID == replacement && state.requestID == nil
+                  && app.conversations.first(where: { $0.id == id })?.messages.isEmpty == true,
+                  "A late Keychain grant cannot start a cancelled request or finish its replacement")
+        state.finishPreparation(replacement)
+        app.select(id)
+        let second = try await start()
+        app.cloudConsent = false
+        release.signal()
+        await second.value
+        try check(!state.running && !state.waitingForAPIKey && state.requestID == nil
+                  && app.selected?.messages.isEmpty == true && app.composer == "Original unsent draft",
+                  "Revoking cloud consent while awaiting a key preserves the original draft and sends nothing")
+        app.cloudConsent = true
+        let third = try await start()
+        let slot = app.conversations.firstIndex(where: { $0.id == id })!
+        app.conversations[slot].apiConnectionID = UUID()
+        release.signal()
+        await third.value
+        try check(!state.running && !state.waitingForAPIKey && state.requestID == nil
+                  && app.selected?.messages.isEmpty == true && app.composer == "Original unsent draft",
+                  "A stale key cannot follow a chat to another API connection")
+        let denied = ModelAPIKeychain.ReadFailure(status: errSecAuthFailed, name: "Fixture")
+        let missing = ModelAPIKeychain.ReadFailure(status: errSecItemNotFound, name: "Fixture")
+        try check(denied.localizedDescription != missing.localizedDescription && denied.localizedDescription.contains("Fixture"),
+                  "Refusing Keychain access is distinct from a missing API key")
     }
 
     @MainActor static func externalAgentChecks(configuration: LaunchConfiguration, defaults: UserDefaults) throws {

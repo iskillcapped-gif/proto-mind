@@ -174,9 +174,61 @@ struct NativeInstructionReceipt: Equatable {
     }
 }
 
+/// Only a real mock request may claim to be an offline diagnostic.
+enum ContextDestination: String {
+    case codex = "openai_cloud", claude = "anthropic_cloud", ollama = "ollama_loopback"
+    case api = "configured_api", acp = "external_agent", mock = "mock_local", command = "operator_local"
+
+    init?(manifest: JSONValue) {
+        guard case .bool(let command) = manifest["operator"] else { return nil }
+        if command { self = .command }
+        else {
+            switch manifest["provider"].text {
+            case "codex": self = .codex
+            case "claude": self = .claude
+            case "ollama": self = .ollama
+            case "api": self = .api
+            case "acp": self = .acp
+            case "mock": self = .mock
+            default: return nil
+            }
+        }
+        guard manifest["destination"] == .string(rawValue) else { return nil }
+    }
+
+    var requiresCloudConsent: Bool {
+        switch self {
+        case .codex, .claude, .api, .acp: return true
+        case .command, .mock, .ollama: return false
+        }
+    }
+
+    // Use the connection bound to this chat. Do not read the Keychain or print endpoint paths.
+    func title(connection: ModelAPIConnection?, agent: String?) -> String {
+        switch self {
+        case .codex: return L10n.text("Codex · облачная обработка OpenAI")
+        case .claude: return L10n.pick("Claude · облачная обработка Anthropic", "Claude · Anthropic cloud processing")
+        case .ollama: return L10n.text("Ollama · на этом Mac")
+        case .command: return L10n.text("Операторская команда · без модели")
+        case .mock: return L10n.text("Mock · локальная диагностика без модели")
+        case .acp:
+            return "ACP · " + (agent ?? L10n.pick("выберите внешнего агента", "select an external agent"))
+        case .api:
+            guard let connection, (try? connection.validate()) != nil,
+                  let url = URL(string: connection.endpoint), let host = url.host else {
+                return L10n.pick("API · проверьте подключение перед отправкой", "API · check your connection before sending")
+            }
+            let server = host + (url.port.map { ":\($0)" } ?? "")
+            let format = connection.format == "responses" ? "Responses" : "Chat Completions"
+            return "API · \(server) · \(format)"
+        }
+    }
+}
+
 struct NativeContextPreview: Equatable {
     let value: JSONValue
     let instructionPreview: NativeInstructionPreview
+    let destination: ContextDestination
     var manifest: JSONValue { value["manifest"] }
     var sources: [JSONValue] { value["sources"].items }
     var imageSources: [JSONValue] { value["image_sources"].items }
@@ -227,6 +279,13 @@ struct NativeContextPreview: Equatable {
             try NativePDFAttachment.validate(value["manifest"]["pdfs"].items)
         }
         let instructionPreview = try NativeInstructionPreview(value["instruction_preview"])
+        guard let destination = ContextDestination(manifest: value["manifest"]),
+              value["manifest"]["provider"] == instructionPreview.value["provider"],
+              value["manifest"]["operator"] == instructionPreview.value["operator"] else {
+            throw NativeError.message(L10n.pick("Не удалось подтвердить получателя. Обновите просмотр перед отправкой.",
+                                                "Could not confirm the destination. Refresh the preview before sending."))
+        }
+        self.destination = destination
         try checkKnowledgeMetadata(value["manifest"]["knowledge_context"])
         try checkProjectMemorySources(value["project_memory_sources"], metadata: value["manifest"]["knowledge_context"])
         if !value["manifest"]["knowledge_context"]["project_recall"].isNull {
@@ -296,6 +355,30 @@ struct NativeArtifactPreview: Equatable {
     }
 }
 
+private struct ContextRecipient: View {
+    let preview: NativeContextPreview
+    let chat: Conversation?
+    @ObservedObject var connections: ModelAPIConnections
+    @ObservedObject var agents: ExternalAgents
+
+    var body: some View {
+        let route = preview.destination
+        let connection = connections.items.first { $0.id == chat?.apiConnectionID }
+        let agent = agents.find(chat?.acpConnectionID)
+        Text(verbatim: route.title(connection: connection, agent: agent?.name)).font(.headline)
+        if route == .acp {
+            Text(L10n.pick("Внешний агент может передать запрос своему провайдеру.", "The external agent may forward this request to its provider."))
+                .font(.callout).foregroundStyle(.secondary)
+        }
+        if route.requiresCloudConsent {
+            Text(preview.value["cloud_consent"].flag
+                 ? L10n.text("Облачная обработка разрешена вами. Данные уйдут только после отдельной отправки сообщения.")
+                 : L10n.text("Облачная обработка не разрешена. Этот просмотр остаётся локальным и ничего не разрешает."))
+                .foregroundStyle(.orange)
+        }
+    }
+}
+
 struct ContextDeskView: View {
     @ObservedObject var model: AppModel
     var conversationID: UUID? = nil
@@ -345,13 +428,9 @@ struct ContextDeskView: View {
                     if let preview = preview {
                         let manifest = preview.manifest
                         DeskSection(L10n.text("Куда пойдёт запрос"), icon: "arrow.up.circle") {
-                            Text(destination(manifest["destination"].text)).font(.headline)
-                            if manifest["destination"].text == "openai_cloud" {
-                                Text(preview.value["cloud_consent"].flag
-                                     ? L10n.text("Облачная обработка разрешена вами. Данные уйдут только после отдельной отправки сообщения.")
-                                     : L10n.text("Облачная обработка не разрешена. Этот просмотр остаётся локальным и ничего не разрешает."))
-                                    .foregroundStyle(.orange)
-                            }
+                            ContextRecipient(preview: preview,
+                                chat: model.conversations.first { $0.id == (conversationID ?? model.selectedID) },
+                                connections: model.apiConnections, agents: model.externalAgents)
                             Text(L10n.format("Текст запроса: \(manifest["input"]["characters"].integer) символов. История: \(manifest["history"]["messages"].integer) сообщений, \(manifest["history"]["characters"].integer) символов."))
                             Text(L10n.format("Модель: \(manifest["requested_model"].text.isEmpty ? L10n.text("по умолчанию аккаунта/провайдера") : manifest["requested_model"].text). Это выбранные настройки, не подтверждение доступности модели."))
                                 .font(.caption).foregroundStyle(.secondary)
@@ -583,16 +662,6 @@ struct ContextDeskView: View {
             .task { await refresh() }
     }
 
-    private func destination(_ value: String) -> String {
-        switch value {
-        case "anthropic_cloud": return L10n.pick("Claude · облачная обработка Anthropic", "Claude · Anthropic cloud processing")
-        case "openai_cloud": return L10n.text("Codex · облачная обработка OpenAI")
-        case "ollama_loopback": return L10n.text("Ollama · на этом Mac")
-        case "operator_local": return L10n.text("Операторская команда · без модели")
-        default: return L10n.text("Mock · локальная диагностика без модели")
-        }
-    }
-
     private func injectionLabel(_ state: String) -> String {
         switch state { case "disabled", "default_disabled": return L10n.text("выключен"); case "enabled": return L10n.text("включён вручную"); default: return L10n.text("не удалось прочитать") }
     }
@@ -616,7 +685,7 @@ struct ContextDeskView: View {
     private func instructionLayerTitle(_ value: String) -> String {
         switch value {
         case "developer_instructions": return L10n.text("Developer instructions режима")
-        case "system_instructions": return "System instructions Ollama"
+        case "system_instructions": return L10n.pick("Инструкции для модели", "Model instructions")
         default: return "Base instructions Proto-Mind"
         }
     }
@@ -635,7 +704,9 @@ struct ContextDeskView: View {
         switch value {
         case "codex_developer_instructions": return "developerInstructions"
         case "acp_prompt_context": return "ACP · prompt"
-        case "ollama_system_message": return "system message"
+        case "ollama_system_message": return "Ollama · system message"
+        case "claude_system_message": return L10n.pick("Claude · инструкции", "Claude · instructions")
+        case "api_system_message": return L10n.pick("API · инструкции", "API · instructions")
         default: return "baseInstructions"
         }
     }

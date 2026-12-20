@@ -112,6 +112,10 @@ struct DesktopCoreView: View {
     @ObservedObject var desktop: DesktopPresentation
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @ObservedObject var duck: DesktopDuck
+    init(app: AppModel, voice: LiveVoiceModel, desktop: DesktopPresentation) {
+        self.app = app; self.voice = voice; self.desktop = desktop; self.duck = app.duck
+    }
     private var working: Bool { app.executions.values.contains { $0.running } }
     private var active: Bool { working || voice.inCall }
     var body: some View {
@@ -144,8 +148,11 @@ struct DesktopCoreView: View {
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: desktop.coreHovered)
         VStack(spacing: 4) {
             ZStack {
-                if desktop.voiceFolded {
-                    VoiceOrb(state: voice.orbState, levels: voice.levels, visible: true).equatable()
+                if duck.onDesktop && (desktop.enabled || desktop.voiceFolded) {
+                    DuckSurface(compact: true, russian: L10n.language.rawValue == "ru", sample: { duck.sample() })
+                        .frame(width: 80, height: 78)
+                } else if desktop.voiceFolded || duck.style == .sphere {
+                    VoiceOrb(state: voice.orbState, levels: voice.levels, visible: desktop.enabled || desktop.voiceFolded).equatable()
                         .frame(width: 79, height: 79)
                         .background(Circle().fill(Color(red: 0.026, green: 0.043, blue: 0.083).opacity(0.94)).padding(5))
                         .clipShape(Circle())

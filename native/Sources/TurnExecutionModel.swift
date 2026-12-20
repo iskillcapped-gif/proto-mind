@@ -136,7 +136,51 @@ extension AppModel {
         await perform(action.text, execution: state, confirmed: true, operatorInput: true)
     }
 
-    func perform(_ text: String, execution state: ConversationExecution, confirmed: Bool, operatorInput: Bool, useDraft: Bool = true, showMe: ShowMeTurn? = nil, queued: NextTask? = nil, delegatedBy: String? = nil, videoBatch: ChatVideoBatch? = nil) async {
+    /// Keep the turn in preparation until macOS answers. Stop invalidates this
+    /// particular launch before any message, attachment or queue entry is consumed.
+    private func prepareAPIRequest(_ origin: Conversation, state: ConversationExecution,
+                                   authorized: () -> Bool) async -> JSONValue? {
+        let id = origin.id
+        let launch = state.preparationID ?? state.beginPreparation()
+        let binding = workspaceToolBinding(origin)
+        let controls = homeControlsAvailable(origin)
+        do {
+            guard cloudConsent else {
+                throw NativeError.message(L10n.pick("Для запроса к API разрешите облачную обработку в настройках.",
+                                                     "Enable cloud processing in Settings to send API requests."))
+            }
+            state.waitingForAPIKey = true
+            state.status = L10n.pick("Жду доступа к Связке ключей", "Waiting for Keychain access")
+            let parameters = try await apiConnections.parameters(for: origin.apiConnectionID)
+            guard executions[id] === state, state.preparationID == launch else { return nil }
+            guard authorized(), cloudConsent, !operationBusy, !historyPersistence.blocksSubmission, !store.writeBlocked,
+                  let now = conversations.first(where: { $0.id == id && !$0.archived }),
+                  workspaceToolBinding(now) == binding, homeControlsAvailable(now) == controls,
+                  now.messages == origin.messages, now.pendingFiles == origin.pendingFiles,
+                  now.pendingImages == origin.pendingImages, now.pendingPDFs == origin.pendingPDFs,
+                  now.pendingVideos == origin.pendingVideos, now.pendingCriteria == origin.pendingCriteria,
+                  now.draftContinuation == origin.draftContinuation else {
+                throw NativeError.message(L10n.pick("Чат или доступ изменился. Запрос не отправлен.",
+                                                     "Chat or access changed. Request not sent."))
+            }
+            return parameters
+        } catch {
+            guard executions[id] === state, state.preparationID == launch else { return nil }
+            state.finishPreparation(launch)
+            pauseNextTasks(id)
+            state.status = L10n.pick("Запрос не отправлен", "Request not sent")
+            state.flow.summary = error.localizedDescription
+            if selectedID == id { report(error) }
+            return nil
+        }
+    }
+
+    func perform(_ text: String, execution state: ConversationExecution, confirmed: Bool, operatorInput: Bool, useDraft: Bool = true, showMe: ShowMeTurn? = nil, queued: NextTask? = nil, delegatedBy: String? = nil, videoBatch: ChatVideoBatch? = nil, authorized: () -> Bool = { true }) async {
+        var api: JSONValue?
+        if !operatorInput, let origin = conversations.first(where: { $0.id == state.conversationID && $0.provider == "api" }) {
+            guard let prepared = await prepareAPIRequest(origin, state: state, authorized: authorized) else { return }
+            api = prepared
+        }
         let launch = state.takePreparation()
         defer { if videoBatch != nil && (state.activeRunID == nil || state.activeRunID == launch) { state.videoPhase = nil } }
         let conversationID = state.conversationID
@@ -262,6 +306,9 @@ extension AppModel {
                 "cloud_consent": .bool(cloudConsent), "history": .array(history),
                 "persona_enabled": .bool(usePersona),
             ]
+            if conversation.id == homeChatID, duck.present, !operatorInput, delegatedBy == nil {
+                params["duck_companion"] = .bool(true)
+            }
             if control {
                 params["pm_control"] = .bool(true)
                 params["workspace_tools_version"] = .number(1)
@@ -270,7 +317,11 @@ extension AppModel {
                 params["acp_program"] = try externalAgents.approved(conversation.acpConnectionID)
             }
             if conversation.provider == "api" && !operatorInput {
-                params["api_connection"] = try apiConnections.parameters(for: conversation)
+                guard let api else { throw CancellationError() }
+                params["api_connection"] = api
+                if useDraft && delegatedBy == nil && queued == nil && apiWebEnabled(conversation) {
+                    params["api_web"] = .bool(true)
+                }
                 if apiWorkspaceToolsAllowed(conversation) {
                     params["api_workspace_tools"] = .bool(true)
                     params["workspace_tools_version"] = .number(1)
@@ -485,9 +536,11 @@ extension AppModel {
         closeTaskUpdateQueue(execution: state)
         stopWorkspaceTools(for: state)
         if showMe?.repair == true { discardAgentGrants(for: conversationID, forgetSelection: false) }
+        let cancelledForDuck = state.flow.cancelled
         state.clearTurn()
         releaseIdleBridges()
         let saved = persist()
+        if !operatorInput { duck.finished(id: conversationID, success: saved && success, cancelled: cancelledForDuck) }
         if !saved { pauseNextTasks(conversationID) }
         else if state.flow.lease != nil { Task { @MainActor in await runNextTask(state) } }
         showMe?.saved = saved

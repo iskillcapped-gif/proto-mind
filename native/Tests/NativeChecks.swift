@@ -110,6 +110,12 @@ struct NativeChecks {
             print("Native Live voice checks: \(passed) OK")
             return
         }
+        if CommandLine.arguments.contains("--duck-only"),
+           let fixture = LaunchConfiguration.argument("--fixture"), let python = LaunchConfiguration.argument("--python") {
+            try await duckChecks(fixture: URL(fileURLWithPath: fixture), python: URL(fileURLWithPath: python), root: root)
+            print("Duck checks: \(passed) OK")
+            return
+        }
         if CommandLine.arguments.contains("--mobile-only"),
            let fixture = LaunchConfiguration.argument("--fixture"), let python = LaunchConfiguration.argument("--python"),
            let service = LaunchConfiguration.argument("--steering-service") {
@@ -185,6 +191,11 @@ struct NativeChecks {
             try await desktopPresentation(root: root)
             try await desktopCompanions(root: root)
             print("Native desktop checks: \(passed) OK")
+            return
+        }
+        if CommandLine.arguments.contains("--studio-only"), let fixture = LaunchConfiguration.argument("--fixture"),
+           let python = LaunchConfiguration.argument("--python") {
+            try await studioChecks(fixture: URL(fileURLWithPath: fixture), python: URL(fileURLWithPath: python), root: root)
             return
         }
         if CommandLine.arguments.contains("--inline-only") {
@@ -1043,6 +1054,8 @@ struct NativeChecks {
         try await learningReview(fixture: fixture, python: python, root: root)
         try await agentAccess(app: app, fixture: fixture, state: root.appendingPathComponent("integration-state"), python: python)
         try await projectlessAccess(fixture: fixture, python: python, root: root)
+        try await studioChecks(fixture: fixture, python: python, root: root)
+        try await duckChecks(fixture: fixture, python: python, root: root)
         try await imageAttachments(fixture: fixture, python: python, root: root)
         try await attachmentDrops(fixture: fixture, python: python, root: root)
         try await pdfAttachments(fixture: fixture, python: python, root: root)
@@ -1568,7 +1581,8 @@ struct NativeChecks {
                   "Context desk shows a hash-checked selected excerpt through real read-only RPC")
         try check(preview.manifest["memory_scope"].text == "shared_core_not_workspace" && preview.manifest["recall"].text == "selected_at_send_not_previewed",
                   "Context desk distinguishes shared core memory from workspace files without invented recall")
-        try check(preview.instructionPreview.value["provider"] == .string("mock")
+        try check(preview.destination == .mock && !preview.destination.requiresCloudConsent
+                  && preview.instructionPreview.value["provider"] == .string("mock")
                   && preview.instructionPreview.layers.isEmpty
                   && preview.instructionPreview.value["persona_state"] == .string("bypassed"),
                   "Context desk does not fabricate provider instructions for Mock")
@@ -1584,7 +1598,8 @@ struct NativeChecks {
             "provider":.string("claude"), "text":.string("Inspect context"),
             "conversation_id":.string(UUID().uuidString), "history":.array(longHistory)])
         let claudePreview = try NativeContextPreview(largeClaude)
-        try check(claudePreview.value["history"].items.count == 30
+        try check(claudePreview.destination == .claude && claudePreview.destination.requiresCloudConsent
+                  && claudePreview.value["history"].items.count == 30
                   && claudePreview.manifest["history"]["characters"].integer == 300_000,
                   "Claude bootstrap survives real bridge transport above 512 KiB and accepts long Unicode history")
         guard case .object(let valid) = preview.value else { throw NativeError.message("Expected context object") }
@@ -1606,8 +1621,10 @@ struct NativeChecks {
         var cloudParams = app.contextRequestParameters!
         cloudParams["provider"] = .string("codex"); cloudParams["cloud_consent"] = .bool(false)
         let cloud = try NativeContextPreview(await app.client.request("context_preview", cloudParams))
-        try check(cloud.manifest["destination"].text == "openai_cloud" && cloud.value["cloud_consent"] == .bool(false) && !app.cloudConsent && app.account.isNull,
+        try check(cloud.destination == .codex && cloud.destination.requiresCloudConsent
+                  && cloud.manifest["destination"].text == "openai_cloud" && cloud.value["cloud_consent"] == .bool(false) && !app.cloudConsent && app.account.isNull,
                   "Cloud context disclosure does not contact account/model endpoints or grant cloud consent")
+        try await contextDestinations(app: app, fixture: fixture, state: state)
         try check(cloud.manifest["recall"] == .string("read_only_current_projection_recomputed_at_send")
                   && cloud.instructionPreview.layers.map({ $0["id"].text }) == ["base_instructions", "developer_instructions"]
                   && cloud.instructionPreview.layers[1]["source"] == .string("chat_static_contract")
@@ -1632,10 +1649,47 @@ struct NativeChecks {
         app.setComposer("/context injection enable"); app.flushDraft()
         let beforeOperator = try fileBytes(state), beforeOperatorCore = try fileBytes(fixture)
         await app.refreshContextPreview()
-        try check(app.contextPreview?.manifest["operator"] == .bool(true) && app.contextPreview?.sources.isEmpty == true
+        try check(app.contextPreview?.destination == .command && app.contextPreview?.manifest["operator"] == .bool(true) && app.contextPreview?.sources.isEmpty == true
                   && app.pendingAction == nil && app.bootstrap["context_injection"] == .bool(false), "Preview of explicit mutation remains an inert operator explanation")
         try check(try fileBytes(state) == beforeOperator && fileBytes(fixture) == beforeOperatorCore, "Operator context preview changes no files")
         app.setComposer(""); app.flushDraft()
+    }
+
+    @MainActor
+    static func contextDestinations(app: AppModel, fixture: URL, state: URL) async throws {
+        let nativeBefore = try fileBytes(state), coreBefore = try fileBytes(fixture)
+        for (provider, route) in [("api", ContextDestination.api), ("acp", .acp), ("ollama", .ollama)] {
+            let preview = try NativeContextPreview(await app.serviceClient.request("context_preview", [
+                "provider": .string(provider), "model": .string("fixture"), "text": .string("Calculate 17 + 25."),
+                "conversation_id": .string(UUID().uuidString), "cloud_consent": .bool(false)]))
+            try check(preview.destination == route && route.requiresCloudConsent == (provider != "ollama")
+                      && preview.instructionPreview.value["no_network_call"].flag,
+                      "Context preview identifies \(provider) without credentials, permission or a network request")
+            guard provider == "api", case .object(let original) = preview.value,
+                  case .object(let manifest) = original["manifest"] else { continue }
+            for destination in ["mock_local", "operator_local", "external_agent", "unknown"] {
+                var changed = original, mismatch = manifest
+                mismatch["destination"] = .string(destination)
+                changed["manifest"] = .object(mismatch)
+                try check((try? NativeContextPreview(.object(changed))) == nil,
+                          "An API preview cannot claim destination \(destination)")
+            }
+        }
+        var api = ModelAPIConnection()
+        api.name = "Misleading name"; api.model = "fixture"; api.endpoint = "https://api.openai.com/v1/private-path"
+        try check(ContextDestination.api.title(connection: api, agent: nil) == "API · api.openai.com · Responses",
+                  "The API recipient uses only its actual host and format, never a name or private path")
+        api.endpoint = "http://127.0.0.1:8081/v1"; api.format = "chat_completions"
+        try check(ContextDestination.api.title(connection: api, agent: nil) == "API · 127.0.0.1:8081 · Chat Completions"
+                  && ContextDestination.acp.title(connection: api, agent: "Fixture") == "ACP · Fixture",
+                  "API displays the loopback port and an ACP agent cannot inherit the API target")
+        api.endpoint = "https://user:pass@example.com/v1"
+        let unresolved = ContextDestination.api.title(connection: nil, agent: nil)
+        try check(!unresolved.contains("Mock") && !unresolved.contains("Ollama")
+                  && ContextDestination.api.title(connection: api, agent: nil) == unresolved,
+                  "Missing and invalid API connections never claim a local diagnostic or expose credentials")
+        try check(try fileBytes(state) == nativeBefore && fileBytes(fixture) == coreBefore,
+                  "Inspecting destinations preserves both the personal state and the local core")
     }
 
     @MainActor

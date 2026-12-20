@@ -141,6 +141,8 @@ class Tasks(QObject):
         self.finished = False
         self.vault = Credentials(store.profile.secrets)
         self.running: dict[str, Execution] = {}
+        self.duck_active = lambda: False
+        self.web_sessions = {}  # Per chat + model, never part of history, exports or automation.
         self.bridges = {}
         self.services = {}
         self.factory = factory
@@ -379,6 +381,9 @@ class Tasks(QObject):
             media=media,
             criteria=criteria,
         )
+        if ("api_connection" in params and not (chat_only or ancestors or delegated_by or preserve or queued or authorized)
+                and self.web_sessions.get(chat.id) == chat.model):
+            params["api_web"] = True
         if chat_only:
             params.pop("api_workspace_tools", None)
         if ancestors or delegated_by or (preserve and not media and not queued):
@@ -414,6 +419,9 @@ class Tasks(QObject):
         control = (has_control(self.store, chat) and not
                    (project or chat_only or ancestors or delegated_by or text.startswith("/") or
                     (preserve and queued is None) or self.store.get("branch." + key)))
+        if (self.duck_active() and key == self.store.home_id() and not chat.workspace
+                and not delegated_by and not ancestors and not text.startswith("/")):
+            params["duck_companion"] = True
         if control:
             params["pm_control"] = True
         if delegated_by and chat.model.provider == "codex":

@@ -63,10 +63,13 @@ final class AppModel: ObservableObject {
     @Published var claudeAccountError: String?
     let externalAgents: ExternalAgents
     let apiConnections: ModelAPIConnections
+    let studio: MediaStudio
+    @Published var apiWebSessions: [UUID: String] = [:]
     let workspaceServices: WorkspaceServices
     @Published var workspaceDelegationEnabled: Set<UUID> = []
     let messengers: MessengerConnections
     let telegram: TelegramRemoteModel
+    let duck: DesktopDuck
     let mobile: MobileRemoteModel
     let liveVoice: LiveVoiceModel
     let responseReader = ResponseReader()
@@ -313,7 +316,7 @@ final class AppModel: ObservableObject {
          uiDefaults: UserDefaults = .standard, dictationSpeech: DictationRecognizing? = nil,
          telegram: TelegramRemoteModel? = nil, claudeAccount: ClaudeAccountModel? = nil,
          macVoice: MacVoiceConversation? = nil, desktop: DesktopPresentation? = nil,
-         automationVault: AutomationStore? = nil) {
+         automationVault: AutomationStore? = nil, apiKeyReader: ModelAPIConnections.KeyReader? = nil) {
         self.claudeAccount = claudeAccount ?? ClaudeAccountModel()
         let modeKey = NativeUIPreference.key("projectLearning", stateDirectory: configuration.stateDirectory)
         learningKey = modeKey
@@ -331,10 +334,13 @@ final class AppModel: ObservableObject {
         projectWindows = ProjectWindowMemory(directory: configuration.stateDirectory, defaults: uiDefaults)
         workspacePanels = WorkspacePanels(stateDirectory: configuration.stateDirectory, defaults: uiDefaults)
         externalAgents = ExternalAgents(configuration: configuration, defaults: uiDefaults)
-        apiConnections = ModelAPIConnections(stateDirectory: configuration.stateDirectory, defaults: uiDefaults)
+        apiConnections = ModelAPIConnections(stateDirectory: configuration.stateDirectory, defaults: uiDefaults,
+                                             readKey: apiKeyReader)
+        studio = MediaStudio(configuration: configuration, defaults: uiDefaults)
         workspaceServices = WorkspaceServices(configuration: configuration, defaults: uiDefaults)
         messengers = MessengerConnections(profile: configuration.stateDirectory, temporary: configuration.isGuest)
         self.telegram = telegram ?? TelegramRemoteModel(profile: configuration.stateDirectory)
+        duck = DesktopDuck(profile: configuration.stateDirectory, defaults: uiDefaults)
         self.mobile = MobileRemoteModel(profile: configuration.stateDirectory)
         self.desktop = desktop ?? DesktopPresentation(stateDirectory: configuration.stateDirectory, defaults: uiDefaults)
         liveVoice = LiveVoiceModel(stateDirectory: configuration.stateDirectory, defaults: uiDefaults, macVoice: macVoice)
@@ -375,6 +381,10 @@ final class AppModel: ObservableObject {
             selectedID = chat.id
         }
         composer = selected?.draft ?? ""
+        duck.app = self
+        studio.onMediaResult = { [weak duck] ready in
+            if let duck, duck.present { duck.feedback(ready ? .happy : .error, audible: duck.sound == .chirp) }
+        }
         serviceClient.onEvent = { [weak self] event in
             guard let self, let state = self.executions.values.first(where: { $0.requestID == event["request_id"].text }) else { return }
             self.receiveExecutionEvent(event, state: state)
@@ -955,8 +965,18 @@ final class AppModel: ObservableObject {
                 return (L10n.text("Каталог пока не подтверждает изображения для выбранной модели. Обновите модели или выберите совместимую; Send повторно проверит поддержку."), false)
             }
             return (L10n.text("После «Отправить» выбранные изображения уйдут в OpenAI вместе с сообщением. До этого просмотр локальный. В следующих запросах они не пересылаются автоматически."), true)
+        case "api":
+            guard cloudConsent, let chat = selected,
+                  let connection = apiConnections.items.first(where: { $0.id == chat.apiConnectionID }) else {
+                return (L10n.pick("Выберите подключение API и разрешите облачную обработку для отправки изображений.",
+                                  "Select an API connection and allow cloud processing to send images."), false)
+            }
+            let host = URL(string: connection.endpoint)?.host ?? connection.name
+            return (L10n.pick("При отправке снимки получит \(host). Модель должна поддерживать изображения. Просмотр локальный.",
+                              "Sending shares these images with \(host). The model needs vision support. Previews stay local."), true)
         default:
-            return (L10n.text("Изображения получают только Codex и Claude. Выбор локальный; Ollama, Mock и модели через API не получат эти файлы. Провайдер не меняется автоматически."), false)
+            return (L10n.pick("Для изображений выберите Codex, Claude или API с поддержкой изображений.",
+                              "For images choose Codex, Claude or a vision-capable API model."), false)
         }
     }
 

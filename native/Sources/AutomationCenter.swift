@@ -124,13 +124,15 @@ final class AutomationCenter: ObservableObject {
         stopping = false
     }
 
-    private func connection(_ spec: JSONValue) throws -> [String: JSONValue] {
-        guard let app else { throw AutomationError("storage") }
+    private func connection(_ spec: JSONValue, for bridge: BridgeClient) async throws -> [String: JSONValue] {
+        guard let app, !closed, bridge === client, !stopping else { throw AutomationError("storage") }
         var values: [String: JSONValue] = ["consent": .bool(app.cloudConsent)]
         if spec["provider"].text == "api" {
-            var chat = Conversation()
-            chat.apiConnectionID = UUID(uuidString: spec["connection"].text)
-            guard let item = try? app.apiConnections.parameters(for: chat) else { throw AutomationError("api") }
+            guard app.cloudConsent else { throw AutomationError("consent") }
+            guard let item = try? await app.apiConnections.parameters(for: UUID(uuidString: spec["connection"].text))
+            else { throw AutomationError("api") }
+            guard !closed, !stopping, bridge === client, app === self.app, !Task.isCancelled else { throw AutomationError("stop") }
+            guard app.cloudConsent else { throw AutomationError("consent") }
             values["api"] = item
         }
         if spec["provider"].text == "codex", !spec["account"].text.isEmpty {
@@ -154,12 +156,14 @@ final class AutomationCenter: ObservableObject {
     func save(_ edit: AutomationEdit, spec: JSONValue, password: String) async throws {
         let bridge = try begin(spec)
         defer { finish(bridge) }
-        var data = try connection(spec)
+        var data = try await connection(spec, for: bridge)
+        guard edit.id == editor?.id else { throw AutomationError("stale") }
         data["spec"] = spec
         data["job"] = edit.prior ?? .null
         let result = try await request(bridge, "save", data)
         guard !result["job"].isNull, edit.id == editor?.id else { throw AutomationError("stale") }
-        let verify = try connection(spec)
+        let verify = try await connection(spec, for: bridge)
+        guard edit.id == editor?.id else { throw AutomationError("stale") }
         guard data["consent"] == verify["consent"], data["api"] == verify["api"] else { throw AutomationError("consent") }
         try commit(edit.prior, result["job"], password: password)
         if let origin = edit.origin, let app, app.conversations.first(where: { $0.id == origin.id }) == origin {
@@ -242,7 +246,7 @@ final class AutomationCenter: ObservableObject {
                         fields["consent"] = .bool(app?.cloudConsent == true)
                         if let password = vault.password(for: current) { fields["password"] = .string(password) }
                     }
-                    if op == "execute" { fields.merge(try connection(spec)) { _, new in new } }
+                    if op == "execute" { fields.merge(try await connection(spec, for: bridge)) { _, new in new } }
                     let result = try await request(bridge, op, fields)
                     guard !stopping else { throw AutomationError("stop") }
                     current = try apply(result, replacing: current)

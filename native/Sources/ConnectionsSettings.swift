@@ -13,7 +13,7 @@ enum ConnectionKind: String, CaseIterable, Identifiable {
         case .api: return L10n.pick("Модели через API", "Models via API")
         case .mcp: return L10n.pick("MCP-сервисы", "MCP services")
         case .github: return "GitHub"
-        case .iphone: return "iPhone · PM Remote"
+        case .iphone: return "iPhone / iPad · PM Remote"
         case .telegramBot: return L10n.pick("Telegram-бот", "Telegram bot")
         case .messengers: return L10n.pick("Мессенджеры", "Messengers")
         }
@@ -26,7 +26,7 @@ enum ConnectionKind: String, CaseIterable, Identifiable {
         case .api: return L10n.pick("OpenAI и совместимые серверы по вашим ключам.", "OpenAI and compatible servers with your keys.")
         case .mcp: return L10n.pick("Инструменты ваших сервисов для задач PM.", "Your services' tools for PM tasks.")
         case .github: return L10n.pick("Репозитории, pull requests и задачи через GitHub CLI.", "Repositories, pull requests and issues through GitHub CLI.")
-        case .iphone: return L10n.pick("Проекты и чаты PM с вашего iPhone.", "PM projects and chats on your iPhone.")
+        case .iphone: return L10n.pick("Чаты и Уточка на iPhone и iPad.", "Chats and Duck on your iPhone or iPad.")
         case .telegramBot: return L10n.pick("Задачи и ответы через личного бота.", "Tasks and replies through your private bot.")
         case .messengers: return L10n.pick("Telegram и WhatsApp в панели рядом с задачей.", "Telegram and WhatsApp in a panel beside your work.")
         }
@@ -300,7 +300,7 @@ private struct MobileConnectionState<Content: View>: View {
             content(ConnectionState(text: L10n.pick("Ждёт подтверждения", "Needs approval"), tone: .attention, detail: pending.name))
         } else if remote.running || remote.connecting {
             content(ConnectionState(text: L10n.pick("Включено", "On"), tone: .on,
-                                    detail: devices.isEmpty ? L10n.pick("Подключите iPhone по QR-коду", "Pair an iPhone with the QR code") : devices))
+                                    detail: devices.isEmpty ? L10n.pick("Подключите устройство по QR-коду", "Pair a device with the QR code") : devices))
         } else if remote.state.endpoint.isEmpty {
             content(ConnectionState(text: L10n.pick("Не настроено", "Not set up"), tone: .off, detail: L10n.pick("Нужен частный адрес Mac через Tailscale", "Needs a private Mac address through Tailscale")))
         } else {

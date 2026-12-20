@@ -2,6 +2,22 @@ import Foundation
 
 @MainActor
 func makeRemoteModel() -> RemoteModel {
+#if DEBUG && targetEnvironment(simulator)
+    if CommandLine.arguments.contains("--duck-loopback") {
+        let temp = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("pm-duck-fixture.json")
+        let storage = RemotePreviewStorage()
+        storage.paired = nil
+        defer { try? FileManager.default.removeItem(at: temp) }
+        if let data = try? Data(contentsOf: temp), let value = try? JSONDecoder().decode(RemoteConnection.self, from: data),
+           let url = MobileWire.endpoint(value.endpoint, allowLoopback: true), url.host == "127.0.0.1",
+           url.scheme == "http", url.port != nil, MobileWire.validSecret(value.token) {
+            storage.paired = value
+        }
+        let transport = RemoteTransport()
+        transport.allowLoopback = true
+        return RemoteModel(transport: transport, persistence: storage, allowLoopback: true)
+    }
+    #endif
 #if DEBUG
     if ProcessInfo.processInfo.arguments.contains("--ui-fixture") {
         let model = RemoteModel(transport: RemotePreviewTransport(), persistence: RemotePreviewStorage())

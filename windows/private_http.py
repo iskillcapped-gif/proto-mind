@@ -71,6 +71,22 @@ def parse(raw):
     return method, url, headers.get("authorization", ""), body
 
 
+class DuckFeed:
+    """A read-only, already authenticated stream, never a command endpoint."""
+
+    def __init__(self, sample, release):
+        self.sample = sample
+        self.release = release
+        self.last = None
+        self.written = 0.0
+        self.timer = None
+
+    def close(self):
+        if self.timer:
+            self.timer.stop()
+        self.release()
+
+
 class Loopback(QObject):
     def __init__(self, owner, dispatch):
         super().__init__(owner)
@@ -79,6 +95,7 @@ class Loopback(QObject):
         self.server.setMaxPendingConnections(12)
         self.server.newConnection.connect(self.connected)
         self.clients = {}
+        self.streams = {}
         self.budget = 60
         self.tick = time.monotonic()
 
@@ -91,6 +108,7 @@ class Loopback(QObject):
     def close(self):
         self.server.close()
         for client in list(self.clients):
+            self.end_stream(client)
             client.abort()
         self.clients.clear()
 
@@ -111,15 +129,65 @@ class Loopback(QObject):
             c.setReadBufferSize(HEAD + BODY + 5)
             c.disconnected.connect(lambda c=c: self.disconnected(c))
             c.readyRead.connect(lambda c=c: self.handle(c))
-            QTimer.singleShot(8000, c, c.abort)
+            QTimer.singleShot(8000, c, lambda c=c: self.timeout(c))
             if c.bytesAvailable():
                 self.handle(c)
 
+    def timeout(self, c):
+        if c in self.clients and c not in self.streams:
+            c.abort()
+
+    def end_stream(self, c):
+        stream = self.streams.pop(c, None)
+        if stream is not None:
+            stream.close()
+
     def disconnected(self, c):
+        self.end_stream(c)
         self.clients.pop(c, None)
         c.deleteLater()
 
+    def stream(self, c, feed):
+        self.clients[c] = None
+        self.streams[c] = feed
+        c.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+                b"Transfer-Encoding: chunked\r\nConnection: close\r\n"
+                b"Cache-Control: no-store, no-transform\r\nX-Accel-Buffering: no\r\n"
+                b"X-Content-Type-Options: nosniff\r\n\r\n")
+        feed.timer = QTimer(c, interval=42)
+        feed.timer.timeout.connect(lambda: self.frame(c))
+        feed.timer.start()
+        self.frame(c)
+
+    def frame(self, c):
+        feed = self.streams.get(c)
+        if not feed:
+            return
+        try:
+            now = time.monotonic()
+            row = feed.sample()
+            if row is not None and c.bytesToWrite() < 4096:
+                if feed.last == row and now - feed.written < 0.83:
+                    return
+                wire = b"data: " + encode(row).encode() + b"\n\n"
+                if len(wire) <= 510:
+                    chunk = f"{len(wire):x}\r\n".encode() + wire + b"\r\n"
+                    if c.write(chunk) == len(chunk):
+                        feed.last = row
+                        feed.written = now
+                        return
+            elif row is not None and now - feed.written < 5:
+                return
+        except Exception:
+            pass  # No token, animation state or socket content belongs in a log.
+        self.end_stream(c)
+        c.abort()
+
     def handle(self, c):
+        if c in self.streams:
+            self.end_stream(c)
+            c.abort()
+            return
         if self.clients.get(c) is None:
             return
         try:
@@ -129,6 +197,9 @@ class Loopback(QObject):
                 return
             self.clients[c] = None
             status, item = self.dispatch(*req)
+            if isinstance(item, DuckFeed) and status == 200:
+                self.stream(c, item)
+                return
             payload = encode(item).encode()
         except Refused as ex:
             status, payload = ex.status, encode(dict(error=ex.code)).encode()

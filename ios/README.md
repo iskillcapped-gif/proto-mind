@@ -1,10 +1,39 @@
-# PM Remote for iPhone
+# PM Remote for iPad and iPhone
 
-Native iOS 17+ companion to the **running Proto-Mind Mac app**. It shares PM's
-existing conversations and per-conversation execution; it does not run another
-model backend on the phone. An iPad layout is included in the same target.
+Native iOS and iPadOS 17+ companion to **Proto-Mind for macOS or Windows**.
+The paired computer owns the conversations and runs the tasks.
 
-## PM Remote 0.2.0
+## PM Remote 0.3.2 · Duck
+
+Open **Duck** in the top bar for a full-screen local preview. Drag your finger,
+tap the character, or try **One more project**. Duck starts silent. For a live
+companion, use desktop 0.90.0 or later and complete the pairing steps below.
+
+- Enable **Duck** beside the paired device on the computer. iPad opens Duck on
+  first connection by default. The menu lets you change this behavior, choose
+  which side of the display the tablet is on, keep the screen awake while this
+  view is open, or pick **Silent**, **Chirps** or **Voice**. Hide the controls
+  with the viewfinder and tap the picture to return.
+- Only one device at a time can host the live character. Backgrounding or
+  closing the tablet view releases its lease. The ordinary desktop cube
+  remains usable while Duck visits. A lost connection may take a few seconds
+  to clear. The app retries the read-only stream with bounded backoff.
+- **Duck access is separate from chat access**. It reveals relative gaze,
+  activity, the number of tasks (capped at nine) and the level of live speech.
+  It includes activity in unshared chats, with no titles, contents, audio,
+  images, keyboard input or other personal payloads in the animation stream.
+- To talk, separately share your home chat or another chat in PM. Choose
+  that conversation, dictate or type, then review and send. The mic button
+  requests device-only local recognition. Use the keyboard where that is
+  unavailable. **Voice** reads the first 1,200 characters of the matched reply
+  on this device. Expand the card to read the received reply. Stopping playback
+  preserves the text. Normal refresh pauses transcript downloads for the chat
+  behind Duck. Ambiguous and older replies are never automatically spoken.
+  The selected provider's normal billing and this chat's desktop access still
+  apply. A live GPT or system voice session on the desktop stays on the desktop.
+- [Руководство по Уточке](../native/DUCK.md)
+
+## Chat features
 
 - Projects and explicitly shared chats, current model/account/access labels.
 - Saved messages, earlier-message pages, current streamed answer and task state.
@@ -21,22 +50,22 @@ model backend on the phone. An iPad layout is included in the same target.
   tool permission are **not** inherited. Enable those separately on the Mac.
 - Phone drafts and pending command IDs survive an app restart. Mac drafts and
   navigation are preserved. Closing the phone client does not stop accepted work.
-- Russian/English follows the iPhone language; Dynamic Type and light/dark system
+- Russian/English follows the device language; Dynamic Type and light/dark system
   appearance are supported.
 
-Attachments, provider/account switching, push
-notifications, background polling and voice are not part of this version. Files
-remain on the Mac. The phone shows response completion, not verified task success.
+Attachments, provider/account switching, push notifications and background polling
+are outside this version. Files remain on the computer. A response completing
+does not establish that every task action succeeded.
 The transcript is text only; long messages/live output and task-update previews
 are bounded. No provider credentials or raw tool logs are transferred.
 
 ## Build and install
 
 Open `ProtoMindRemote.xcodeproj` in full Xcode with its iOS platform installed.
-Choose your **Personal Team** in Signing & Capabilities and pair your iPhone in
-Xcode Device Hub. iOS 27+ supports first pairing over Wi-Fi; on earlier iOS versions,
-connect and unlock the phone with a data cable for the first pairing. Enable
-Developer Mode if iOS requests it, select the phone, and Run. After pairing, Xcode
+Choose your **Personal Team** in Signing & Capabilities and pair your device in
+Xcode Device Hub. iOS 27 and iPadOS 27 support initial Wi-Fi pairing. On earlier versions,
+connect and unlock the device with a data cable for the first pairing. Enable
+Developer Mode if iOS requests it, select the device, and Run. After pairing, Xcode
 can install over the same Wi-Fi network. An iPhone XS Max on iOS 18 is supported
 by this app, but still needs that initial cable connection.
 The bundle ID is `com.virencore.ProtoMindRemote`; change it to a unique ID if your
@@ -60,18 +89,19 @@ Do not commit a personal team, signing credentials or `xcuserdata`.
 
 ## Private connection, including away from home
 
-1. Install [Tailscale](https://tailscale.com/download) on the Mac and iPhone and
+1. Install [Tailscale](https://tailscale.com/download) on the computer and your iPad or iPhone and
    connect them to the same private tailnet. Personal use has a free plan. Do not
    enable Funnel or make a public tunnel for this listener.
-2. On the Mac, run `tailscale serve --bg 8765`. Follow Tailscale's HTTPS setup and
+2. On the computer, run `tailscale serve --bg 8765`. Follow Tailscale's HTTPS setup and
    copy the resulting `https://your-mac.your-tailnet.ts.net` address. If using the
    standalone Mac app without its CLI integration, its executable is
    `/Applications/Tailscale.app/Contents/MacOS/Tailscale`.
-3. In PM: **Settings → Connections → iPhone · PM Remote**. Save that HTTPS address
+3. In PM: **Settings → Connections → iPhone / iPad · PM Remote**. Save that HTTPS address
    and enable **Accept commands from PM Remote**. Choose **Shared chats**.
 4. Create a pairing QR code. In PM Remote, scan it (or paste the pairing link).
-   Return to the Mac and approve the requesting iPhone by name.
-5. Keep the Mac awake, PM open and Tailscale connected. PM remote access starts
+   Return to the computer and approve the requesting device by name. Turn on
+   **Duck** for this device if you want the live animation.
+5. Keep the computer awake, PM open and Tailscale connected. PM remote access starts
    **off after every PM restart**, even if Tailscale Serve is still configured.
 
 The listener binds only to `127.0.0.1:8765`. TLS is terminated by the operator's
@@ -111,6 +141,32 @@ of a mutation after a timeout, reconnect, reload or app restart. The client only
 queries its receipt; unresolved delivery requires checking the conversation.
 
 ## Verification
+
+The iOS test suite covers the pose schema, wake priorities, per-turn reply
+matching and no retry after uncertain delivery. The UI test rotates a simulator,
+pets Duck, runs the night scene and verifies the return to normal controls.
+Use `bash scripts/test_native.sh --duck-only` on Mac for the real loopback
+stream and a disposable profile. No microphone, real account or task is used
+by these tests. The simulator-only debug flag `--duck-preview` opens Duck
+directly. Device builds do not include the loopback fixture.
+
+For an optional end-to-end check, use an already booted disposable iPad
+simulator named with the prefix `PM Duck QA`. Install the Debug app on that
+simulator first. From the repository root, start
+`PYTHONPATH=. python3 -B scripts/duck_simulator_host.py "$UDID"`.
+When the fixture is ready, run the following in a second terminal against the
+same simulator. The Qt test profile uses only the offline mock provider.
+
+```sh
+xcodebuild test -project ios/ProtoMindRemote.xcodeproj -scheme ProtoMindRemote \
+  -destination "id=$UDID" -derivedDataPath ios/build -parallel-testing-enabled NO \
+  -only-testing:ProtoMindRemoteUITests/DuckLaunchTests/testPairedChatMessage \
+  'OTHER_SWIFT_FLAGS=$(inherited) -DPM_DUCK_LOOPBACK_QA' CODE_SIGN_IDENTITY=-
+```
+
+The app consumes a one-use test fixture in its simulator container. The host
+verifies a single submitted message and reply, retention of the desktop draft
+and release of the display lease. No real key or live provider is needed.
 
 `bash scripts/test_native.sh --mobile-only` exercises the real loopback HTTP
 listener, pairing/approval, allowlist, two parallel fixture tasks, steering, exact

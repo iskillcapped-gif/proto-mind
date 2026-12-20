@@ -68,10 +68,14 @@ struct LiveVoiceView: View {
     @ObservedObject var app: AppModel
     @ObservedObject var voice: LiveVoiceModel
     @ObservedObject private var screen: LiveScreenShare
+    @ObservedObject private var character: DesktopDuck
+    @ObservedObject private var desktop: DesktopPresentation
     init(app: AppModel, voice: LiveVoiceModel) {
         self.app = app
         self.voice = voice
         self.screen = voice.screen
+        self.character = app.duck
+        self.desktop = app.desktop
     }
     @State private var history = false
     @State private var localName = ""
@@ -97,7 +101,13 @@ struct LiveVoiceView: View {
                 LiveScreenCard(screen: screen)
             } else {
                 ZStack {
-                    VoiceOrb(state: orb, levels: voice.levels, visible: app.showLiveVoice).equatable()
+                    if character.onDesktop && !desktop.enabled && app.showLiveVoice {
+                        DuckSurface(compact: false, russian: L10n.language.rawValue == "ru", sample: { character.sample() })
+                            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                            .padding(.horizontal, 12).padding(.vertical, 6)
+                    } else {
+                        VoiceOrb(state: orb, levels: voice.levels, visible: app.showLiveVoice).equatable()
+                    }
                     DesktopWindowDragArea().accessibilityHidden(true)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity).layoutPriority(0)
             }

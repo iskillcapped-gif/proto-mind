@@ -120,18 +120,26 @@ def verify():
         pack = install(folder, PACKS["en"])
         assert pack.available(folder)
         file = folder / "Пример.wav"
-        result = subprocess.run(
-            [
-                str(Path(os.environ["WINDIR"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"),
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                SAMPLE,
-            ],
-            check=False,
-            env={**os.environ, "PM_SPEECH_TEST": str(file)},
-            timeout=30,
-        )
+        # SAPI occasionally stalls in the default STA on a fresh Windows VM.
+        # Retry only the disposable offline fixture, never the app or its assertions.
+        for attempt in range(2):
+            try:
+                result = subprocess.run(
+                    [
+                        str(Path(os.environ["WINDIR"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"),
+                        "-NoProfile", "-NonInteractive", "-MTA", "-Command", SAMPLE,
+                    ],
+                    check=False,
+                    env={**os.environ, "PM_SPEECH_TEST": str(file)},
+                    timeout=45,
+                )
+                break
+            except subprocess.TimeoutExpired:
+                if attempt:
+                    raise
+                print("SAPI fixture timed out. Regenerating once in a fresh process.", flush=True)
+                for wav in folder.glob("Пример.wav*"):
+                    wav.unlink()
         if result.returncode == 2:
             print("No installed English SAPI voice. Checking the local recognizer on silence only.")
             pcm = bytes(48000)

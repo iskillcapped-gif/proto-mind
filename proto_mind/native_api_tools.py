@@ -7,24 +7,34 @@ import ssl
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from proto_mind.native_workspace_tools import CATALOG, TOOLS, GUIDANCE, validate_arguments
+from proto_mind.native_workspace_tools import TOOLS, GUIDANCE, validate_arguments
 from proto_mind.native_progress import WorkLog
+from proto_mind.native_public_web import PublicWeb, WEB_TOOLS, WEB_GUIDANCE
 
 
 def run_api_tools(transport, model, instructions, history, prompt, on_delta):
     connection = transport.connection
     responses = connection['format'] == 'responses'
-    conversation = [*history, {'role': 'user', 'content': prompt}]
+    conversation = [*history, {'role': 'user', 'content': transport.user_content(prompt)}]
     seen = set()
     progress = WorkLog(transport.on_progress, "chat")
     outcome = "failed"
     channel = transport.workspace_tools
-    guidance = "" if getattr(channel, "control", False) else GUIDANCE
+    web = PublicWeb(transport.cancelled) if transport.web else None
+    guidance = "" if channel is None or getattr(channel, "control", False) else GUIDANCE
+    rows = list(getattr(channel, "definitions", TOOLS)) if channel is not None else []
+    if web:
+        rows.extend(WEB_TOOLS)
+        guidance += WEB_GUIDANCE
+    catalog = {entry["name"]: entry for entry in rows}
+    max_context = 4_000_000 + sum((len(image.data) + 2) // 3 * 4 + 512 for image in transport.images)
     definitions = [{'type': 'function', 'name': row['name'], 'description': row['description'],
-                    'parameters': row['inputSchema'], 'strict': True} for row in getattr(channel, "definitions", TOOLS)]
+                    'parameters': row['inputSchema'], 'strict': True} for row in rows]
     try:
         while not transport.cancelled.is_set():
-            if len(json.dumps(conversation, ensure_ascii=False).encode()) > 4_000_000:
+            if web and not web.remaining and channel is None and len(seen) > 12:
+                raise RuntimeError("Public web call limit reached.")
+            if len(json.dumps(conversation, ensure_ascii=False).encode()) > max_context:
                 raise RuntimeError('API tool context is full. Review the saved work before continuing in a new turn.')
             payload = {'model': model, 'stream': True, 'parallel_tool_calls': False}
             if responses:
@@ -52,13 +62,16 @@ def run_api_tools(transport, model, instructions, history, prompt, on_delta):
                 try:
                     if not isinstance(raw,str) or len(raw)>32_000: raise ValueError('Invalid tool arguments.')
                     args = json.loads(raw)
-                    validate_arguments(name, args, getattr(channel, "catalog", CATALOG))
+                    validate_arguments(name, args, catalog)
                     row = {'id': str(uuid4()), 'kind': 'dynamicToolCall', 'tool': name, 'status': 'inProgress'}
                     # Persist only the catalog name and lifecycle. Arguments, credentials,
                     # returned page text and document contents never enter the tool journal.
                     transport.on_activity({'event': 'agent_activity', 'item': dict(row)})
                     progress.tool(row)
-                    result = transport.workspace_tools.call(name,args)
+                    if web and name in {"pm_web_search", "pm_web_read"}:
+                        result = web.call(name, args)
+                    else:
+                        result = channel.call(name, args)
                     # Image tool results are explicit multimodal context, not stringified base64.
                     image = result.get('image_url') if isinstance(result,dict) else None
                     metadata = {k:v for k,v in result.items() if k != 'image_url'} if image else result
@@ -96,7 +109,7 @@ def exchange(transport, payload, responses, on_delta):
         transport.http.request('POST',path,body=json.dumps(payload,ensure_ascii=False).encode(),headers=headers)
         transport.stream_socket=transport.http.sock
         response=transport.http.getresponse()
-        if response.status!=200: raise RuntimeError(f'API returned HTTP {response.status}. No retry or tool-mode fallback.')
+        if response.status!=200: raise transport.request_error(response.status)
         while True:
             if transport.cancelled.is_set(): raise RuntimeError('API tool turn stopped.')
             line=response.readline(1_048_577)

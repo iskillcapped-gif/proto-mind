@@ -9,7 +9,7 @@ enum WorkspaceExitPrompt: String, Identifiable {
 extension AppModel {
     func canTerminateWorkspace() -> Bool {
         // Do not interrupt a shared persistence operation, including after an earlier failed exit.
-        guard !globalBusy, !showMe.busy, !downloads.busy, !automations.busy else { exitPrompt = .busy; discardUnsavedOnExit = false; return false }
+        guard !globalBusy, !showMe.busy, !downloads.busy, !studio.busy, !automations.busy else { exitPrompt = .busy; discardUnsavedOnExit = false; return false }
         if discardUnsavedOnExit { discardUnsavedOnExit = false; return true }
         guard saveBeforeExit() else { exitPrompt = .unsaved; return false }
         return true

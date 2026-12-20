@@ -174,7 +174,8 @@ extension AppModel {
                     finished?(.object(["status": .string("needs_attention"), "answer": .string("")]))
                     return
                 }
-                await perform(text, execution: state, confirmed: false, operatorInput: false, useDraft: false, delegatedBy: delegatedBy)
+                await perform(text, execution: state, confirmed: false, operatorInput: false, useDraft: false,
+                              delegatedBy: delegatedBy, authorized: permitted)
                 if var result = try? liveVoiceTaskStatus(id) {
                     if conversations.first(where: { $0.id == id })?.messages.last?.id == lastMessageBefore {
                         result = .object(["status": .string("needs_attention"), "answer": .string(L10n.text("Запрос не удалось сохранить или запустить. Проверьте сообщение об ошибке в приложении."))])

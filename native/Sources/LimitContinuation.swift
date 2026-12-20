@@ -131,6 +131,7 @@ extension AppModel {
            Self.claudeLimitPrefixes.contains(where: chat.messages[last].text.hasPrefix), chat.messages[last].isError {
             conversations[index].messages[last].limitOrigin = ClaudeLimitOrigin(workspace: chat.workspacePath)
         }
+        if path != nil && chat.id == selectedID { duck.newProject() }
         conversations[index].workspacePath = path
         if chat.id == selectedID { projectWindows.projectChanged(self) }
     }

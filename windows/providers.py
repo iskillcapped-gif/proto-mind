@@ -352,8 +352,8 @@ class NewAPI(Sheet):
         self.body.addWidget(
             text(
                 t(
-                    "The key goes only to this endpoint. API use can incur fees. HTTP is only supported on localhost.",
-                    "Ключ передаётся только на этот адрес. Запросы могут быть платными. HTTP доступен только на localhost.",
+                    "The key goes only to this endpoint. API charges may apply. Images require vision. The globe enables Bing search and public pages with function calling.",
+                    "Ключ передаётся только на этот адрес. Запросы могут быть платными. Для картинок нужна модель со зрением. Глобус включает поиск Bing и чтение сайтов через вызовы функций.",
                 ),
                 13,
                 SOFT,

@@ -52,14 +52,24 @@ struct MobileHTTPFailure: Error {
     static let badRequest = MobileHTTPFailure(status: 400, code: "bad_request")
 }
 
+/// An authenticated, one-way stream. Never exposes a chat or accepts a command.
+struct MobileDuckFeed {
+    let frame: @MainActor () -> DuckFrame?
+    let finish: @MainActor () -> Void
+}
+
 struct MobileHTTPResponse {
     let status: Int
     let data: Data
+    var duck: MobileDuckFeed? = nil
     static func json<T: Encodable>(_ value: T, status: Int = 200) -> Self {
         Self(status: status, data: (try? MobileWire.encoder().encode(value)) ?? Data("{}".utf8))
     }
     static func error(_ status: Int, _ code: String) -> Self { .json(MobileAPIError(error: code), status: status) }
     var bytes: Data {
+        if duck != nil {
+            return Data("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nCache-Control: no-store, no-transform\r\nX-Accel-Buffering: no\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n".utf8)
+        }
         var result = Data("HTTP/1.1 \(status) \(status < 400 ? "OK" : "Error")\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: \(data.count)\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n".utf8)
         result.append(data); return result
     }
@@ -104,7 +114,8 @@ final class MobileHTTPServer {
     }
 }
 
-private final class MobileHTTPPeer {
+/// All mutable state is confined to the listener queue. Only immutable frames cross to it.
+private final class MobileHTTPPeer: @unchecked Sendable {
     let connection: NWConnection
     let queue: DispatchQueue
     let handler: MobileHTTPServer.Handler
@@ -113,6 +124,9 @@ private final class MobileHTTPPeer {
     var handled = false
     var closed = false
     var timeout: DispatchWorkItem?
+    private var feed: MobileDuckFeed?
+    private var previous: DuckFrame?
+    private var lastWrite: TimeInterval = 0
     init(connection: NWConnection, queue: DispatchQueue, handler: @escaping MobileHTTPServer.Handler, finished: @escaping () -> Void) {
         self.connection = connection; self.queue = queue; self.handler = handler; self.finished = finished
     }
@@ -143,10 +157,55 @@ private final class MobileHTTPPeer {
     }
     func reply(_ response: MobileHTTPResponse) {
         guard !closed else { return }; handled = true
-        connection.send(content: response.bytes, completion: .contentProcessed { [weak self] _ in self?.close() })
+        if let feed = response.duck {
+            self.feed = feed
+            timeout?.cancel(); timeout = nil
+            bytes = Data()
+            // EOF or any additional input ends this read-only subscription.
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 1) { [weak self] _, _, _, _ in self?.close() }
+            write(response.bytes)
+        } else {
+            connection.send(content: response.bytes, completion: .contentProcessed { [weak self] _ in self?.close() })
+        }
+    }
+    private func write(_ chunk: Data) {
+        let watchdog = DispatchWorkItem { [weak self] in self?.close() }
+        timeout = watchdog
+        queue.asyncAfter(deadline: .now() + 5, execute: watchdog)
+        connection.send(content: chunk, completion: .contentProcessed { [weak self] failure in
+            guard let self, !self.closed else { return }
+            if failure != nil { self.close(); return }
+            self.timeout?.cancel(); self.timeout = nil
+            self.nextFrame()
+        })
+    }
+    private func nextFrame() {
+        guard !closed, let feed else { return }
+        queue.asyncAfter(deadline: .now() + .milliseconds(42)) { [weak self] in
+            guard let self, !self.closed else { return }
+            Task { @MainActor in
+                let frame = feed.frame()
+                self.queue.async { self.push(frame) }
+            }
+        }
+    }
+    private func push(_ value: DuckFrame?) {
+        guard !closed else { return }
+        guard let frame = value, frame.valid else { close(); return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard frame != previous || now-lastWrite >= 0.83 else { nextFrame(); return }
+        guard let data = try? JSONEncoder().encode(frame), data.count < 490 else { close(); return }
+        previous = frame; lastWrite = now
+        var chunk = Data((String(data.count + 8, radix: 16) + "\r\ndata: ").utf8)
+        chunk.append(data); chunk.append(Data("\n\n\r\n".utf8))
+        write(chunk)
     }
     func close() {
         guard !closed else { return }; closed = true; timeout?.cancel(); timeout = nil
+        if let feed {
+            self.feed = nil
+            Task { @MainActor in feed.finish() }
+        }
         connection.cancel(); finished()
     }
 }

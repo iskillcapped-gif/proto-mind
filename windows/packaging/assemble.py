@@ -37,6 +37,9 @@ EXTRAS = (
     "proto_mind/recall_vectors.bin",
     "proto_mind/recall_vectors.LICENSE",
     "proto_mind/inline_app.html",
+    "proto_mind/media_studio.html",
+    "proto_mind/duck.html",
+    "proto_mind/duck-chirp.wav",
     "proto_mind/interactive_demo.html",
     "proto_mind/voice_samples.json",
 )
@@ -275,7 +278,7 @@ def main():
             [str(dest / "runtime/python.exe"), "-X", "utf8", "-B", str(HERE / "verify_speech.py")],
             check=True,
             cwd=dest,
-            timeout=180,
+            timeout=240,
         )
     print("Verifying the launcher, real desktop and packaged WebEngine", flush=True)
     check_desktop(dest, work / "assembled-test")

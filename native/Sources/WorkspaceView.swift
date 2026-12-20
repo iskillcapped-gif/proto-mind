@@ -516,6 +516,9 @@ struct ChatView: View {
                     Button(L10n.pick("Продолжить задачу", "Continue task")) { Task { await model.resumeWorkspaceContinuation(id: id) } }
                 }.padding(12).background(NativeTheme.composer, in: RoundedRectangle(cornerRadius: 12)).padding(.horizontal, inset)
             }
+            if let target = conversationID ?? model.selectedID {
+                StudioBadge(app: model, studio: model.studio, chat: target).id(target).padding(.horizontal, inset)
+            }
             ComposerView(model: model, conversationID: conversationID, panel: panel, showInteractiveDemo: { exampleID = UUID() })
                 .padding(.horizontal, inset).padding(.top, 7).padding(.bottom, desktopGlass ? 18 : 8).background(desktopGlass ? Color.clear : canvas)
         }
@@ -721,7 +724,15 @@ struct MessageView: View {
                                              conversationID: id, message: message)
                     }
                 } else {
-                    MessageMarkdownView(text: message.text, copy: model.copy, openLink: { openLink($0) }, highlight: highlight,
+                    let script = message.role == "assistant" && !message.isError && highlight.isEmpty
+                        ? StudioScript.find(message.text) : nil
+                    if let script, let id = conversationID ?? model.selectedID {
+                        Button { model.openMediaStudio(id, in: presentations, assistant: message.text) } label: {
+                            Label(L10n.pick("Открыть сценарий", "Open storyboard") + " · " + String(script.count),
+                                  systemImage: "movieclapper").padding(.horizontal, 7)
+                        }.buttonStyle(.nativeHover).foregroundStyle(Color.accentColor)
+                    }
+                    MessageMarkdownView(text: script?.rest ?? message.text, copy: model.copy, openLink: { openLink($0) }, highlight: highlight,
                                         previewMode: message.role == "assistant" && !message.isError ? .answer : .disabled)
                         .equatable().id(conversationID)
                         .frame(maxWidth: .infinity, alignment: .leading)

@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; connect-src 'none'; frame-src 'none'; object-src 'none'">
+<title>Proto-Mind · Studio</title>
+<style>
+:root{color-scheme:dark;--accent:#72e2ce;--bg:#151719;--layer:#202326;--inner:#171a1c;--muted:#a6aeb7;--main:#f5f7f9;--line:#ffffff17;--focus:#ffffff35;--warn:#ffbe79;--raise:#ffffff09;--violet:#b7a2fc;--blue:#86bcff;--rose:#ff9cac}
+:root.light{color-scheme:light;--bg:#f7f8fa;--layer:#fff;--inner:#f3f4f6;--muted:#586371;--main:#1a2229;--line:#1b253a1d;--focus:#1b253a40;--warn:#905304;--raise:#00000007;--violet:#7050bd;--blue:#205dba;--rose:#a62c4a}
+*{box-sizing:border-box}html,body{margin:0;height:100%;font:14px/1.42 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:var(--bg);color:var(--main)}
+body{display:flex;flex-direction:column}button,input,select,textarea{font:inherit;color:inherit;border-radius:9px;border:1px solid var(--line);background:var(--inner);min-width:0;padding:8px 10px;outline:none}
+button,select{cursor:pointer}button{display:inline-flex;gap:7px;align-items:center;justify-content:center;line-height:1.22;background:var(--raise);font-weight:520;min-height:34px;transition:background .15s,border-color .15s}
+button:hover,select:hover{background:color-mix(in srgb,var(--main) 8%,var(--layer));border-color:var(--focus)}
+button:focus-visible,select:focus-visible,input:focus,textarea:focus{box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 42%,transparent)}
+button:disabled{opacity:.45;cursor:default}button.primary{background:var(--accent);color:#102026;border-color:transparent;font-weight:650}
+button.primary:hover{filter:brightness(1.07)}button.flat{background:none;border-color:transparent;color:var(--muted)}button.flat:hover{color:var(--main);background:var(--raise)}
+button.mini{min-height:29px;padding:5px 8px;font-size:12px}button.selected{color:var(--main);background:var(--layer);box-shadow:0 1px 5px #0001;border:1px solid var(--line)}
+input,select,textarea{width:100%}textarea{resize:vertical;min-height:67px;max-height:280px;line-height:1.48}input[type=checkbox]{accent-color:var(--accent);width:15px;height:15px}
+p,h2,h3{margin:0}h2{font-size:19px;letter-spacing:-.4px}h3{font-size:14px}p{color:var(--muted);font-size:13px;overflow-wrap:anywhere}small{color:var(--muted);font-size:12px}
+nav,footer{flex-shrink:0;display:flex;align-items:center;gap:4px;padding:10px clamp(10px,3vw,26px);flex-wrap:wrap}nav{border-bottom:1px solid var(--line)}footer{gap:10px;border-top:1px solid var(--line);background:var(--bg);padding-block:12px}
+main{flex:1;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--focus) transparent}#content{max-width:1000px;margin:auto;padding:18px clamp(10px,3vw,26px);display:grid;gap:13px;min-width:0}
+#banner{display:none;padding:9px 16px;background:color-mix(in srgb,var(--warn) 10%,var(--bg));color:var(--warn);overflow-wrap:anywhere;font-size:13px}
+#banner:not(:empty){display:block}footer:empty{display:none}.stack{display:grid;gap:9px;min-width:0}.row{display:flex;gap:8px;align-items:center;min-width:0;flex-wrap:wrap}.grow{flex:1;min-width:0;overflow-wrap:anywhere}
+.card{padding:15px;background:var(--layer);border-radius:15px;display:grid;gap:11px;border:1px solid var(--line);min-width:0}
+.track{--tone:var(--blue);position:relative}.track[data-kind=music]{--tone:var(--violet)}.track[data-kind=effect]{--tone:var(--rose)}.track[data-kind=speech]{--tone:var(--accent)}
+.pill{display:inline-flex;font-size:12px;align-items:center;border-radius:7px;padding:5px 9px;line-height:1.3;gap:7px;color:var(--tone,var(--accent));background:color-mix(in srgb,var(--tone,var(--accent)) 10%,transparent);font-weight:600}
+.light .pill{color:color-mix(in srgb,var(--tone,var(--accent)) 68%,black)}
+.row .pill{max-width:100%;overflow-wrap:anywhere}.labels{display:flex;flex-wrap:wrap;align-items:end;gap:10px}.labels label{flex:1;min-width:86px;display:grid;gap:4px}.labels .wide{flex:3;min-width:min(200px,100%)}
+label small{font-weight:500}.inline{display:inline-flex;gap:5px;align-items:center;font-size:13px;cursor:pointer}.inline input{width:auto;min-width:48px}
+.orange{color:var(--warn)}.visual{background:linear-gradient(112deg,color-mix(in srgb,var(--accent) 9%,var(--layer)),var(--layer) 75%);border-color:color-mix(in srgb,var(--accent) 16%,var(--line))}
+.rail{display:flex;gap:5px;min-height:35px;align-items:stretch}.rail button{padding:0;border-radius:7px;background:color-mix(in srgb,var(--tone) 14%,var(--inner));border-color:color-mix(in srgb,var(--tone) 24%,transparent);color:var(--tone);font-size:12px;overflow:hidden;min-height:32px;white-space:nowrap}
+.rail button:hover{border-color:var(--tone)}.rail b{overflow:hidden;text-overflow:ellipsis;padding:4px 6px}
+.info{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(268px,100%),1fr));gap:12px}.info>.card{align-content:start}
+.tag{font-variant-numeric:tabular-nums;font-size:12px;color:var(--muted)}.line{height:1px;background:var(--line)}
+.progress{background:var(--line);height:4px;overflow:hidden;border-radius:3px}.progress i{display:block;width:30%;height:100%;background:var(--accent);border-radius:4px;animation:move 1.7s ease-in-out infinite alternate}
+@keyframes move{to{transform:translateX(235%)}}@media(prefers-reduced-motion:reduce){.progress i{animation:none}}
+svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.65;stroke-linejoin:round;stroke-linecap:round;flex-shrink:0}
+nav button{border:none;font-size:13px}select:disabled,input:disabled,textarea:disabled{opacity:.65}
+.cost{font-size:14px;font-weight:630;font-variant-numeric:tabular-nums}.note{font-size:12px;color:var(--muted);max-width:560px}.cap{font-size:11px;letter-spacing:1.3px;font-weight:650;color:var(--muted);text-transform:uppercase}
+@media(max-width:510px){nav{padding:6px 7px;gap:1px}nav button{flex:1;font-size:12px;padding-inline:6px}nav svg{display:none}.card{padding:11px}.labels{gap:6px}.labels .wide{flex-basis:100%}footer{padding-block:9px}.row{gap:6px}.tools button{font-size:12px;padding:7px}.tag{font-size:11px}}
+@media(max-width:365px){nav button{padding:4px;font-size:11px}footer>*{flex-basis:100%!important}.card{padding:9px}h2{font-size:16px}.tag{max-width:140px}}
+</style></head>
+<body><nav id="nav"></nav><div id="banner" role="status"></div><main id="main"><div id="content"></div></main><footer id="bottom"></footer>
+<script>/*PM_QT_BOOTSTRAP*/</script>
+<script>
+'use strict';
+const el=id=>document.getElementById(id),main=el('main'),content=el('content'),footer=el('bottom'),nav=el('nav'),banner=el('banner')
+let lang='en',page='edit',db=null,model={},active=false,live=null,loaded=false,busy=false,linked=[],defaults={},voices=[],draft=null,idea='',pendingRef=null,stashed=null
+const t=(en,ru)=>lang==='ru'?ru:en
+const kindName=k=>({video:t('Video','Видео'),music:t('Music','Музыка'),speech:t('Voiceover','Озвучка'),effect:t('Sound effect','Эффект')})[k]
+const paths={video:'M3 5h12v14H3z M15 10l6-4v12l-6-4z',music:'M9 17V5l11-2v12 M9 17a3 3 0 1 1-3-3h3 M20 15a3 3 0 1 1-3-3h3',speech:'M5 9v6m4-10v14m4-17v20m4-16v12m4-9v6',effect:'M4 12h3l3-9 4 18 3-9h4',add:'M12 5v14M5 12h14',up:'M6 15l6-6 6 6',down:'M6 9l6 6 6-6',remove:'M6 6l12 12M6 18L18 6',play:'M7 4v16l13-8z',save:'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',file:'M3 5h7l2 2h9v12H3z',library:'M3 4h7v7H3zM14 4h7v7h-7zM3 15h7v5H3zM14 15h7v5h-7z',edit:'M4 4h16v16H4zM4 9h16m-11 0v11',links:'M9 8H6a4 4 0 0 0 0 8h3m6-8h3a4 4 0 0 1 0 8h-3M8 12h8',star:'M12 2l2.5 7.5L22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5z'}
+function node(tag,cls='',label=''){let n=document.createElement(tag);if(cls)n.className=cls;if(label)n.textContent=label;return n}
+function icon(name){let ns='http://www.w3.org/2000/svg',s=document.createElementNS(ns,'svg'),p=document.createElementNS(ns,'path');s.setAttribute('viewBox','0 0 24 24');s.setAttribute('aria-hidden','true');p.setAttribute('d',paths[name]||'');s.append(p);return s}
+function group(cls,...children){let e=node('div',cls);e.append(...children.filter(Boolean));return e}
+const row=(...a)=>group('row',...a),stack=(...a)=>group('stack',...a),grow=(...a)=>group('grow',...a),p=s=>node('p','',s),small=s=>node('small','',s),strong=s=>node('h3','',s),head=s=>node('h2','',s)
+function btn(label,fn,name,cls='',hint=''){let b=node('button',cls,label);if(name)b.prepend(icon(name));b.type='button';b.onclick=fn;if(hint){b.title=hint;b.setAttribute('aria-label',hint)}return b}
+function mini(label,fn,name,hint){return btn(label,fn,name,'mini',hint)}
+function select(pairs,key,change){let s=node('select');for(let [v,txt] of pairs){let o=node('option','',txt);o.value=v;s.append(o)}s.value=key;s.onchange=()=>change(s.value);return s}
+function field(title,child,cls=''){let l=node('label',cls);l.append(small(title),child);return l}
+function num(v,min,max,change){let e=node('input');e.type='number';e.min=min;e.max=max;e.value=v;e.onchange=()=>{e.value=Math.min(max,Math.max(min,Math.round(+e.value||0)));change(+e.value)};return e}
+function post(op,values={}){let msg=JSON.stringify({op,...values})
+ if(window.webkit?.messageHandlers?.studio)window.webkit.messageHandlers.studio.postMessage(msg)
+ else if(window.studioHost)window.studioHost.post(msg)
+ else if(window.qt?.webChannelTransport&&window.QWebChannel)new QWebChannel(qt.webChannelTransport,c=>{window.studioHost=c.objects.studio;window.studioHost.post(msg)})
+ else banner.textContent=t('Studio bridge disconnected. Reopen the editor.','Нет связи с ПМ. Откройте студию заново.')}
+let lastDraft=''
+function remember(){
+ if(!loaded||!draft)return
+ let json=JSON.stringify(draft)
+ if(json!==lastDraft){lastDraft=json;post('stash',{plan:draft})}}
+document.addEventListener('input',remember)
+document.addEventListener('change',remember)
+function action(op,v={}){if(busy)return;busy=true;banner.textContent='';paint();post(op,v)}
+function go(tab){page=tab;banner.textContent='';paint();main.scrollTop=0}
+function blank(k='video',key=defaults[k]){let m=model[key];let track={kind:k,model:key,prompt:'',duration:m.duration,level:({speech:100,video:70,music:24,effect:68})[k],offset:0}
+ if(k==='video')track.resolution=m.resolutions[0];if(k==='speech')track.voice=db.voice;if(k==='music')track.instrumental=true;return track}
+function models(k){return db.models.filter(m=>m.kind===k).map(m=>[m.id,(linked.includes(m.route)?'● ':'')+m.label+' · '+db.routes[m.route]])}
+function chooseTrack(track,idx){
+ if(idx!=null)draft.items[idx]=track
+ else if(draft.items.length===1&&draft.items[0].prompt===''&&!draft.items[0].reference)draft.items[0]=track
+ else if(draft.items.length<12)draft.items.push(track)
+ else{banner.textContent=t('Up to 12 tracks.','До 12 дорожек.');return}
+ page='edit';paint();focusTrack(idx??draft.items.length-1)}
+function focusTrack(i){requestAnimationFrame(()=>el('track'+i)?.scrollIntoView({block:'nearest'}))}
+function currentAsset(id){return db.assets.find(a=>a.id===id)}
+function asFile(kind,id,old={}){return {kind,asset:id,duration:0,level:old.level??(kind==='music'?24:100),offset:old.offset||0}}
+function availableAction(a){return row(mini(t('Play','Открыть'),()=>post('play',{id:a.id}),'play'),mini(t('Save as…','Сохранить…'),()=>post('save',{id:a.id}),'save'))}
+function size(a){return a?[(a.width?a.width+'×'+a.height:''),(a.duration?Math.round(a.duration*10)/10+t(' s',' с'):''),a.ext.toUpperCase(),(a.size/1048576).toFixed(1)+' MB'].filter(Boolean).join(' · '):''}
+function options(track,idx){let m=model[track.model],k=track.kind
+ let buttons=group('labels',field(t('Model','Модель'),select(models(k),track.model,v=>{
+   let item=blank(k,v);item.prompt=track.prompt;item.level=track.level;item.offset=track.offset
+   if(k==='speech')item.voice=track.voice;if(k==='music')item.instrumental=track.instrumental
+   if(track.reference&&model[v].reference)item.reference=track.reference;chooseTrack(item,idx)}),'wide'))
+ if(m.max){let dur=m.lengths.length?select(m.lengths.map(v=>[v,String(v)]),track.duration,v=>{track.duration=+v;paint()}):num(track.duration,m.min,m.max,v=>{track.duration=v;paint()})
+ buttons.append(field((m.id==='lyria'||m.id==='suno_song')?t('Target, s','Цель, с'):t('Length, s','Длина, с'),dur))}
+ if(k==='video')buttons.append(field(t('Quality','Качество'),select(m.resolutions.map(v=>[v,v]),track.resolution,v=>{track.resolution=v;paint()})))
+ return buttons}
+function trackCard(track,i){
+ const k=track.kind,m=model[track.model],f=currentAsset(track.asset)
+ let card=group('card track');card.id='track'+i;card.dataset.kind=k
+ let label=node('span','pill',String(i+1).padStart(2,'0')+'  ·  '+kindName(k));label.prepend(icon(k))
+ let move=delta=>{let j=i+delta;[draft.items[i],draft.items[j]]=[draft.items[j],track];paint();focusTrack(j)}
+ card.append(row(label,grow(),i>0&&mini('',()=>move(-1),'up',t('Move up','Выше')),i+1<draft.items.length&&mini('',()=>move(1),'down',t('Move down','Ниже')),mini('',()=>{draft.items.splice(i,1);paint()},'remove',t('Remove track','Убрать дорожку'))))
+ if(track.asset){card.append(row(grow(strong(f?.name||t('Saved clip','Готовый фрагмент')),small(size(f))),availableAction({id:track.asset})))
+ }else{
+ let area=node('textarea');area.value=track.prompt;area.maxLength=k==='speech'?4500:1000;area.rows=k==='speech'?4:2
+ area.placeholder=({video:t('Describe the shot, motion and lighting…','Опиши сцену, движение и свет…'),speech:t('Exact words to say…','Текст, который нужно произнести…'),music:t('Style, instruments, mood…','Стиль, инструменты, настроение…'),effect:t('What should it sound like?','Какой звук нужен?')})[k]
+ area.setAttribute('aria-label',area.placeholder);area.oninput=()=>{track.prompt=area.value;updateFooter()}
+ card.append(area,options(track,i))
+ if(m.reference){let ref=currentAsset(track.reference)
+  let imageSelect=select([['',t('No starting image','Без исходного кадра')],...db.assets.filter(a=>a.kind==='image').map(a=>[a.id,a.name])],track.reference||'',key=>{if(key)track.reference=key;else delete track.reference;paint()})
+  card.append(row(grow(imageSelect),mini(t('Image…','Картинка…'),()=>{pendingRef=i;action('pick',{picture:true})},'file')))
+  if(ref)card.append(node('p','orange',ref.name+' → '+db.routes[m.route]))}
+ if(k==='speech'){let v=node('input');v.value=track.voice;v.placeholder='Voice ID';v.maxLength=80;v.oninput=()=>track.voice=v.value.trim()
+ let voiceRow=row(grow(v),mini(t('Load voices','Загрузить голоса'),()=>action('voices'),'speech'))
+ if(voices.length)voiceRow.prepend(grow(select([['','Voice ID'],...voices.map(x=>[x.id,x.name])],track.voice,id=>{if(id){track.voice=id;paint()}})))
+ card.append(field(t('ElevenLabs voice · name or ID','Голос ElevenLabs · выбор или ID'),voiceRow))}
+ if(k==='music'){let c=node('input');c.type='checkbox';c.checked=track.instrumental;c.onchange=()=>track.instrumental=c.checked;let l=node('label','inline');l.append(c,t('Instrumental','Без вокала'));card.append(l)}
+ if(m.route==='suno')card.append(small(t('Suno sets the final length. Free-plan songs are for personal, non-commercial use.','Длину определит Suno. Бесплатный тариф только для личного некоммерческого использования.')))
+ if(!linked.includes(m.route))card.append(row(node('span','tag',db.routes[m.route]),btn(t('Connect','Подключить'),()=>go('accounts'),'links','mini')))
+ }
+ let mix=group('labels')
+ if(track.asset)mix.append(field(t('Trim end at, s · 0 = full','Обрезать на, с · 0 = всё'),num(track.duration||0,0,k==='video'?180:300,v=>{track.duration=v;paint()})))
+ if(k!=='video')mix.append(field(t('Start at, s','Начало, с'),num(track.offset,0,300,v=>{track.offset=v;paint()})))
+ mix.append(field(t('Mix volume, %','Громкость в миксе, %'),num(track.level,0,120,v=>{track.level=v})))
+ card.append(mix);return card}
+
+function timeline(){
+ let clips=draft.items.filter(x=>x.kind==='video'),len=tr=>tr.duration||currentAsset(tr.asset)?.duration||0
+ let total=clips.reduce((s,x)=>s+len(x),0),top=group('card visual')
+ let aspect=select([['16:9',t('16:9 · Landscape','16:9 · Горизонтально')],['9:16',t('9:16 · Vertical','9:16 · Вертикально')]],draft.ratio,v=>draft.ratio=v)
+ aspect.style.width='auto'
+ top.append(row(grow(head(t('Timeline','Монтаж')),small((total?Math.round(total*10)/10+t(' s video',' с видео')+'  ·  ':'')+t('Tracks · ','Дорожки · ')+draft.items.length)),aspect))
+ let rail=group('rail')
+ draft.items.forEach((tr,i)=>{let b=btn('',()=>focusTrack(i),null,'track');b.dataset.kind=tr.kind;b.append(node('b','',String(i+1)+'  '+kindName(tr.kind)));b.title=kindName(tr.kind);b.style.flex=String(Math.min(30,Math.max(len(tr),5)));rail.append(b)})
+ if(draft.items.length)top.append(rail)
+ let tools=group('row tools')
+ for(let k of ['video','speech','music','effect'])tools.append(btn(kindName(k),()=>chooseTrack(blank(k)),k))
+ tools.append(btn(t('File…','Файл…'),()=>{pendingRef=null;action('pick')},'file'))
+ top.append(tools);return top}
+function updateFooter(){
+ if(page!=='edit')return
+ let amount=0,credits=0,pay=0
+ for(let tr of draft.items){if(tr.asset)continue;pay++;let k=tr.model,d=tr.duration
+ if(k==='omni')amount+=d*(tr.resolution==='1080p'?8688:5792)*.000012
+ else if(k==='lyria')amount+=.1
+ else if(k==='seedance')amount+=.30*d
+ else if(k==='gen45')amount+=.12*d
+ else credits++}
+ let label=[amount?'≈ $'+amount.toFixed(2):'',credits?t('Provider credits','Кредиты сервиса'):''].filter(Boolean).join(' + ')||t('On device','Локально')
+ let start=btn(pay?t('Review & create','Проверить и создать'):t('Export mix','Собрать файл'),()=>action('review',{plan:draft}),'play','primary')
+ start.disabled=active||busy||!draft.items.length||draft.items.some(x=>!x.asset&&!x.prompt.trim())
+ footer.replaceChildren(grow(node('div','cost',label),node('div','note',pay?t('Estimate per take. Review before spending.','Оценка за дубль. Сначала проверка заказа.'):t('No upload. Local media only.','Без отправки файлов в сеть.'))),start)}
+function edit(){
+ content.append(timeline())
+ draft.items.forEach((item,i)=>content.append(trackCard(item,i)))
+ content.append(p(t('Video clips play in order. Audio layers start at their own offsets. A mix fits the video timeline and exports at 720p. Originals stay in the library.','Сцены идут по порядку. Звук накладывается с указанного времени. Монтаж ограничен длиной видео, экспорт в 720p. Исходники остаются в библиотеке.')))
+ content.append(row(btn(t('New project','Новый проект'),()=>{draft={ratio:'16:9',items:[blank()]};go('edit')},'add','flat'),btn(t('Ask my model','Поручить модели'),()=>go('director'),'star','flat')))
+ updateFooter()}
+function director(){
+ let area=node('textarea');area.rows=6;area.maxLength=3200;area.value=idea
+ area.placeholder=t('Make a 15-second vertical trailer for Proto-Mind with two shots, an English voiceover and electronic music…','Сделай вертикальный трейлер Proto-Mind на 15 секунд. Две сцены, английская озвучка и электронная музыка…')
+ let ask=btn(t('Add brief to chat','Вставить задание в чат'),()=>post('brief',{text:idea.trim()}),'star','primary');ask.disabled=!idea.trim()||busy
+ area.oninput=()=>{idea=area.value;ask.disabled=!idea.trim()}
+ content.append(group('card visual',head(t('AI storyboard','Сценарий с ИИ')),p(t('Write the idea in your own words. Your current chat model will prepare an editable shot list, prompts and narration.','Опиши задумку своими словами. Модель текущего чата подготовит редактируемый список сцен, запросы и текст озвучки.')),area,row(ask),p(t('You send the brief yourself. This uses your usual model quota. Open its draft and approve generation separately.','Ты сам отправляешь задание. Оно расходует обычный лимит модели. Генерацию медиа можно подтвердить после просмотра сценария.'))))
+ content.append(p(t('You can also start a message with 🎬 Studio · followed by your brief.','Можно начать сообщение с 🎬 Студия · и дальше описать задачу.')))}
+function accounts(){
+ content.append(row(grow(head(t('Connections','Сервисы')),p(t('Private keys and browser sign-in stay in the desktop app.','Ключи и вход через браузер обрабатывает приложение.')))))
+ let cards=group('info')
+ let details={google:t('Video with sound, references and music. Pay per request.','Видео со звуком, опорные кадры и музыка. Оплата за запрос.'),eleven:t('Speech, effects, music and video through an ElevenLabs key.','Озвучка, эффекты, музыка и видео по ключу ElevenLabs.'),runway:t('Seedance and Gen-4.5 with a separate developer balance.','Seedance и Gen-4.5. Отдельный баланс разработчика.'),runway_mcp:t('Video with your Runway account credits. Model availability depends on the account.','Видео за кредиты аккаунта Runway. Набор моделей зависит от тарифа.'),suno:t('Music with your Suno account. Songs also go to your Suno library.','Музыка за кредиты аккаунта Suno. Треки сохраняются и у сервиса.')}
+ for(let route of ['google','eleven','runway','runway_mcp','suno']){
+ let label=db.routes[route]
+ let has=linked.includes(route),oauth=['suno','runway_mcp'].includes(route)
+ let controls=row(btn(oauth?(has?t('Sign in again','Войти снова'):t('Sign in','Войти')):(has?t('Replace key','Заменить ключ'):t('Add key','Добавить ключ')),()=>action('connect',{route}),oauth?'links':'add','mini'))
+ if(has){if(oauth)controls.append(mini(t('Check','Проверить'),()=>action('check',{route})))
+ controls.append(mini(t('Disconnect','Отключить'),()=>action('disconnect',{route})))}
+ controls.append(mini(t('Website','Сайт'),()=>post('site',{route})))
+ cards.append(group('card',row(grow(strong(label)),has&&node('span','pill',t('Saved','Сохранено'))),p(details[route]),controls))}
+ content.append(cards)
+ let prefs=group('card',head(t('Default models','Модели по умолчанию')))
+ let cells=group('info')
+ for(let k of ['video','speech','music','effect'])cells.append(field(kindName(k),select(models(k),defaults[k],v=>{defaults[k]=v})))
+ prefs.append(cells,row(btn(t('Save choices','Сохранить выбор'),()=>action('defaults',{defaults}),'save','primary')),small(t('Applies to new tracks and future AI drafts.','Для новых дорожек и следующих сценариев ИИ.')))
+ content.append(prefs)}
+const phase=s=>({ready:t('Ready','Готово'),waiting:t('Waiting','В очереди'),queued:t('Queued','В очереди'),generating:t('Generating','Генерация'),sending:t('Sent to provider','Запрос в сервис'),pending:t('At provider','У сервиса'),downloading:t('Saving','Сохранение'),review:t('Check result','Проверить результат'),failed:t('Failed','Ошибка'),stopped:t('Stopped','Остановлено'),library:t('Provider library','У сервиса'),editing:t('Editing','Монтаж')})[s]||s
+function openJob(job,redo){
+ // Never regenerate a pending or failed sibling when requesting a single retake.
+ let items=[],target=-1
+ job.plan.items.forEach((tr,i)=>{
+ let id=job.steps[i]?.asset||tr.asset
+ if(i===redo){target=items.length;items.push({...tr})}
+ else if(id)items.push(tr.asset?{...tr}:asFile(tr.kind,id,tr))})
+ if(items.length===0)return
+ draft={ratio:job.plan.ratio,items};go('edit');if(target!==-1)focusTrack(target)}
+function jobCard(job){
+ let c=group('card')
+ let title=new Date(job.created*1000).toLocaleString(lang==='ru'?'ru-UA':'en-GB',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})
+ c.append(row(grow(strong(title+' · '+job.plan.ratio)),node('span',job.status==='ready'?'pill':'orange',phase(job.status))))
+ if(job.output)c.append(availableAction({id:job.output}))
+ if(job.error)c.append(node('p','orange',job.error))
+ if(job.status!=='ready'&&!active)c.append(p(t('Check provider history before another paid take. Checking status never starts a generation.','Проверь историю сервиса перед новым платным дублем. Проверка статуса ничего не перезапускает.')))
+ job.steps.forEach((step,i)=>{
+ let tr=job.plan.items[i],details=tr.asset?currentAsset(tr.asset)?.name:model[tr.model]?.label
+ let r=row(grow(strong((i+1)+' · '+kindName(tr.kind)+' · '+(details||'')),small(phase(step.status)+(step.remote?' · '+step.remote:''))))
+ if(step.asset)r.append(mini('',()=>post('play',{id:step.asset}),'play',t('Preview track','Просмотр дорожки')))
+ if(!tr.asset)r.append(mini(t('New take','Новый дубль'),()=>openJob(job,i)))
+ if(step.library)r.append(mini('Suno',()=>post('site',{route:'suno',link:step.library})))
+ c.append(r)})
+ let controls=row()
+ if(job.steps.some(step=>step.asset))controls.append(mini(t('Edit with saved clips','Монтаж из готовых'),()=>openJob(job,null),'edit'))
+ if(!active&&job.status!=='ready'&&(job.steps.some(s=>s.remote&&!s.asset)||job.steps.every(s=>s.asset)))
+ controls.append(mini(t('Check & finish','Проверить и собрать'),()=>action('recover',{id:job.id})))
+ c.append(controls)
+ return c}
+function library(){
+ content.append(row(grow(head(t('Takes & exports','Дубли и монтаж'))),mini(t('Refresh','Обновить'),()=>action('reload'))))
+ for(let job of db.jobs)content.append(jobCard(job))
+ if(!db.jobs.length&&!db.assets.length)content.append(group('card visual',strong(t('Start with a scene','Начни со сцены')),p(t('Each conversation has its own studio. Saved files and prior takes appear here.','У каждого чата своя студия. Здесь появятся файлы и предыдущие дубли.')),row(btn(t('New project','Создать проект'),()=>go('edit'),'add'))))
+ if(db.assets.length)content.append(head(t('In this chat','Файлы чата')))
+ for(let a of db.assets){
+ let c=group('card',row(grow(strong(a.name),small(size(a))),availableAction(a)))
+ if(a.kind!=='image')c.append(row(...(a.kind==='audio'?['music','speech','effect']:['video']).map(k=>mini(kindName(k),()=>chooseTrack(asFile(k,a.id)),'add'))))
+ else c.append(small(t('Available as a video reference.','Доступно как исходный кадр для видео.')))
+ content.append(c)}}
+function progressText(){return phase(live?.status||'generating')+(Number.isFinite(live?.percent)?' · '+live.percent+'%':'')}
+function paint(){
+ if(!db)return
+ let y=main.scrollTop
+ nav.replaceChildren();content.replaceChildren();footer.replaceChildren()
+ for(let [id,label,ic] of [['edit',t('Project','Проект'),'edit'],['director',t('Ask AI','С ИИ'),'star'],['library',t('Library','Файлы'),'library'],['accounts',t('Services','Сервисы'),'links']]){
+ let b=btn(label,()=>go(id),ic,id===page?'selected':'flat');b.disabled=busy;nav.append(b)}
+ if(active){
+  let label=strong(progressText());label.id='jobPhase'
+  content.append(group('card visual',row(grow(label),mini(t('Stop','Стоп'),()=>post('stop'))),group('progress',node('i')),small(t('You can close Studio and keep working.','Можно закрыть студию и продолжать работу.'))))
+ }
+ if(page==='accounts')accounts();else if(page==='library')library();else if(page==='director')director();else edit()
+ if(busy)for(let e of [...content.querySelectorAll('button,input,select,textarea'),...footer.querySelectorAll('button')])e.disabled=true
+ main.scrollTop=y;remember()}
+window.studioEvent=function(event){
+ let data=event.value||{}
+ if(event.type==='live'){
+  live=data.job||{status:'editing',percent:data.progress}
+  if(active&&el('jobPhase')){el('jobPhase').textContent=progressText();return}
+  active=true;busy=false;paint();return
+ }
+ busy=false
+ if(event.type==='error'){banner.textContent=event.message;pendingRef=null;paint();return}
+ if(event.type==='cancel'){pendingRef=null;paint();return}
+ if(event.type==='voices'){voices=data.voices;paint();return}
+ if(event.type!=='state')return
+ lang=event.lang||'en';document.documentElement.lang=lang;document.documentElement.classList.toggle('light',event.light===true)
+ active=!!event.active;linked=event.linked||[];db=data;model=Object.fromEntries(data.models.map(m=>[m.id,m]));defaults={...data.defaults}
+ if(!loaded){page=event.page||'edit';draft=data.draft||{ratio:'16:9',items:[blank()]};loaded=true}
+ if(event.done){active=false;live=null;page='library'}
+ if(event.message)banner.textContent=event.message;else banner.textContent=''
+ let a=event.imported
+ if(a){let ref=pendingRef;pendingRef=null
+  if(a.kind==='image'){let tr=draft.items[ref??0]
+   if(!tr||!model[tr.model]?.reference){tr=blank('video','omni');chooseTrack(tr)}
+   tr.reference=a.id;page='edit'}
+  else chooseTrack(asFile(a.kind==='video'?'video':'music',a.id))}
+ paint()}
+</script></body></html>

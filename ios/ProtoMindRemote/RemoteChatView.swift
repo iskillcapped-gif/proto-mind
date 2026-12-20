@@ -4,6 +4,7 @@ import UIKit
 struct RemoteChatView: View {
     @ObservedObject var model: RemoteModel
     let id: UUID
+    var showDuck: () -> Void = {}
     @State private var newChat = false
     @State private var newTitle = ""
     @State private var confirmUncertain = false
@@ -17,7 +18,7 @@ struct RemoteChatView: View {
                 HStack(spacing: 6) {
                     Text(chat.model.isEmpty ? chat.provider : chat.model).lineLimit(1)
                     Text("·")
-                    Label(chat.fullAccess ? R("Доступ к Mac", "Mac access") : R("Чат", "Chat"), systemImage: chat.fullAccess ? "desktopcomputer" : "bubble.left")
+                    Label(chat.fullAccess ? R("Полный доступ", "Full access") : R("Чат", "Chat"), systemImage: chat.fullAccess ? "desktopcomputer" : "bubble.left")
                         .foregroundStyle(chat.fullAccess ? .orange : .secondary)
                     Spacer()
                 }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 20).padding(.bottom, 10)
@@ -38,7 +39,7 @@ struct RemoteChatView: View {
                             VStack(alignment: .leading, spacing: 12) {
                                 HStack(spacing: 10) {
                                     ProgressView().controlSize(.small)
-                                    Text(page?.activity.isEmpty == false ? page!.activity : R("Работает на Mac…", "Working on your Mac…"))
+                                    Text(page?.activity.isEmpty == false ? page!.activity : R("Работает на компьютере…", "Working on the computer…"))
                                         .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                                 }
                                 if let page, !page.liveText.isEmpty {
@@ -66,6 +67,9 @@ struct RemoteChatView: View {
         .task(id: id) { await model.open(id) }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
+                Button(action: showDuck) { Image(systemName: "bird.fill") }.accessibilityLabel(R("Уточка", "Duck"))
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button(R("Новый чат в проекте", "New chat in this project"), systemImage: "square.and.pencil") { newTitle = ""; newChat = true }
                         .disabled(!model.canSend)
@@ -78,8 +82,8 @@ struct RemoteChatView: View {
             TextField(R("Название", "Title"), text: $newTitle)
             Button(R("Создать", "Create")) { if let chat { Task { await model.submit(kind: .create, chat: chat, text: newTitle); await model.refresh() } } }
             Button(R("Отмена", "Cancel"), role: .cancel) { }
-        } message: { Text(R("С тем же проектом и моделью. Полный доступ включается отдельно на Mac.", "Uses the same project and model. Enable full access separately on your Mac.")) }
-        .confirmationDialog(R("Уже проверили переписку на Mac?", "Have you checked the conversation on your Mac?"), isPresented: $confirmUncertain, titleVisibility: .visible) {
+        } message: { Text(R("С тем же проектом и моделью. Полный доступ включается отдельно на компьютере.", "Uses the same project and model. Enable full access separately on your computer.")) }
+        .confirmationDialog(R("Уже проверили переписку на компьютере?", "Have you checked the conversation on your computer?"), isPresented: $confirmUncertain, titleVisibility: .visible) {
             Button(R("Да, продолжить без повтора", "Yes, continue without resending")) { model.acknowledgeUncertain() }
         } message: { Text(R("Предыдущая команда могла выполниться. Мы уберём уведомление, но не отправим её снова.", "The previous command may have run. This dismisses the notice without sending it again.")) }
     }
@@ -148,7 +152,7 @@ struct RemoteMessageView: View {
                         }
                     }.disabled(loading)
                 } else {
-                    Text(R("Сообщение сокращено. Полная версия — на Mac.", "Message shortened. The full version is on your Mac.")).font(.caption).foregroundStyle(.secondary)
+                    Text(R("Сообщение сокращено. Полная версия — на компьютере.", "Message shortened. The full version is on your computer.")).font(.caption).foregroundStyle(.secondary)
                 }
             }
             ForEach(message.updates) { update in
@@ -157,7 +161,7 @@ struct RemoteMessageView: View {
                     Text(R("Уточнение · ", "Update · ") + update.state).font(.caption).foregroundStyle(.secondary)
                 }.padding(.leading, 12).overlay(alignment: .leading) { Rectangle().fill(.secondary.opacity(0.3)).frame(width: 2) }
             }
-            if message.updatesTruncated { Text(R("Часть уточнений сокращена. Полная версия — на Mac.", "Some updates were shortened. The full version is on your Mac.")).font(.caption).foregroundStyle(.secondary) }
+            if message.updatesTruncated { Text(R("Часть уточнений сокращена. Полная версия — на компьютере.", "Some updates were shortened. The full version is on your computer.")).font(.caption).foregroundStyle(.secondary) }
         }
         .padding(message.role == "user" ? 16 : 0)
         .background(message.role == "user" ? Color(.secondarySystemGroupedBackground) : .clear, in: RoundedRectangle(cornerRadius: 22))

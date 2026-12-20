@@ -2,7 +2,7 @@ import Foundation
 import Security
 import SwiftUI
 
-struct ModelAPIConnection: Codable, Identifiable, Equatable {
+struct ModelAPIConnection: Codable, Identifiable, Equatable, Sendable {
     var id = UUID()
     var name = ""
     var endpoint = "https://api.openai.com/v1"
@@ -22,7 +22,19 @@ struct ModelAPIConnection: Codable, Identifiable, Equatable {
     }
 }
 
-struct ModelAPIKeychain {
+struct ModelAPIKeychain: Sendable {
+    struct ReadFailure: LocalizedError {
+        let status: OSStatus
+        let name: String
+        var errorDescription: String? {
+            if status == errSecItemNotFound {
+                return L10n.format("Добавьте API-ключ для «\(name)» в настройках подключений.")
+            }
+            return L10n.pick("Связка ключей не предоставила доступ к «\(name)» (\(status)). Запрос не отправлен.",
+                             "Keychain did not grant access to “\(name)” (\(status)). Request not sent.")
+        }
+    }
+
     let service: String
     let connection: ModelAPIConnection
     private var query: [String: Any] {
@@ -38,13 +50,13 @@ struct ModelAPIKeychain {
         let status = SecItemCopyMatching(value as CFDictionary, &result)
         if status == errSecItemNotFound && connection.local { return "" }
         guard status == errSecSuccess, let data = result as? Data, let key = String(data: data, encoding: .utf8) else {
-            throw NativeError.message(L10n.format("Добавьте API-ключ для «\(connection.name)» в настройках подключений."))
+            throw ReadFailure(status: status, name: connection.name)
         }
         return key
     }
-    func save(_ raw: String) throws {
+    func save(_ raw: String, maximum: Int = 4096) throws {
         let key = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty, key.utf8.count <= 4096, !key.unicodeScalars.contains(where: { $0.value < 33 || $0.value > 126 }) else {
+        guard !key.isEmpty, key.utf8.count <= maximum, !key.unicodeScalars.contains(where: { $0.value < 33 || $0.value > 126 }) else {
             throw NativeError.message(L10n.text("Вставьте API-ключ целиком, без пробелов и переносов строк."))
         }
         let attributes: [String: Any] = [kSecValueData as String: Data(key.utf8)]
@@ -65,12 +77,16 @@ struct ModelAPIKeychain {
 
 @MainActor
 final class ModelAPIConnections: ObservableObject {
+    typealias KeyReader = @Sendable (ModelAPIKeychain) throws -> String
+    private let readKey: KeyReader
+    private var revision = UUID()
     @Published private(set) var items: [ModelAPIConnection] = []
     let defaults: UserDefaults
     let preferenceKey: String
     let keychainService: String
 
-    init(stateDirectory: URL, defaults: UserDefaults) {
+    init(stateDirectory: URL, defaults: UserDefaults, readKey: KeyReader? = nil) {
+        self.readKey = readKey ?? { try $0.read() }
         self.defaults = defaults
         let namespace = String(ChatHistoryFormat.hash(Data(stateDirectory.standardizedFileURL.path.utf8)).prefix(20))
         preferenceKey = "proto-mind.model-api." + namespace
@@ -89,6 +105,7 @@ final class ModelAPIConnections: ObservableObject {
         var next = items.filter { $0.id != connection.id }; next.append(connection)
         let data = try JSONEncoder().encode(next)
         defaults.set(data, forKey: preferenceKey)
+        revision = UUID()
         items = next
     }
 
@@ -96,15 +113,30 @@ final class ModelAPIConnections: ObservableObject {
         try ModelAPIKeychain(service: keychainService, connection: connection).remove()
         let next = items.filter { $0.id != connection.id }
         defaults.set(try JSONEncoder().encode(next), forKey: preferenceKey)
+        revision = UUID()
         items = next
     }
 
-    func parameters(for conversation: Conversation) throws -> JSONValue {
-        guard let connection = items.first(where: { $0.id == conversation.apiConnectionID }) else {
+    func parameters(for id: UUID?) async throws -> JSONValue {
+        guard let connection = items.first(where: { $0.id == id }) else {
             throw NativeError.message(L10n.text("Выберите API-подключение для этого диалога."))
         }
         try connection.validate()
-        let key = try ModelAPIKeychain(service: keychainService, connection: connection).read()
+        let original = revision
+        let keychain = ModelAPIKeychain(service: keychainService, connection: connection)
+        // A macOS approval can block for minutes. Never run Security's synchronous
+        // read on the main actor or tie up a Swift cooperative executor thread.
+        try Task.checkCancellation()
+        let key: String = try await withCheckedThrowingContinuation { result in
+            DispatchQueue.global(qos: .userInitiated).async { [readKey] in
+                result.resume(with: Result { try readKey(keychain) })
+            }
+        }
+        try Task.checkCancellation()
+        guard original == revision, items.contains(connection) else {
+            throw NativeError.message(L10n.pick("Подключение изменилось. Проверьте его перед отправкой.",
+                                                 "Connection changed. Review it before sending."))
+        }
         return .object(["endpoint": .string(connection.endpoint), "format": .string(connection.format), "key": .string(key)])
     }
 }
@@ -174,7 +206,7 @@ struct ModelAPIConnectionSettings: View {
         Section {
             Toggle(L10n.text("Разрешить облачную обработку"), isOn: $app.cloudConsent).disabled(app.globalBusy)
         } header: { Text(L10n.pick("Доступ", "Access")) } footer: {
-            Text(L10n.pick("API поддерживает диалог и выбранный контекст. Инструменты PM включаются отдельно для каждого чата: задачи, браузер, документы и MCP. Управление Mac и уточнения во время выполнения остаются в маршрутах Codex и Claude.", "API supports conversations and selected context. Enable PM tools per chat for tasks, browser, documents and MCP. Mac control and live steering use Codex or Claude."))
+            Text(L10n.pick("Поддерживаются PNG и JPEG для моделей со зрением. Глобус в чате включает поиск Bing и чтение сайтов для моделей с вызовами функций. Доступ к вкладкам и проектам подключается отдельно через «Инструменты PM».", "Vision models accept PNG and JPEG. Use the globe in chat for Bing search and public pages with function-calling models. Access to tabs and projects is separate under PM tools."))
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -189,11 +221,22 @@ struct ModelAPIConnectionSettings: View {
 }
 
 extension AppModel {
+    func apiWebEnabled(_ chat: Conversation) -> Bool {
+        chat.provider == "api" && chat.apiConnectionID != nil && apiWebSessions[chat.id] == workspaceToolBinding(chat)
+    }
+
+    func toggleAPIWeb(_ id: UUID) {
+        guard !isRunning(id), !operationBusy,
+              let chat = conversations.first(where: { $0.id == id && $0.provider == "api" }) else { return }
+        apiWebSessions[id] = apiWebEnabled(chat) ? nil : workspaceToolBinding(chat)
+    }
+
     func selectAPIConnection(_ connection: ModelAPIConnection, conversationID: UUID) {
         guard !operationBusy, !isRunning(conversationID), let index = conversations.firstIndex(where: { $0.id == conversationID }),
               !conversations[index].archived else { return }
         discardAgentGrants(for: conversationID)
         if conversations[index].apiConnectionID != connection.id || conversations[index].provider != "api" {
+            apiWebSessions[conversationID] = nil
             conversations[index].apiWorkspaceToolsEnabled = false; conversations[index].apiWorkspaceGeneration = nil
         }
         limitContinuations.cancel(conversations[index].id)
@@ -270,5 +313,27 @@ struct ConversationProviderChoices: View {
                 chosen(); app.settingsSection = .services; app.settingsConnection = .api; app.openSettings(in: presentations, conversationID: conversationID)
             }
         }.disabled(app.operationBusy || app.isRunning(conversationID))
+    }
+}
+
+struct APIWebButton: View {
+    @ObservedObject var app: AppModel
+    let chat: Conversation
+    var body: some View {
+        let active = app.apiWebEnabled(chat)
+        Button { app.toggleAPIWeb(chat.id) } label: {
+            Image(systemName: "globe")
+                .font(.system(size: 16, weight: active ? .semibold : .regular))
+                .foregroundStyle(active ? Color.accentColor : Color.secondary)
+                .frame(width: 30, height: 28)
+                .background(active ? Color.accentColor.opacity(0.16) : Color.clear, in: Capsule())
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.nativeHover)
+        .disabled(app.operationBusy || app.isRunning(chat.id))
+        .accessibilityLabel(active ? L10n.pick("Выключить поиск в сети", "Disable web search") : L10n.pick("Включить поиск в сети", "Enable web search"))
+        .help((active ? L10n.pick("Поиск включён. ", "Web is on. ") : L10n.pick("Поиск выключен. ", "Web is off. ")) +
+              L10n.pick("Поиск Bing и чтение публичных страниц без файлов cookie в этом чате до перезапуска. Нужна поддержка вызова функций.",
+                        "Bing search and anonymous public pages in this chat until restart. Requires function calling."))
     }
 }

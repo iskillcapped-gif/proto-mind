@@ -5,6 +5,7 @@ from io import BytesIO
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
+    QCheckBox,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -45,7 +46,7 @@ def show_pairing(link):
 
 class Phone(Sheet):
     def __init__(self, parent, host):
-        super().__init__(parent, "iPhone   ·   PM Remote", 660, 620)
+        super().__init__(parent, "iPhone / iPad   ·   PM Remote", 660, 620)
         self.host = host
         self.conn = host.companion
         self.store = host.store
@@ -164,7 +165,7 @@ class Phone(Sheet):
         self.address.setEnabled(not c.active)
         self.pair_btn.setEnabled(c.active)
         self.pair_btn.setText(
-            t(" Cancel pairing", " Отменить привязку") if pairing else t(" Pair iPhone", " Привязать iPhone")
+            t(" Cancel pairing", " Отменить привязку") if pairing else t(" Pair a device", " Привязать устройство")
         )
         self.pair_btn.setAccessibleName(self.pair_btn.text())
         self.pages.setCurrentIndex(1 if pairing else 0)
@@ -177,7 +178,7 @@ class Phone(Sheet):
                     text(t("Pair this device?", "Привязать устройство?"), 17, TEXT, True)
                 )
                 self.pair_layout.addWidget(text(meta["name"], 16, MINT, wrap=True))
-                msg = t("Approve iPhone", "Подтвердить iPhone")
+                msg = t("Approve device", "Подтвердить устройство")
                 self.pair_layout.addWidget(
                     button("", msg, lambda: self.approve(device), label=msg, style="primary")
                 )
@@ -223,6 +224,11 @@ class Phone(Sheet):
         for uid, meta in self.store.get("phone.devices", {}).items():
             line, l = panel("card", row=True, gap=6, margin=5)
             l.addWidget(text(meta["name"], 13, SOFT), 1)
+            duck = QCheckBox(t("Duck", "Уточка"))
+            duck.setAccessibleName(t("Share Duck with ", "Разрешить Уточку для ") + meta["name"])
+            duck.setChecked(meta.get("duck") is True)
+            duck.toggled.connect(lambda on, device=uid: self.conn.allow_duck(device, on))
+            l.addWidget(duck)
             remove = t("Revoke", "Отвязать")
             l.addWidget(
                 button(
@@ -234,3 +240,8 @@ class Phone(Sheet):
                 )
             )
             self.devices.addWidget(line)
+        if self.store.get("phone.devices", {}):
+            self.devices.addWidget(text(t(
+                "Duck shares gaze, voice level and overall task activity, including unshared chats. No screen images, audio or chat text in this stream.",
+                "Уточка передаёт направление взгляда, уровень голоса и общую активность задач, включая недоступные устройству чаты. Поток не содержит изображений, звука и переписки.",
+            ), 12, SOFT, wrap=True))

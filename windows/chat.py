@@ -55,6 +55,7 @@ from windows.design import (
 )
 from windows.language import effort_name, label, provider_name, t
 from windows.inline_card import InlineCard
+from windows.studio import StudioBadge, storyboard
 from windows.flow_view import FlowSheet, access_menu, flow_controls, guarded, mode_title, response_actions
 
 
@@ -331,6 +332,7 @@ class ChatView(QFrame):
         )
         inner.addWidget(self.badge, 0, Qt.AlignCenter)
         self.composer, composer = panel("composer", gap=4, margin=(10, 10, 10, 9))
+        self.studio_badge = StudioBadge(self, inner)
         inner.addWidget(self.composer)
         self.videos = box(gap=2)
         composer.addLayout(self.videos)
@@ -446,6 +448,7 @@ class ChatView(QFrame):
         if self.key != key:
             return
         self.update_attention()
+        self.studio_badge.refresh(key)
         chat = self.store.chat(key)
         run = self.tasks.running.get(key)
         self.binding = True
@@ -685,6 +688,14 @@ class ChatView(QFrame):
             l.addWidget(text(t("Passed by ","Передал ") + detail["sender"],12,SOFT,wrap=True))
         finding = row["seq"] == self.findbar.active
         ready = row["role"] == "assistant" and row["status"] == "complete" and not row["pending"]
+        script = storyboard(value) if ready and not finding else None
+        if script is not None:
+            l.addWidget(button(
+                "video", t("Review storyboard", "Проверить сценарий"),
+                lambda: self.host.studio.open(self, chat.id, assistant=row["text"]),
+                label=t(" Open storyboard", " Открыть сценарий"), color=MINT, style="tag", size=34,
+            ), 0, Qt.AlignLeft)
+            value = script
         parts = answer_parts(value) if ready and not finding else [value]
         for index, part in enumerate(parts):
             if isinstance(part, InlineDocument):
@@ -897,7 +908,14 @@ class ChatView(QFrame):
         action(menu, "video", t("Videos…", "Видео…"), lambda: video_view.choose(self.host, key, self),
                enabled=key not in self.tasks.running and key not in self.tasks.importing_videos)
         action(menu, "play", t("Show Me · record or trim…", "Show Me · запись или фрагмент…"), lambda: self.host.media(key, self))
+        action(menu, "video", t("Media Studio…", "Медиастудия…"), lambda: self.host.studio.open(self, key))
         action(menu, "wave", t("Interactive demo", "Интерактив"), self.show_example)
+        chat = self.store.chat(key)
+        if chat.model.provider == "api":
+            action(menu, "browser",
+                   t("Disable web search", "Отключить поиск в сети") if self.tasks.web_sessions.get(key) == chat.model
+                   else t("Enable web search · Bing", "Включить поиск в сети · Bing"),
+                   self.toggle_web, enabled=key not in self.tasks.running)
         menu.addSeparator()
         action(
             menu,
@@ -955,7 +973,21 @@ class ChatView(QFrame):
         self.host.stop_dictation(self)
         guarded(self,lambda:self.tasks.flow.enqueue(self.key,self.input.toPlainText()))
 
+    def toggle_web(self):
+        key = self.key
+        chat = self.store.chat(key)
+        if chat.model.provider != "api" or key in self.tasks.running:
+            return
+        if self.tasks.web_sessions.get(key) == chat.model:
+            self.tasks.web_sessions.pop(key, None)
+        else:
+            self.tasks.web_sessions[key] = chat.model
+        self.host.chat_changed(key)
+        self.controls(chat)
+
     def full_menu(self):
+        if self.store.chat(self.key).model.provider == "api":
+            return self.toggle_web()
         access_menu(self)
 
     def model_menu(self):
@@ -1040,13 +1072,23 @@ class ChatView(QFrame):
 
     def controls(self, chat):
         full = chat.full
-        self.access.setVisible(not self.micro)
+        api = chat.model.provider == "api"
+        web = api and self.tasks.web_sessions.get(chat.id) == chat.model
+        self.access.setVisible(api or not self.micro)
         self.access.setObjectName("access" if full else "compact")
         self.access.setIcon(icon("shield", GOLD if full else SOFT))
         value = mode_title(self.tasks.flow.mode(chat))
         self.access.setText("" if self.compact else " " + value + "  ⌃")
         self.access.setToolTip(t("Choose access", "Выбрать доступ") + "\n" + value)
-        if self.compact:
+        if api:
+            self.access.setIcon(icon("browser", MINT if web else SOFT))
+            value = t("Web on", "Сеть вкл.") if web else t("Web", "Поиск")
+            self.access.setText("" if self.compact or self.micro else " " + value)
+            self.access.setToolTip(value + "\n" + t(
+                "Bing search and public pages for this chat until restart. Requires function calling. No browser cookies.",
+                "Поиск Bing и публичные страницы в этом чате до перезапуска. Нужна поддержка вызова функций. Без файлов cookie."))
+            self.access.setAccessibleName(value)
+        if self.compact or self.micro:
             self.access.setFixedWidth(30)
         else:
             self.access.setFixedWidth(self.access.fontMetrics().horizontalAdvance(self.access.text()) + 38)

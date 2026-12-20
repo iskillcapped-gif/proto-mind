@@ -17,7 +17,7 @@ from PySide6.QtCore import QObject, Signal
 
 from proto_mind.native_chat_history import _decode, _uuid
 from windows.language import provider_name, t
-from windows.private_http import Loopback, Refused
+from windows.private_http import DuckFeed, Loopback, Refused
 from windows.storage import encode
 
 LIMIT = 100000
@@ -109,6 +109,8 @@ class Companion(QObject):
         self.tasks = host.tasks
         self.http = Loopback(self, self.handle)
         self.epoch = 0
+        self.viewer = None
+        self.lease = None
         self.link = ""
         self.code = ""
         self.expires = 0
@@ -134,6 +136,7 @@ class Companion(QObject):
 
     def stop(self):
         self.epoch += 1
+        self.release_duck()
         self.http.close()
         self.clear_pair()
 
@@ -203,8 +206,53 @@ class Companion(QObject):
         self.epoch += 1
         devices = self.store.get("phone.devices", {})
         devices.pop(device, None)
+        if self.viewer == device:
+            self.release_duck()
         self.store.set("phone.devices", devices)
         self.changed.emit()
+
+    def allow_duck(self, device, enabled):
+        devices = self.store.get("phone.devices", {})
+        if device not in devices or type(enabled) is not bool:
+            raise Refused(401, "not_paired")
+        devices[device]["duck"] = enabled
+        self.store.set("phone.devices", devices)
+        if not enabled and self.viewer == device:
+            self.release_duck()
+        self.changed.emit()
+
+    def release_duck(self):
+        if self.lease is not None:
+            self.viewer = self.lease = None
+            self.host.duck.return_home()
+
+    def duck_feed(self, url, device):
+        meta = self.store.get("phone.devices", {}).get(device)
+        if not meta or meta.get("duck") is not True:
+            raise Refused(403, "duck_disabled")
+        if url not in {"/v1/duck?seat="+s for s in ("below", "left", "right", "above")}:
+            raise Refused(400, "bad_request")
+        if not self.host.duck.can_travel() or not self.host.duck.watch_session():
+            raise Refused(409, "duck_paused")
+        if self.viewer and self.viewer != device:
+            raise Refused(409, "duck_visiting")
+        seat = url.rsplit("=", 1)[1]
+        lease = object()
+        self.viewer, self.lease = device, lease
+        self.host.duck.depart(meta["name"])
+
+        def sample():
+            if (self.lease is not lease or not self.active or self.host.closing
+                    or not self.host.duck.can_travel()
+                    or self.store.get("phone.devices", {}).get(device) != meta):
+                return None
+            return self.host.duck.sample(seat)
+
+        def finish():
+            if self.lease is lease:
+                self.release_duck()
+
+        return 200, DuckFeed(sample, finish)
 
     def authenticate(self, auth):
         if not auth.startswith("Bearer ") or not secret(auth[7:]):
@@ -285,6 +333,7 @@ class Companion(QObject):
             runID=run.turn if active else None,
             updatedAt=stamp(row["updated"]),
             canUpdate=bool(active and run.steering and not run.stopping and not run.pending),
+            **({"home": True} if self.store.home_id() == key else {}),
         )
 
     def resolve(self, key, uid):
@@ -471,7 +520,12 @@ class Companion(QObject):
         device = self.authenticate(auth)
         if method == "GET":
             if url == "/v1/status":
-                return 200, dict(version=1, name="Proto-Mind", status="connected")
+                status = dict(version=1, name="Proto-Mind", status="connected")
+                if self.store.get("phone.devices", {}).get(device, {}).get("duck") is True:
+                    status["duck"] = True
+                return 200, status
+            if url.startswith("/v1/duck?"):
+                return self.duck_feed(url, device)
             if url == "/v1/chats":
                 shared = self.store.get("phone.shared", {})
                 chats = [self.listing(chat) for chat in self.store.chats() if self.visible(chat, shared)]

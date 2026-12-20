@@ -38,12 +38,14 @@ def validate_connection(value: object) -> dict:
 
 
 class APITransport:
-    def __init__(self, connection: dict):
+    def __init__(self, connection: dict, *, images=None, web=False):
         self.connection = validate_connection(connection)
         self.cancelled = threading.Event()
         self.http = None
         self.stream_socket = None
         self.workspace_tools = None
+        self.images = images or []
+        self.web = web
         self.on_activity = lambda _: None
         self.on_progress = lambda _: None
 
@@ -56,13 +58,34 @@ class APITransport:
             except OSError:
                 pass
 
+    def user_content(self, prompt):
+        if not self.images:
+            return prompt
+        from proto_mind.native_images import image_input_items
+        # Only the current turn carries validated bytes. Never put local paths in a provider payload.
+        urls = [item["url"] for item in image_input_items(self.images)]
+        if self.connection["format"] == "responses":
+            return [{"type": "input_text", "text": prompt},
+                    *({"type": "input_image", "image_url": url} for url in urls)]
+        return [{"type": "text", "text": prompt},
+                *({"type": "image_url", "image_url": {"url": url}} for url in urls)]
+
+    def request_error(self, status):
+        feature = ""
+        if status in {400, 404, 415, 422}:
+            if self.images:
+                feature += " Check image input support / Проверьте поддержку изображений."
+            if self.web:
+                feature += " Web search requires function calling / Для поиска нужны вызовы функций."
+        return RuntimeError(f"API вернул HTTP {status}. Проверьте адрес, ключ и доступ к модели.{feature} Повтора не было.")
+
     def answer(self, model: str, instructions: str, history: list, prompt: str, on_delta) -> str:
-        if self.workspace_tools is not None:
+        if self.workspace_tools is not None or self.web:
             from proto_mind.native_api_tools import run_api_tools
             return run_api_tools(self, model, instructions, history, prompt, on_delta)
         url = urlsplit(self.connection["endpoint"])
         responses = self.connection["format"] == "responses"
-        messages = [*history, {"role": "user", "content": prompt}]
+        messages = [*history, {"role": "user", "content": self.user_content(prompt)}]
         payload = ({"model": model, "instructions": instructions, "input": messages, "stream": True, "store": False}
                    if responses else {"model": model, "messages": [{"role": "system", "content": instructions}, *messages], "stream": True})
         path = url.path.rstrip("/") + ("/responses" if responses else "/chat/completions")
@@ -83,7 +106,7 @@ class APITransport:
             response = self.http.getresponse()
             if response.status != 200:
                 # Do not reflect server error bodies: a custom endpoint can echo credentials or prompts.
-                raise RuntimeError(f"API вернул HTTP {response.status}. Проверьте адрес, ключ и доступ к модели. Повтора не было.")
+                raise self.request_error(response.status)
             while True:
                 if self.cancelled.is_set():
                     raise RuntimeError("API-запрос остановлен. Автоповтора не было.")

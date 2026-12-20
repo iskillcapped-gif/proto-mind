@@ -143,7 +143,12 @@ final class DesktopPresentation: ObservableObject {
         defaults.set(sidebarTransparency, forKey: preferenceKey + ".sidebarTransparency")
     }
 
-    func openVoice() { app?.presentLiveVoice(openSettings: openSettings) }
+    var character: DesktopDuck? { app?.duck }
+    func showHomeWithDuck() { app?.openHomeChat(); if enabled { expand() } }
+    func openVoice() {
+        if app?.duck.onDesktop == true { app?.duck.wake(silent: true) }
+        app?.presentLiveVoice(openSettings: openSettings)
+    }
     func updateCoreHover(_ inside: Bool) {
         guard enabled || voiceFolded else { return }
         guard coreHovered != inside else { return }
@@ -728,7 +733,10 @@ final class DesktopCoreDragView: NSView {
     override func mouseUp(with event: NSEvent) {
         desktop?.endCoreInteraction()
         if dragged { desktop?.coreMoved() }
-        else { desktop?.toggleWorkspace() }
+        else {
+            if let duck = desktop?.character, duck.onDesktop { duck.pat() }
+            desktop?.toggleWorkspace()
+        }
     }
     override func rightMouseDown(with event: NSEvent) {
         desktop?.beginCoreInteraction()
@@ -736,6 +744,19 @@ final class DesktopCoreDragView: NSView {
         let menu = NSMenu()
         let toggle = NSMenuItem(title: desktop?.previewing == true ? L10n.text("Оставить открытым") : desktop?.expanded == true ? L10n.text("Свернуть в ядро") : L10n.text("Открыть Proto-Mind"), action: #selector(toggleWorkspace), keyEquivalent: "")
         toggle.target = self; if desktop?.enabled == true { menu.addItem(toggle) }
+        if let duck = desktop?.character {
+            let title = duck.style == .duck ? L10n.pick("Вернуть куб", "Use cube") : L10n.pick("Позвать Уточку", "Use Duck")
+            let item = NSMenuItem(title: title, action: #selector(toggleDuck), keyEquivalent: "")
+            item.target = self; menu.addItem(item)
+            if duck.present {
+                for (title, selector) in [(HomeChatCopy.title, #selector(duckHome)),
+                    (duck.resting ? L10n.pick("Разбудить", "Wake Duck") : L10n.pick("Уложить спать", "Let Duck sleep"), #selector(duckNap)),
+                    (L10n.pick("Ещё один проект · 03:00", "One more project · 03:00"), #selector(duckNight))] {
+                    let option = NSMenuItem(title: title, action: selector, keyEquivalent: "")
+                    option.target = self; menu.addItem(option)
+                }
+            }
+        }
         let voice = NSMenuItem(title: L10n.text("Голос Proto-Mind"), action: #selector(openVoice), keyEquivalent: "")
         voice.target = self; menu.addItem(voice)
         for (title, action) in [(L10n.text("Боковое окно 1"), #selector(toggleFirstCompanion)), (L10n.text("Боковое окно 2"), #selector(toggleSecondCompanion))] {
@@ -747,6 +768,12 @@ final class DesktopCoreDragView: NSView {
         NSMenu.popUpContextMenu(menu, with: event, for: self)
     }
     @objc private func toggleWorkspace() { desktop?.toggleWorkspace() }
+    @objc private func toggleDuck() {
+        if let duck = desktop?.character { duck.setStyle(duck.style == .duck ? .cube : .duck) }
+    }
+    @objc private func duckHome() { desktop?.showHomeWithDuck() }
+    @objc private func duckNap() { desktop?.character?.toggleNap() }
+    @objc private func duckNight() { desktop?.character?.feedback(.night) }
     @objc private func restoreWorkspace() { desktop?.restoreWindow() }
     @objc private func openVoice() { desktop?.openVoice() }
     @objc private func toggleFirstCompanion() { desktop?.companions.toggle(.first) }
@@ -754,7 +781,8 @@ final class DesktopCoreDragView: NSView {
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .button }
     override func accessibilityLabel() -> String? {
-        desktop?.voiceFolded == true ? L10n.text("Голос Proto-Mind") : L10n.text("Ядро Proto-Mind")
+        if desktop?.character?.onDesktop == true { return L10n.pick("Уточка Proto-Mind", "Proto-Mind Duck") }
+        return desktop?.voiceFolded == true ? L10n.text("Голос Proto-Mind") : L10n.text("Ядро Proto-Mind")
     }
     override func accessibilityHelp() -> String? { L10n.text("Наведите курсор, чтобы заглянуть в чат и боковую панель. Нажмите, чтобы оставить открытыми, ещё раз — свернуть. Перетащите в удобное место.") }
     override func accessibilityPerformPress() -> Bool { toggleWorkspace(); return true }

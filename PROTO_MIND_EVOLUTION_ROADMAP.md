@@ -1,5 +1,14 @@
 # Proto-Mind: Current Direction
 
+## A desktop companion and a media editor — December 20
+
+**0.90.2** brings [Duck](native/DUCK.md) to the Mac and Windows workspace.
+Her gaze, expressions and voice animation run locally. PM Remote 0.3.2 can
+display her on a paired iPad or iPhone with separate permission.
+[Media Studio](native/MEDIA_STUDIO.md) combines local footage and sound,
+with optional provider connections for generation. Compatible API chats
+support pictures and opt-in public web tools.
+
 ## A shared palette for the workspace — December 19
 
 **0.88.0** combines the following two changes in the desktop installers.

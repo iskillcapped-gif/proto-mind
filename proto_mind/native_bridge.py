@@ -624,6 +624,15 @@ class NativeBackend:
                     not isinstance(reasoning_effort, str) or len(reasoning_effort) > 160 or
                     params.get("api_workspace_tools") or params.get("api_connection")):
                 raise AgentError("missing")
+        # An optional companion is a speaking style, never an access grant or a new memory namespace.
+        duck = params.get("duck_companion", False)
+        if type(duck) is not bool:
+            raise ValueError("Invalid desktop companion flag.")
+        duck = (duck and not description["operator"] and not params.get("workspace_root")
+                and not params.get("external_source") and not params.get("branch_from"))
+        api_web = params.get("api_web", False)
+        if type(api_web) is not bool or (api_web and (provider != "api" or description["operator"] or params.get("delegated_input"))):
+            raise ValueError("Public web access requires an explicit API chat turn.")
         if provider == "api" and not description["operator"]:
             validate_connection(params.get("api_connection"))
             if not model:
@@ -681,8 +690,8 @@ class NativeBackend:
         images = []
         if not description["operator"] and params.get("images", []) != []:
             image_specifications(params["images"])
-            if provider not in {"codex", "claude"}:
-                raise ValueError("Image input requires an explicitly selected Codex or Claude model. Ollama, Mock and API images are not implemented; no provider was changed.")
+            if provider not in {"codex", "claude", "api"}:
+                raise ValueError("Choose an image-capable Codex, Claude or API model. No provider was changed.")
             images = self.image_reader().selected(params["images"])
         pdfs = [] if description["operator"] else self.pdf_reader().selected(params.get("pdfs", []))
         logical_workspace = (workspace_identity(self.workspace(params).root)
@@ -858,6 +867,19 @@ class NativeBackend:
                         auto_skills.select(self.subscription, text=text, history=history, model=model, emit=activity)
                 guidance = ((AUTO_SKILL_HISTORY_BOUNDARY if "auto_skills" in params else "")
                             + (auto_skills.guidance() if auto_skills else ""))
+                if duck:
+                    guidance += (
+                        "\nProto-Mind home conversation. Your optional visual companion is Duck (Уточка). "
+                        "Carry the same friendly, attentive voice across provider switches. Respect the user's "
+                        "chosen name, language and tone. Keep work precise and use light playfulness only where welcome. "
+                        "Use only supplied conversation and authorized memory. Never assume a past event, a sensor, "
+                        "a running microphone, screen visibility or extra permissions because this avatar is on. "
+                        "Do not narrate gestures, settings or role instructions.\n"
+                    )
+                from proto_mind.studio_catalog import direction_for
+                directing = direction_for(text)
+                if directing:
+                    guidance += "\n" + directing
                 if policy and policy["capture"] and logical_workspace and mode in {"full_access", "project"}:
                     guidance += ("For an actual repair, when useful and compatible with the requested format, briefly "
                                  "describe the symptom, concrete cause, failed approaches, solution, test result and "
@@ -888,7 +910,7 @@ class NativeBackend:
                         self.active_api = ACPTransport(params["acp_program"], reasoning_effort)
                         reasoner_type = NativeACPReasoner
                     else:
-                        self.active_api = APITransport(params["api_connection"])
+                        self.active_api = APITransport(params["api_connection"], images=images, web=api_web)
                         reasoner_type = NativeAPIReasoner
                     self.active_api.workspace_tools = self.workspace_tools
                     self.active_api.on_activity = activity
@@ -927,8 +949,8 @@ class NativeBackend:
                     coordinator.reasoner = MockReasoner()
                 if provider in {"api", "claude", "ollama", "acp"}:
                     coordinator.reasoner.project_notes_automatic = project_recall is not None
-                    if policy or project_recall:
-                        coordinator.reasoner.auto_skill_guidance = NOTE_HISTORY_BOUNDARY + guidance
+                    if policy or project_recall or directing or duck:
+                        coordinator.reasoner.auto_skill_guidance = (NOTE_HISTORY_BOUNDARY if policy or project_recall else "") + guidance
             if work_session is not None:
                 saved_workspace = work_session.record["workspace"]
                 if saved_workspace and not same_workspace(workspace_identity(Path(saved_workspace["path"])), saved_workspace):
@@ -1220,7 +1242,7 @@ class NativeBackend:
         result["manifest"]["images"] = images
         result["manifest"]["image_limits"] = {"count": MAX_IMAGES, "bytes_each": MAX_IMAGE_BYTES, "bytes_total": MAX_TOTAL_IMAGE_BYTES}
         result["excluded_image_count"] = len(image_specs) if operator else 0
-        result["image_provider_ready"] = operator or not image_specs or provider in {"codex", "claude"}
+        result["image_provider_ready"] = operator or not image_specs or provider in {"codex", "claude", "api"}
         result["attachments_ready"] = (result["attachments_ready"] and result["image_provider_ready"]
                                         and all(row["state"] == "ready" for row in rows))
         pdf_specs = params.get("pdfs", [])
@@ -1607,6 +1629,9 @@ class NativeBackend:
             return self.pdf_reader().preview(params.get("path"), params.get("pages"), params.get("expected_sha256"))
         if method == "pdf_render_page":
             return self.pdf_reader().render_page(params.get("path"), params.get("page"), params.get("expected_sha256"))
+        if method == "studio":
+            from proto_mind.native_studio import dispatch
+            return dispatch(self, params, emit, request_id)
         if method == "workspace_mcp":
             return self.mcp_session.perform(params)
         if method in {"document_environment", "document_read", "document_create"}:

@@ -50,6 +50,17 @@
                ReferencedContainer = "container:ProtoMindRemote.xcodeproj">
             </BuildableReference>
          </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "9E54826BC9E861F3E5577FF1"
+               BuildableName = "ProtoMindRemoteUITests.xctest"
+               BlueprintName = "ProtoMindRemoteUITests"
+               ReferencedContainer = "container:ProtoMindRemote.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
       <CommandLineArguments>
       </CommandLineArguments>

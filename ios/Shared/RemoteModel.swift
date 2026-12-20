@@ -8,6 +8,7 @@ final class RemoteModel: ObservableObject {
     @Published private(set) var transcripts: [UUID: MobileTranscript] = [:]
     @Published private(set) var local = RemoteLocalState()
     @Published private(set) var connected = false
+    @Published private(set) var duckAvailable = false
     @Published private(set) var waitingForApproval = false
     @Published private(set) var busy = false
     @Published var error: String?
@@ -21,11 +22,14 @@ final class RemoteModel: ObservableObject {
     var canSend: Bool { connected && !busy && local.pending == nil && !hadStorageError }
     var allowLoopback = false
 
-    init(transport: RemoteRequesting, persistence: RemotePersistence) {
+    init(transport: RemoteRequesting, persistence: RemotePersistence, allowLoopback: Bool = false) {
         self.transport = transport; self.persistence = persistence
+        #if DEBUG && targetEnvironment(simulator)
+        self.allowLoopback = allowLoopback
+        #endif
         do {
             connection = try persistence.connection(); local = try persistence.load()
-            if let connection, MobileWire.endpoint(connection.endpoint) == nil || !MobileWire.validSecret(connection.token) {
+            if let connection, MobileWire.endpoint(connection.endpoint, allowLoopback: self.allowLoopback) == nil || !MobileWire.validSecret(connection.token) {
                 throw MobileClientError.invalidPairing
             }
         } catch { hadStorageError = true; self.error = Self.message("storage_failed") }
@@ -62,10 +66,10 @@ final class RemoteModel: ObservableObject {
         do {
             try persistence.save(connection: nil); try persistence.save(state: RemoteLocalState())
             epoch = UUID(); connection = nil; local = RemoteLocalState(); chats = []; transcripts = [:]
-            connected = false; waitingForApproval = false; self.error = nil; notice = nil; selected = nil; hadStorageError = false
+            connected = false; duckAvailable = false; waitingForApproval = false; self.error = nil; notice = nil; selected = nil; hadStorageError = false
         } catch { self.error = Self.message("storage_failed") }
     }
-    func refresh() async {
+    func refresh(includeSelection: Bool = true) async {
         guard let target = connection, !refreshing else { return }
         let current = epoch; refreshing = true; defer { refreshing = false }
         do {
@@ -73,12 +77,13 @@ final class RemoteModel: ObservableObject {
             guard status.version == MobileWire.version else { throw MobileClientError.disconnected }
             let list: MobileChatList = try await get("/v1/chats", target: target)
             guard list.version == MobileWire.version, current == epoch else { return }
+            duckAvailable = status.duck == true
             chats = list.chats; connected = true; waitingForApproval = false; self.error = nil
             let shared = Set(chats.map(\.id))
             transcripts = transcripts.filter { shared.contains($0.key) }
             if let id = selected {
-                if shared.contains(id) { try await fetchTranscript(id, target: target, epoch: current) }
-                else { selected = nil }
+                if !shared.contains(id) { selected = nil }
+                else if includeSelection { try await fetchTranscript(id, target: target, epoch: current) }
             }
             if local.pending != nil && !busy { await reconcile() }
         } catch let failure as RemoteHTTPError {
@@ -92,6 +97,17 @@ final class RemoteModel: ObservableObject {
     private func get<T: Decodable>(_ path: String, target: RemoteConnection) async throws -> T {
         let data = try await transport.request(endpoint: target.endpoint, path: path, token: target.token, body: nil)
         return try MobileWire.decoder().decode(T.self, from: data)
+    }
+    /// Ask for just the selected shared chat without navigating away from the current mobile draft.
+    func duckTranscript(_ id: UUID) async throws -> MobileTranscript {
+        guard connected, duckAvailable, let target = connection, chats.contains(where: { $0.id == id }) else {
+            throw MobileClientError.disconnected
+        }
+        let current = epoch
+        let page: MobileTranscript = try await get("/v1/chats/" + id.uuidString, target: target)
+        guard current == epoch, connection == target, connected, duckAvailable,
+              page.chat.id == id, chats.contains(where: { $0.id == id }) else { throw MobileClientError.disconnected }
+        return page
     }
     func open(_ id: UUID) async {
         selected = id
@@ -132,7 +148,8 @@ final class RemoteModel: ObservableObject {
                 before: earlier.before, liveText: latest.liveText, liveTruncated: latest.liveTruncated, activity: latest.activity, questions: latest.questions)
         } catch { self.error = Self.message("connection_unavailable") }
     }
-    func submit(kind: MobileCommand.Kind, chat: MobileChat, text: String, questionID: UUID? = nil) async {
+    func submit(kind: MobileCommand.Kind, chat: MobileChat, text: String, questionID: UUID? = nil,
+                accepted: (() -> Void)? = nil) async {
         guard canSend, let target = connection else { return }
         let current = epoch
         let command = MobileCommand(id: UUID(), conversationID: chat.id, kind: kind, text: text,
@@ -159,7 +176,9 @@ final class RemoteModel: ObservableObject {
         do {
             let data = try await transport.request(endpoint: target.endpoint, path: "/v1/commands", token: target.token, body: MobileWire.encoder().encode(command))
             guard current == epoch else { return }
-            try receive(MobileWire.decoder().decode(MobileReceipt.self, from: data), command: command, target: target)
+            let receipt = try MobileWire.decoder().decode(MobileReceipt.self, from: data)
+            try receive(receipt, command: command, target: target)
+            if receipt.status == .accepted { accepted?() }
         } catch let failure as RemoteHTTPError {
             guard current == epoch else { return }
             // These validation failures occur before reserving a command. A 5xx
@@ -209,21 +228,21 @@ final class RemoteModel: ObservableObject {
     }
     static func message(_ code: String) -> String {
         switch code {
-        case "preparing": return R("Задача принята на Mac", "Task accepted on your Mac")
+        case "preparing": return R("Компьютер принял задачу", "Task accepted on your computer")
         case "update_queued": return R("Уточнение поставлено в очередь", "Update queued")
         case "stop_requested": return R("Остановка запрошена", "Stop requested")
-        case "chat_created": return R("Чат создан без полного доступа к Mac", "Chat created without full Mac access")
-        case "awaiting_approval": return R("Подтвердите iPhone в настройках PM на Mac", "Approve this iPhone in PM settings on your Mac")
-        case "pairing_expired": return R("Создайте новый QR-код на Mac и подключитесь заново", "Create a new QR code on your Mac and pair again")
-        case "not_paired", "access_changed": return R("Доступ отключён на Mac. Подключите iPhone заново.", "Access was revoked on your Mac. Pair your iPhone again.")
-        case "storage_failed": return R("Не удалось сохранить данные на iPhone. Отправка приостановлена.", "Could not save data on your iPhone. Sending is paused.")
-        case "answer_saved": return R("Ответ сохранён в задаче на Mac.", "Answer saved to this task on your Mac.")
+        case "chat_created": return R("Чат создан без полного доступа к компьютеру", "Chat created without full computer access")
+        case "awaiting_approval": return R("Подтвердите устройство в настройках ПМ на компьютере", "Approve this device in PM settings on your computer")
+        case "pairing_expired": return R("Создайте новый QR-код на компьютере и подключитесь заново", "Create a new QR code on your computer and pair again")
+        case "not_paired", "access_changed": return R("Доступ отключён. Подключите устройство заново.", "Access was revoked on your computer. Pair this device again.")
+        case "storage_failed": return R("Не удалось сохранить данные на устройстве. Отправка приостановлена.", "Could not save data on this device. Sending is paused.")
+        case "answer_saved": return R("Ответ сохранён в задаче.", "Answer saved to this task.")
         case "question_closed": return R("Вопрос уже закрыт. Ответ не отправлен.", "This question has closed. No answer was sent.")
         case "task_changed", "task_unavailable": return R("Состояние задачи изменилось. Обновите чат и проверьте перед отправкой.", "The task changed. Refresh and review the chat before sending.")
         case "delivery_unconfirmed": return R("Доставка не подтверждена. Проверьте статус и переписку. Автоматической повторной отправки нет.", "Delivery is unconfirmed. Check its status and the conversation. This command will not be resent automatically.")
         case "invalid_message": return R("Введите сообщение не длиннее 20 000 символов.", "Enter a message up to 20,000 characters.")
-        case "history_unavailable": return R("На Mac нужно проверить сохранение истории или восстановление данных.", "Check history storage or data recovery on your Mac.")
-        default: return R("Mac недоступен. Проверьте Tailscale, запущенный PM и режим сна.", "Your Mac is unreachable. Check Tailscale, running PM, and sleep mode.")
+        case "history_unavailable": return R("На компьютере нужно проверить сохранение истории или восстановление данных.", "Check history storage or data recovery on your computer.")
+        default: return R("Компьютер недоступен. Проверьте Tailscale, запущенный PM и режим сна.", "Your computer is unreachable. Check Tailscale, running PM, and sleep mode.")
         }
     }
 }

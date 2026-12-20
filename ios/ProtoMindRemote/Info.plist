@@ -34,7 +34,11 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>Scan a one-time QR code to pair with Proto-Mind on your Mac.</string>
+	<string>Scan a one-time QR code to pair with Proto-Mind on your computer.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Only the Duck voice button records a message for the selected shared chat. Review it before sending.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Turn your voice message into a draft on this device. Only text you send goes to your computer.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

@@ -188,7 +188,7 @@ final class BridgeClient: ObservableObject {
             }
             // A live turn stays pending until the bounded provider finishes or the bridge exits.
             // Timing out only the UI could make an unfinished mutation appear safe to retry.
-            if method != "process" && !["codex_live", "codex_manage", "show_me_apply", "show_me_worktree", "workspace_worktree", "private_backup_create", "private_backup_restore", "private_backup_resume", "private_backup_rollback"].contains(method) {
+            if method != "process" && !["studio", "codex_live", "codex_manage", "show_me_apply", "show_me_worktree", "workspace_worktree", "private_backup_create", "private_backup_restore", "private_backup_resume", "private_backup_rollback"].contains(method) {
                 Task { [weak self] in
                     try? await Task.sleep(nanoseconds: 120_000_000_000)
                     guard self?.generation == connection else { return }
@@ -229,6 +229,9 @@ final class BridgeClient: ObservableObject {
         pending.removeAll()
         for continuation in continuations { continuation.resume(throwing: NativeError.message(message)) }
     }
+
+    /// Studio has its own pipe. EOF cancels the worker, but keep reading its final receipt.
+    func finishStudioWork() { input?.close(); input = nil }
 
     func shutdown() {
         shuttingDown = true

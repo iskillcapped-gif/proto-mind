@@ -21,6 +21,7 @@ final class ConversationExecution: ObservableObject {
     var showMeTurn: ShowMeTurn?
     var videoPreparation: Task<ChatVideoBatch, Error>?
     @Published var videoPhase: String?
+    @Published var waitingForAPIKey = false
     var observation: AnyCancellable?
     @Published var running = false
     let live = LiveTurnOutput()
@@ -80,6 +81,7 @@ final class ConversationExecution: ObservableObject {
 
     func finishPreparation(_ id: String) {
         guard preparationID == id else { return }
+        waitingForAPIKey = false
         videoPreparation?.cancel()
         videoPreparation = nil
         videoPhase = nil
@@ -88,7 +90,7 @@ final class ConversationExecution: ObservableObject {
     }
 
     func takePreparation() -> String {
-        defer { preparationID = nil }
+        defer { preparationID = nil; waitingForAPIKey = false }
         return preparationID ?? UUID().uuidString
     }
 
@@ -117,6 +119,7 @@ final class ConversationExecution: ObservableObject {
     }
 
     func clearTurn() {
+        waitingForAPIKey = false
         preview.clear()
         flow.endTurn()
         showMeTurn?.closeTools(); showMeTurn = nil
@@ -195,6 +198,8 @@ extension AppModel {
         projectWindows.stop(self)
         idleConnectionSweep?.cancel()
         limitContinuations.cancelAll()
+        duck.shutdown()
+        studio.shutdown()
         automations.shutdown()
         appUpdate.stop()
         responseReader.stop()

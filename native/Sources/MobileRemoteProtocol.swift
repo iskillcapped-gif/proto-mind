@@ -77,6 +77,7 @@ struct MobileServerInfo: Codable {
     var version = MobileWire.version
     let name: String
     let status: String
+    var duck: Bool? = nil
 }
 
 struct MobileChat: Codable, Identifiable, Equatable {
@@ -93,6 +94,7 @@ struct MobileChat: Codable, Identifiable, Equatable {
     let runID: String?
     let updatedAt: Date
     let canUpdate: Bool
+    var home: Bool? = nil
 }
 
 struct MobileChatList: Codable {

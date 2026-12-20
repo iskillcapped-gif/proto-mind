@@ -4,6 +4,55 @@ Decision date: 2026-08-31. This is post-contest work for the operator's personal
 
 For the current priority map, see [Current Direction](PROTO_MIND_EVOLUTION_ROADMAP.md). This file preserves release contracts and historical evidence; a limitation or proposal in an older section is scoped to that release.
 
+## Duck and Media Studio — Native 0.90.2 (169)
+
+This desktop beta includes the [Duck companion](native/DUCK.md), [Media Studio](native/MEDIA_STUDIO.md)
+and optional image and web tools for compatible API chats. Duck wears a knitted scarf with
+a glass cube clasp and uses the smaller, rounded bill on both desktops and in PM Remote
+0.3.2. The mobile client ships as a separate Xcode project.
+
+## Duck — Native 0.90.1 (168), local development
+
+Mac, Windows and PM Remote 0.3.1 draw the same hinged bill, folded wings
+and low rectangular reading glasses. Diagonal gaze stays inside each eye.
+An interrupted night scene clears its caption. Appearance shows when the
+automatic greeting is active. The manual scene remains available all day.
+
+## Duck — Native 0.90.0 (167), local development
+
+The [desktop character](native/DUCK.md) is optional in Appearance and the cube
+menu. It retains window gestures, task badges, existing voice routes and the
+home conversation. New projects can trigger a quiet night scene. Mac and Windows
+can lend the character to PM Remote 0.3.0 via a separate per-device permission
+and a read-only animation stream. Device dictation requires a reviewed text send.
+Local previews, simulator checks and private Windows packaging are separate
+from physical device installation or a public release.
+
+## Media Studio and API attachments — Native 0.89.0 (164), local development
+
+The [shared studio](native/MEDIA_STUDIO.md) opens in the originating chat. A user can edit
+an assistant's storyboard, import footage and audio, review external requests, generate
+one take at a time and save the local mix. The provider adapters cover Google, ElevenLabs,
+Runway and Suno. A status check cannot resubmit a generation. API chats now accept image
+input on compatible models and expose a per-session switch for public web tools.
+This entry describes a development build. Live provider orders, account eligibility
+and a public release are separate checks.
+
+## API key access — Native 0.88.2 (163), local macOS development
+
+API turns and scheduled API requests wait for Keychain off the main thread.
+While a chat waits, the composer shows that nothing has been sent. Stop
+invalidates the pending send, even when macOS responds later. The operating
+system still controls approval. Changing the connection or revoking consent
+prevents dispatch. A denied read is distinguished from a missing credential.
+
+## Request destinations — Native 0.88.1 (162), local macOS development
+
+The context preview identifies the API host and protocol or the external
+ACP agent selected for that chat. It checks the destination against the
+instruction provider and reserves the offline diagnostic label for Mock.
+Previewing a request never needs a key or a network call.
+
 ## Personal colors and the new Pulse — Native 0.88.0 (161)
 
 Settings → Appearance has eight presets, a hue slider and a reset button.

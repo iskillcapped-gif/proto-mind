@@ -154,7 +154,7 @@ class Services(QWidget):
                 "link",
                 "PM Remote",
                 lambda: Phone(self, host).show(),
-                label="   iPhone  ·  PM Remote",
+                label="   iPhone / iPad  ·  PM Remote",
                 style="nav",
                 color=MINT,
             )

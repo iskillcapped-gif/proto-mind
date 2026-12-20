@@ -227,6 +227,8 @@ class LocalVoice(QObject):
         self.asr.ready.connect(self.begin)
         self.speaker.done.connect(self.reply_done)
         self.speaker.failed.connect(self.abort)
+        if getattr(self.speaker, "synth", None) is not None:
+            self.speaker.synth.sayingWord.connect(self.spoken_word)
         self.tasks.completed.connect(self.completed)
         self.quiet = QTimer(self, interval=1150, singleShot=True)
         self.quiet.timeout.connect(lambda: self.send(False))
@@ -306,6 +308,11 @@ class LocalVoice(QObject):
             self.buffer = self.transcript
             self.partial = ""
         self.set_state(self.state)
+
+    def spoken_word(self, _word, _sentence, _start, length):
+        # Word boundaries approximate mouth opening when the local TTS engine has no PCM tap.
+        if not self.closed and self.state == "speaking":
+            self.meter.emit(min(1.0, 0.25 + max(0, length)*0.08))
 
     def level(self, amplitude):
         if amplitude >= 0.05:

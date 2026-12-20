@@ -60,6 +60,8 @@ class Desktop(Features, QMainWindow):
         self.downloads = Downloads(self)
         self.maintenance = None
         self.tasks = Tasks(store, self)
+        from windows.studio import MediaStudio
+        self.studio = MediaStudio(self)
         from windows.automations import Automations
         self.automations = Automations(self)
         self.tray_automation = ""
@@ -97,6 +99,8 @@ class Desktop(Features, QMainWindow):
         self.update_timer = QTimer(self, interval=6 * 60 * 60_000)
         self.update_timer.timeout.connect(self.check_update)
         self.make_layout()
+        from windows.duck import DesktopDuck
+        self.duck = DesktopDuck(self)
         self.cube = Cube(self)
         self.cube.refresh()
         self.tasks.started.connect(self.task_started)
@@ -425,6 +429,8 @@ class Desktop(Features, QMainWindow):
         else:
             self.cube.enter()
         self.store.set("cube", self.cube.enabled_mode)
+        if self.voice and not self.voice.closed:
+            self.voice.sync_character()
         self.panes[0].update_cube()
         self.apply_preferences()
 
@@ -623,7 +629,17 @@ class Desktop(Features, QMainWindow):
         self.refresh_nav()
         self.schedule_layout()
 
+    def nativeEvent(self, kind, message):
+        duck = getattr(self, "duck", None)
+        if duck and duck.watched is not None and kind == "windows_generic_MSG" and message:
+            from ctypes import wintypes
+            msg = wintypes.MSG.from_address(int(message))
+            if msg.message in (0x0218, 0x02B1):
+                duck.session_change(msg.message, msg.wParam)
+        return super().nativeEvent(kind, message)
+
     def task_completed(self, key, turn, status):
+        self.duck.finished(key, turn, status)
         self.refresh_nav()
         self.notify(key, status)
         if not self.testing:
@@ -700,6 +716,8 @@ class Desktop(Features, QMainWindow):
             p.show_page(p.chat)
         else:
             self.new_chat(key, p.index, old.model)
+        if key:
+            self.duck.project()
 
     def tool_project(self, project, kind):
         found = next((c.id for c in self.store.chats() if c.project == project), None)
@@ -915,6 +933,11 @@ class Desktop(Features, QMainWindow):
                          "Дождитесь автоматизации или остановите её перед выходом."))
             e.ignore()
             return
+        if self.studio.running:
+            self.toast(t("Wait for Studio or stop it before quitting.",
+                         "Дождитесь работы студии или остановите её перед выходом."))
+            e.ignore()
+            return
         if self.tasks.busy:
             self.toast(
                 t(
@@ -944,6 +967,8 @@ class Desktop(Features, QMainWindow):
         self.update_timer.stop()
         QApplication.instance().focusChanged.disconnect(self.focus_changed)
         self.save_layout()
+        self.duck.stop()
+        self.studio.shutdown()
         self.automations.shutdown()
         self.finish_features()
         self.cube.hide()

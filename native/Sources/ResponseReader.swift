@@ -21,7 +21,18 @@ final class ResponseReader: ObservableObject {
     private var locale = Locale.current
     private var speaker: String?
 
-    init(output: MacVoiceSpeaking? = nil) { self.output = output ?? MacSpeechOutput() }
+    private var envelope = (stamp: -100.0, strength: 0.0)
+    var duckLevel: Double {
+        guard current != nil else { return 0 }
+        let elapsed = ProcessInfo.processInfo.systemUptime - envelope.stamp
+        return envelope.strength * max(0, 1 - max(0, elapsed - 0.07) * 5)
+    }
+    init(output: MacVoiceSpeaking? = nil) {
+        self.output = output ?? MacSpeechOutput()
+        (self.output as? MacSpeechOutput)?.onWord = { [weak self] length in
+            self?.envelope = (ProcessInfo.processInfo.systemUptime, min(1, 0.25 + Double(length) * 0.08))
+        }
+    }
 
     static func language(_ text: String, fallback: Locale) -> Locale {
         let sample = String(text.prefix(1200))

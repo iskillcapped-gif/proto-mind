@@ -10,15 +10,15 @@ jump in a screen recording and checks the total. Try the same
 [eight-second clip](https://virencore.com/assets/show-me/seat-picker.mp4)
 in **+ → Show Me → Analyze clip**. [Walkthrough and privacy notes](native/SHOW_ME.md).
 
-## Download 0.88.0
+## Download 0.90.2
 
 | Platform | Package | First launch |
 | --- | --- | --- |
-| macOS 14+ · Apple Silicon | [Mac beta · DMG](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.88.0-beta/Proto-Mind-0.88.0-arm64-beta.dmg) | [Mac instructions](INSTALL_MACOS.md) · Ad-hoc signed, without Apple notarization |
-| Windows x64 | [Windows preview · EXE](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.88.0-beta/Proto-Mind-0.88.0-Windows-x64-Setup.exe) | [Windows instructions](windows/README.md) · [Первый запуск](windows/START_RU.md) · Unsigned |
+| macOS 14+ · Apple Silicon | [Mac beta · DMG](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.90.2-beta/Proto-Mind-0.90.2-arm64-beta.dmg) | [Mac instructions](INSTALL_MACOS.md) · Ad-hoc signed, without Apple notarization |
+| Windows x64 | [Windows preview · EXE](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.90.2-beta/Proto-Mind-0.90.2-Windows-x64-Setup.exe) | [Windows instructions](windows/README.md) · [Первый запуск](windows/START_RU.md) · Unsigned |
 
-[Checksums for both installers](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.88.0-beta/SHA256SUMS)
-· [Release notes](https://github.com/iskillcapped-gif/proto-mind/releases/tag/v0.88.0-beta)
+[Checksums for both installers](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.90.2-beta/SHA256SUMS)
+· [Release notes](https://github.com/iskillcapped-gif/proto-mind/releases/tag/v0.90.2-beta)
 · [Send private feedback](https://virencore.com/feedback/) · [Оставить отзыв](https://virencore.com/ru/feedback/)
 
 Both packages include their own runtimes and use per-user profiles. The Windows
@@ -27,7 +27,33 @@ x64. Physical microphone and speaker testing on a personal PC is still pending.
 The [portable Mac installation](native/Distribution/README.md) keeps the
 development profile separate.
 
-## New in 0.88.0
+## New in 0.90.2 for Mac and Windows
+
+<img src="assets/duck.png" width="128" align="right" alt="Duck wearing a knitted scarf and a glass Proto-Mind cube" />
+
+**[Duck](native/DUCK.md)** can take the place of the floating cube. She follows
+your pointer, nods off when idle, puts on reading glasses while PM is working
+and moves her bill with speech. Try **Settings → Appearance → Desktop character**.
+Choose silent reactions, soft chirps or a system voice.
+
+Open **Duck** in [PM Remote 0.3.2](ios/README.md) for iPad or iPhone. Move the
+character between a paired computer and the tablet with a separate, optional
+animation stream. Shared chats support reviewed voice messages and on-device
+reading of the new reply. [Как подключить Уточку](native/DUCK.md)
+
+### Media Studio and API chats
+
+**[Media Studio](native/MEDIA_STUDIO.md#english-quick-start)** opens from **+** in a chat.
+Combine local footage and audio, or ask the current assistant for an editable storyboard.
+Choose Google Gemini, ElevenLabs, Runway or Suno for individual tracks. Check the estimate
+before approving generation, preview the result and save a copy. Cloud generation uses
+the selected service account. Local editing works without an account.
+
+**API chats** can send JPEG and PNG attachments to a vision model. The globe switches
+on public web search and page reading for the selected chat and model during this session.
+Web access requires a function-calling API. [Setup and limits](native/MEDIA_STUDIO.md)
+
+## Also available since 0.88.0
 
 <img src="assets/pulse.png" width="94" align="right" alt="Pulse with a luminous orbit" />
 
@@ -127,7 +153,7 @@ For current development guidance, see [`AGENTS.md`](AGENTS.md). The [current pri
 
 ## Native macOS Direction
 
-The current development workspace is **Native 0.88.0 / PM Remote 0.2.0 Preview**, built with SwiftUI/AppKit over the existing Python cognitive core. Models can work with PM projects, conversations, browser pages, documents and explicitly connected services. This development line is separate from the earlier submitted Build Week baseline.
+The current development workspace is **Native 0.90.2 / PM Remote 0.3.2 Preview**, built with SwiftUI/AppKit over the existing Python cognitive core. Models can work with PM projects, conversations, browser pages, documents and explicitly connected services. This development line is separate from the earlier submitted Build Week baseline.
 
 **[Project memory and experience](native/LEARNING.md)** lets you
 choose **Review first** or **Automatic** under Settings → Memory. A new chat
@@ -175,7 +201,7 @@ after active work ends. The current pins are Codex 0.178.0 and Claude Code
 2.1.351 (SDK 0.2.198). **Persistent** appears in violet only when Codex advertises
 it for the selected model.
 
-**PM Remote for iPhone (development):** a native iOS client and optional Mac connection for selected projects/chats, reading replies, sending tasks and live updates, exact-turn Stop and new chats. It uses private HTTPS with local pairing approval, preserves Mac drafts and never automatically retries an uncertain command. [Build, setup and verification boundaries](ios/README.md). iOS installation is a separate step from building the Mac app.
+**PM Remote for iPad and iPhone.** Pair the separate Xcode app with PM on a Mac or Windows PC over private HTTPS. You can read shared chats, send tasks and updates, answer questions, stop the current turn or start a chat. The app protects desktop drafts and never retries a command automatically when delivery is uncertain. [Build, pairing and tests](ios/README.md).
 
 **Claude Code:** sign in through **Settings → Connections → Claude**, then select Claude in any chat. The official SDK/CLI supports the user's own Claude Code subscription or explicit API login. Claude shares PM's editor, memory and journal; tools require the conversation's Mac access. Each conversation resumes its exact saved Claude session, including tool history. New sessions bootstrap from up to 300,000 characters of local conversation with explicit omissions; the former 12 × 2,000 limit no longer applies to Claude. While Claude works, a message typed in the chat reaches it as an update, as with Codex. [Setup and current limits](CLAUDE_CONNECTION.md).
 

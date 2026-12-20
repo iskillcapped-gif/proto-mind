@@ -20,6 +20,7 @@ enum SettingsDestination: Hashable, Identifiable {
     private var keywords: String {
         switch self {
         case .page(.models): return "модели модель аккаунт account models model subscription подписка усилие effort reasoning глубина рассуждение codex chatgpt gpt astra ollama локальная local claude api ключ"
+        case .page(.studio): return "медиа студия музыка генерация видео озвучка монтаж эффекты video audio speech music gemini lyria elevenlabs runway suno media studio"
         case .page(.voice): return "голос голосом голосовой выбор прослушать пример перебивать перебивание прервать voice speaker preview interrupt speaking речь диктовка команды команд модель для команд command model sol astra luna сол астра луна 6.2 6.3 5.6 тарифы бесплатно бесплатный мак mac free speech dictation gpt live microphone микрофон аудио audio key api ключ"
         case .page(.appearance): return "оформление appearance цвет оттенок тема палитра аватар color colour hue theme avatar язык language english русский английский панели transparency прозрачность панель окна windows куб cube уведомления notifications"
         case .page(.keyboard): return "клавиши сочетания keyboard shortcuts горячие хоткеи hotkeys"

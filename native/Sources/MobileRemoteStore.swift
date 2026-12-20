@@ -7,6 +7,7 @@ struct MobileDevice: Codable, Equatable, Identifiable {
     let name: String
     let tokenHash: String
     let pairedAt: Date
+    var duck: Bool? = nil
 }
 
 struct MobileRemoteState: Codable {

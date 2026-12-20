@@ -29,7 +29,7 @@ cp proto_mind/recall_vectors.LICENSE "${CONTENTS}/Resources/Licenses/Blink-LICEN
 cp native/Distribution/SwiftTerm-LICENSE.txt "${CONTENTS}/Resources/Licenses/"
 cp native/Info.plist "${CONTENTS}/Info.plist"
 cp -R native/Resources/*.lproj "${CONTENTS}/Resources/"
-cp assets/pulse.png proto_mind/inline_app.html proto_mind/interactive_demo.html "${CONTENTS}/Resources/"
+cp assets/pulse.png proto_mind/inline_app.html proto_mind/interactive_demo.html proto_mind/media_studio.html proto_mind/duck.html proto_mind/duck-chirp.wav "${CONTENTS}/Resources/"
 scripts/build_native_icon.sh "${CONTENTS}/Resources/ProtoMindCube.icns"
 
 # Machine-local build metadata, not credentials or a public distributable config.

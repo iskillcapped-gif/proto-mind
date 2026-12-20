@@ -2,12 +2,13 @@ import AppKit
 import SwiftUI
 
 enum NativeSettingsSection: String, CaseIterable, Identifiable {
-    case models, voice, learning, persona, appearance, keyboard, services, data, advanced
+    case models, voice, studio, learning, persona, appearance, keyboard, services, data, advanced
     var id: String { rawValue }
     var title: String {
         switch self {
         case .models: return L10n.text("Модели")
         case .voice: return L10n.text("Голос")
+        case .studio: return L10n.pick("Медиастудия", "Media Studio")
         case .appearance: return L10n.text("Оформление")
         case .keyboard: return L10n.pick("Клавиши", "Keyboard")
         case .learning: return L10n.pick("Память", "Memory")
@@ -21,6 +22,7 @@ enum NativeSettingsSection: String, CaseIterable, Identifiable {
         switch self {
         case .models: return "slider.horizontal.3"
         case .voice: return "waveform"
+        case .studio: return "movieclapper"
         case .appearance: return "paintpalette"
         case .keyboard: return "keyboard"
         case .learning: return "brain"
@@ -34,7 +36,8 @@ enum NativeSettingsSection: String, CaseIterable, Identifiable {
         switch self {
         case .models: return L10n.text("Выберите, с какой моделью продолжить этот диалог.")
         case .voice: return L10n.text("Диктовка сообщений и голосовой разговор.")
-        case .appearance: return L10n.pick("Язык, цвет, панели и прозрачность окон.", "Language, color, panels and window opacity.")
+        case .studio: return L10n.pick("Генерация видео, музыки, речи и эффектов.", "Generate video, music, speech and effects.")
+        case .appearance: return L10n.pick("Уточка, язык, цвет, панели и прозрачность окон.", "Duck, language, color, panels and window opacity.")
         case .keyboard: return L10n.pick("Сочетания клавиш для чата, поиска и окон.", "Keyboard shortcuts for chat, find and windows.")
         case .learning: return L10n.pick("Что ПМ запоминает и как использует прошлый опыт.", "Choose how PM learns and uses experience.")
         case .persona: return L10n.text("Характер общения и использование памяти.")
@@ -112,12 +115,15 @@ struct NativeSettingsView: View {
                         }
                     case .voice:
                         VoiceSettings(model: model, voice: model.liveVoice, dictation: model.dictation)
+                    case .studio:
+                        StudioPreferences(model: model, studio: model.studio, chat: context.id)
                     case .appearance:
                         Section {
                             InterfaceLanguagePicker(configuration: model.serviceClient.configuration, showsNote: false)
                         } footer: {
                             SettingsFooter(L10n.pick("Язык меняется сразу во всех окнах. Ваши сообщения и файлы остаются как есть.", "The language changes immediately in every window. Your messages and files stay as they are."))
                         }
+                        DuckSettings(app: model, duck: model.duck, desktop: model.desktop)
                         WorkspaceColorSettings()
                         ProjectWindowSettings(app: model, memory: model.projectWindows)
                         DesktopAppearanceSettings(desktop: model.desktop, panels: model.workspacePanels, companions: model.desktop.companions)
