@@ -109,6 +109,9 @@ def handle(router, c, name, args):
     host, store, manager = router.host, router.store, router.host.automations
     if name == "pm_overview":
         return status(host, store.chat(c.key))
+    if name == "pm_open_messenger" or name.startswith("pm_messenger_"):
+        from windows.messenger_tools import messenger_action
+        return messenger_action(c, name, args)
     if name == "pm_model_routes":
         return dict(routes=[row for _, row in routes(store, c.chat, host.tasks).values()],
                     notice="Saved choices. Sign-in, limits and model availability are checked by the provider at send time.")
@@ -311,8 +314,8 @@ class HomePanel(QFrame):
     def details(self):
         d = Sheet(self.header, t("Home chat", "Главный чат"), 490, 350)
         d.body.addWidget(text(t(
-            "PM controls let the selected model see task names, inspect answers and reports, create threads, delegate, stop work, and open sections. Delegation can use another account’s quota. Scheduling requires review. Computer access follows the separate access selector. Turn off controls in this chat’s menu to keep a plain conversation.",
-            "Модель может видеть названия задач, запрашивать ответы и отчёты, создавать чаты, поручать и останавливать работу, открывать разделы ПМ. Поручения расходуют лимиты выбранных аккаунтов. Расписания требуют проверки. Доступ к компьютеру включается отдельно. Управление ПМ можно выключить в меню этого чата."),
+            "The model manages PM tasks and windows. On request it can read and send text in WhatsApp and Telegram. Your model receives the messages it reads. Delegation uses account quotas. Schedules need review. Computer access is separate.",
+            "Модель управляет задачами и окнами ПМ. По вашей просьбе она может читать и отправлять текст в WhatsApp и Telegram. Прочитанные сообщения получает выбранная модель. Поручения расходуют лимиты аккаунтов. Расписания требуют проверки. Доступ к компьютеру включается отдельно."),
             14, SOFT, wrap=True))
         d.body.addStretch()
         d.body.addWidget(button("check", "OK", d.accept, label="OK", style="neutral"))

@@ -948,6 +948,7 @@ class ChatView(QFrame):
             lambda: self.host.voice_for(key, self),
             color=MINT,
         )
+        self.host.reply_sound_action(menu)
         pop(self.plus, menu)
 
     def journal(self, turn=None):

@@ -5,15 +5,20 @@ struct DesktopCompanionView: View {
     @ObservedObject var app: AppModel
     @ObservedObject var owner: DesktopCompanionWindows
     @ObservedObject var surface: DesktopCompanion
+    @ObservedObject private var panel: WorkspacePanelModel
     @ObservedObject private var chrome: WorkspacePanelChrome
     @ObservedObject private var presentations: WorkspacePresentations
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     /// The small window previews its content as laid out in the expanded one. A page opened inside
     /// it and VoiceOver keep the content usable at its own size.
-    private var miniature: Bool { !surface.expanded && presentations.pages.isEmpty && !voiceOver }
+    // Empty launchers must stay legible and clickable at the actual window size.
+    private var miniature: Bool {
+        !surface.expanded && presentations.pages.isEmpty && !voiceOver && (!panel.tabs.isEmpty || panel.filesSelected)
+    }
 
     init(app: AppModel, owner: DesktopCompanionWindows, surface: DesktopCompanion) {
         self.app = app; self.owner = owner; self.surface = surface
+        self.panel = surface.panel
         self.chrome = surface.chrome
         self.presentations = surface.presentations
     }
@@ -43,7 +48,12 @@ struct DesktopCompanionView: View {
                                expand: { owner.toggleExpansion(surface.id) }) {
                 WorkspacePresentationHost(presentations: presentations, backTitle: L10n.text("К окну")) {
                     WorkspacePanelView(model: app, panel: surface.panel, position: surface.id.position,
-                        controls: WorkspacePanelControls(title: surface.id.title, activate: { owner.pinPreview() }))
+                        controls: WorkspacePanelControls(title: surface.id.title, activate: {
+                            owner.pinPreview()
+                            if !surface.expanded && panel.tabs.isEmpty && !panel.filesSelected && !voiceOver {
+                                owner.toggleExpansion(surface.id)
+                            }
+                        }))
                 }
                 // The miniature is the page alone: hovering shows the window's own header row,
                 // not the tab and browser bars inside a preview that cannot be used.

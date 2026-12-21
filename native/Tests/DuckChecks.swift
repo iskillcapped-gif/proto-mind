@@ -46,6 +46,13 @@ extension NativeChecks {
                   "Crossing midnight and 05:00 never jumps the idle timer")
         var preview = DuckBehavior(now: 0)
         for (i, cue) in DuckGesture.allCases.enumerated() {
+            let wire = try DuckFrame(mood: cue.mood, gesture: cue, hat: true).wireData()
+            let packet = try JSONSerialization.jsonObject(with: wire) as? [String:Any]
+            let received = try DuckFrame.decodeLine(Data("data: ".utf8) + wire)
+            try check(received.valid && received.gesture == cue && received.hat == nil && packet?["hat"] == nil &&
+                      packet?[cue.classic ? "gesture" : "extraGesture"] as? String == cue.rawValue &&
+                      packet?[cue.classic ? "extraGesture" : "gesture"] == nil,
+                      "Gesture \(cue) supports a compatible paired stream without sharing local appearance")
             let start = Double(i) * 12
             preview.play(cue, now: start)
             let a = preview.frame(now: start + 1, gaze: straight, motion: true)
@@ -57,6 +64,7 @@ extension NativeChecks {
                       c.mood == .working && c.gesture == nil && d.gesture == nil,
                       "Manual \(cue) can repeat and yields to work without replay")
         }
+        preview = DuckBehavior(now: 95)
         preview.action(.night, now: 100)
         try check(preview.frame(now: 103, gaze: straight, motion: true).mood == .night &&
                   preview.frame(now: 111, gaze: straight, motion: false).mood == .sleeping &&
@@ -94,10 +102,17 @@ extension NativeChecks {
         await app.start()
         let duck = app.duck
         try check(duck.style == .cube && duck.sound == .silent && !duck.present, "Duck is optional and silent by default")
+        try duckWalkChecks(duck, state: state, defaults: prefs)
+        try check(!duck.present && duck.walk == nil, "Ending a walk restores the original style")
         app.openHomeChat()
         let home = app.homeChatID
         duck.setStyle(.duck)
+        let initialHat = duck.holidayHat
+        duck.setHolidayHat(!initialHat)
         let restored = DesktopDuck(profile: state, defaults: prefs)
+        try check(restored.holidayHat == !initialHat && (duck.sample().hat == true) == !initialHat &&
+                  duck.sample(seat:.below).hat == nil, "Holiday hat is local, removable and persistent across restart")
+        duck.setHolidayHat(initialHat)
         try check(duck.onDesktop && restored.style == .duck && restored.sound == .silent, "Desktop character survives relaunch in this profile")
         restored.shutdown()
         app.openHomeChat()
@@ -174,6 +189,10 @@ extension NativeChecks {
         duck.play(.shrimp)
         try await awaitMessenger { received.contains(where: { $0.gesture == .shrimp }) || stopped }
         try check(received.contains(where: { $0.gesture == .shrimp }), "A preview reaches PM Remote without user input data")
+        duck.play(.tail)
+        try await awaitMessenger { received.contains(where: { $0.gesture == .tail }) || stopped }
+        try check(!stopped && received.contains(where: { $0.gesture == .tail }),
+                  "The same paired stream carries the new turn-around gesture")
         for frame in received {
             let data = try JSONEncoder().encode(frame)
             let ordinary: Set<String> = ["version","mood","x","y","event","jobs","level"]

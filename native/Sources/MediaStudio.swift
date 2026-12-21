@@ -44,7 +44,12 @@ final class MediaStudio: ObservableObject {
     @Published private(set) var active = Set<UUID>()
     @Published var results: [UUID: JSONValue] = [:]
     var drafts: [UUID: JSONValue] = [:]
+    // A second Studio for the same conversation may be composing a song
+    // while the first is editing a video. Only completed assets are shared.
+    var desks: [String: JSONValue] = [:]
     let events = PassthroughSubject<(UUID, JSONValue), Never>()
+    // nil broadcasts account availability or defaults. An asset always has its owning chat.
+    let sharedChanges = PassthroughSubject<(UUID?, [String: JSONValue]), Never>()
     private var bridges: [UUID: BridgeClient] = [:]
     private var running: [UUID: BridgeClient] = [:]
     private var accountsBusy = Set<StudioRoute>()
@@ -115,6 +120,8 @@ final class MediaStudio: ObservableObject {
         }
         credentialRevisions[route] = UUID()
         settings.set(linked.sorted(), forKey: preference)
+        sharedChanges.send((nil, ["linked": .array(linked.sorted().map(JSONValue.string)),
+                                  "route": .string(route.rawValue)]))
     }
 
     private func reserve(_ route: StudioRoute) throws {
@@ -268,10 +275,82 @@ extension AppModel {
         }
     }
 
-    func openMediaStudio(_ id: UUID, in source: WorkspacePresentations?, page: String = "edit", assistant: String = "") {
-        let location = source ?? presentations.currentDestination
-        let screen = StudioPageModel(model: self, chat: id, page: page, assistant: assistant, destination: location)
-        location.present(id: UUID(), content: AnyView(StudioPage(screen: screen)), clearBinding: {},
-                         onDismiss: { [weak screen] in screen?.end() })
+    func openMediaStudio(_ id: UUID, in source: WorkspacePresentations?, page: String = "home", assistant: String = "") {
+        // Keep shortcuts in the composer, settings and answer card. All
+        // three lead to an actual tab, just like a click on the launchpad.
+        let destination = source ?? presentations.currentDestination
+        guard !destination.locked else { return }
+        let side = desktop.companions.surfaces
+        let origin = side.first(where: { $0.presentations === destination })?.panel
+        let existing = allWorkspacePanels.first { $0.studioTab(for: id) != nil }
+        let selected = conversationRouting.panel
+        let current = selected?.sourceConversationID == id ? selected : nil
+        let empty = side.first { $0.visible && $0.panel.tabs.isEmpty && !$0.panel.filesSelected }
+        let panel = origin ?? current ?? existing ?? empty?.panel ?? desktop.companions.surface(.first).panel
+        if page == "accounts" { destination.dismissTop() }
+        openStudioTab(in: panel, owner: id, page: page, assistant: assistant)
+    }
+
+    func openStudioTab(in panel: WorkspacePanelModel, owner: UUID? = nil, page: String = "home", assistant: String = "", reveal: Bool = true) {
+        guard let id = owner ?? panel.sourceConversationID ?? selectedID,
+              conversations.contains(where: { $0.id == id && !$0.archived }) else {
+            panel.error = L10n.pick("Сначала выберите чат для файлов студии.", "Choose a chat for the Studio files first.")
+            return
+        }
+        let side = desktop.companions.surfaces.first { $0.panel === panel }
+        let slot = side.map { $0.id == .first ? "first" : "second" } ?? (panel === workspacePanels.lower ? "lower" : "upper")
+        let destination = side?.presentations ?? panel.presentations ?? presentations
+        guard !destination.locked else { return }
+        let initial = assistant.isEmpty ? page : "edit"
+        if let (tab, screen) = panel.studioTab(for: id) {
+            guard reveal else { return }
+            panel.visible = true; panel.selectedID = tab; panel.error = nil
+            if initial != "home" || !assistant.isEmpty {
+                screen.navigate(page: initial, assistant: assistant)
+            }
+        } else {
+            let screen = StudioPageModel(model: self, chat: id, page: initial, assistant: assistant,
+                                         destination: destination, slot: slot)
+            guard panel.open(.studio(screen)) != nil else { screen.end(); return }
+        }
+        guard reveal else { return }
+        if let side {
+            if !side.visible { desktop.companions.toggle(side.id) }
+            else { desktop.revealWorkspace() }
+            if !side.expanded { desktop.companions.toggleExpansion(side.id) }
+            else { desktop.companions.layout() }
+        } else {
+            let position: WorkspacePanelPosition = panel === workspacePanels.lower ? .lower : .upper
+            if let other = workspacePanels.expanded, other != position { workspacePanels.toggleExpansion(other) }
+            workspacePanels.show(position)
+        }
+        conversationRouting.activate(panel)
+    }
+
+    func showStudioBrief(in panel: WorkspacePanelModel, chat: UUID) {
+        if let tab = panel.tabs.first(where: {
+            if case .conversation(let id) = $0.content { return id == chat }; return false
+        }) {
+            panel.selectedID = tab.id
+            conversationRouting.activate(panel)
+            return
+        }
+        if let side = desktop.companions.surfaces.first(where: { $0.panel === panel }), side.expanded {
+            desktop.companions.toggleExpansion(side.id)
+        } else if let position = workspacePanels.expanded, workspacePanels.panel(position) === panel {
+            workspacePanels.toggleExpansion(position)
+        }
+        if chat != selectedID { select(chat) }
+        desktop.revealWorkspace()
+        conversationRouting.activate(nil)
+    }
+}
+
+extension WorkspacePanelModel {
+    func studioTab(for id: UUID) -> (UUID, StudioPageModel)? {
+        for tab in tabs {
+            if case .studio(let screen) = tab.content, screen.id == id { return (tab.id, screen) }
+        }
+        return nil
     }
 }

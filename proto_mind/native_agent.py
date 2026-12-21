@@ -22,6 +22,7 @@ from proto_mind.native_file_changes import MAX_TURN_PATCH, file_change_metadata,
 from proto_mind.native_agent_contract import (
     MAX_RETAINED_ITEMS,
     LEGACY_SCHEMA,
+    WORKSPACE_SCHEMA,
     contract_hash,
     public_agent_contract,
     validate_runtime_inventory,
@@ -180,8 +181,9 @@ class AgentRun:
         if (item_id not in self.items and len(self.items) >= MAX_RETAINED_ITEMS
                 and self.receipt.get("contract", {}).get("schema") == LEGACY_SCHEMA):
             raise CodexConnectionError("Agent activity limit reached. Inspect recorded actions before continuing manually.")
-        screen = self.receipt.get("contract", {}).get("tools", {}).get("workspace", {}).get("windows_screen", ())
-        desktop_call = kind == "dynamicToolCall" and item.get("tool") in screen
+        contract = self.receipt.get("contract", {})
+        scope = contract.get("tools", {}).get("workspace", {})
+        desktop_call = kind == "dynamicToolCall" and item.get("tool") in scope.get("windows_screen", ())
         public_kind = "computerUse" if kind == "mcpToolCall" or desktop_call else kind
         row = self.items.get(item_id, {"id": item_id, "kind": public_kind})
         if row["kind"] != public_kind:
@@ -255,13 +257,14 @@ class AgentRun:
                                 screen_access_performed=True)
         elif kind == "dynamicToolCall":
             from proto_mind.native_workspace_tools import CATALOG
-            contract = self.receipt.get("contract", {})
-            scoped = contract.get("tools", {}).get("workspace", {}).get("media", ())
             tool = item.get("tool")
-            if (contract.get("schema") != "proto_mind.native_agent_contract.v3" or not isinstance(tool, str)
-                    or (tool not in CATALOG and tool not in scoped and not desktop_call)):
+            if (contract.get("schema") != WORKSPACE_SCHEMA or not isinstance(tool, str)
+                    or (tool not in CATALOG and tool not in scope.get("home", ())
+                        and tool not in scope.get("media", ()) and not desktop_call)):
                 raise CodexConnectionError("Unknown workspace tool activity.")
-            row["tool"] = item["tool"]
+            if "tool" in row and row["tool"] != tool:
+                raise CodexConnectionError("Workspace tool identity changed unexpectedly.")
+            row["tool"] = tool
             row["note"] = "Workspace operation; arguments and returned private content omitted."
             if completed and item.get("success") is False: row["status"] = "failed"
             self.receipt["execution_may_have_occurred"] = True
@@ -435,6 +438,8 @@ def run_agent_turn(rpc, workspace: Path, thread_id: str, prompt: str,
                 run.update_diff(params.get("diff"))
                 continue
             if method in {"item/started", "item/completed"}:
+                if progress.observe_pause(method, params, turn_id):
+                    continue
                 item = params.get("item") or {}
                 kind = item.get("type")
                 if controls and controls.mode == "project" and kind == "fileChange":
@@ -444,8 +449,10 @@ def run_agent_turn(rpc, workspace: Path, thread_id: str, prompt: str,
                         changes.pop(item.get("id"), None)
                 if controls and controls.mode == "project" and kind in {"webSearch", "mcpToolCall", "dynamicToolCall"}:
                     raise CodexConnectionError("Unexpected project tool. Inspect previous actions.")
-                if controls and controls.external and kind == "functionCallOutput":
-                    continue
+                if kind == "functionCallOutput":
+                    channel = getattr(rpc, "workspace_tools", None)
+                    if (controls and controls.external) or (channel is not None and channel.owns_codex_output((thread_id, turn_id), item)):
+                        continue
                 if kind in {"commandExecution", "fileChange", "imageView", "webSearch", "mcpToolCall", "dynamicToolCall", "plan"}:
                     run.record(item, method == "item/completed")
                     if kind == "mcpToolCall" and params.get("turnId") == turn_id and run.receipt["computer_use_available"]:

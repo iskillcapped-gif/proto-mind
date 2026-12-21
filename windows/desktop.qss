@@ -36,6 +36,7 @@ QPushButton#cubeButton { background:#1a2c2f; color:#98ede0; border:1px solid #28
 QPushButton#cubeButton:hover, QPushButton#cubeButton:focus { background:#224041; border-color:#56aea3; }
 QPushButton#cubeButton:pressed, QPushButton#newChat:pressed { background:#2d5653; }
 QWidget#floatingCube QPushButton { background:#1b232b; border:1px solid #42505e; border-radius:16px; }
+QWidget#floatingCube QPushButton[liveControl=true] { border-radius:13px; }
 QWidget#floatingCube QPushButton#orbitMic { background:#153335; border-color:#2d6966; }
 QWidget#floatingCube QPushButton#orbitMic[muted=true] { background:#3b3021; border-color:#936941; }
 QWidget#floatingCube QPushButton#orbitEnd { background:#3c222b; border-color:#814050; }

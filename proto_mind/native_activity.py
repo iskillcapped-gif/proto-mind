@@ -38,6 +38,11 @@ _OPERATIONS = {
     "keys": ("Нажимаю клавиши", "Нажатие клавиш", "Using the keyboard", "Keyboard action"),
     "drag": ("Перетаскиваю элемент", "Перетаскивание", "Dragging an item", "Drag action"),
     "image": ("Рассматриваю изображение", "Просмотр изображения", "Inspecting an image", "Image inspection"),
+    "pm_overview": ("Проверяю задачи и окна", "Обзор задач и окон", "Checking tasks and windows", "Task overview"),
+    "pm_open_messenger": ("Открываю мессенджер", "Открытие мессенджера", "Opening the messenger", "Messenger tab"),
+    "pm_messenger_chats": ("Ищу чат", "Поиск чата", "Finding a chat", "Chat lookup"),
+    "pm_messenger_read": ("Проверяю переписку", "Проверка переписки", "Checking a conversation", "Chat check"),
+    "pm_messenger_send": ("Отправляю сообщение", "Попытка отправки сообщения", "Sending a message", "Send attempt"),
 }
 
 _FILES = {
@@ -168,6 +173,10 @@ def activity_label(item: dict, actions: object = None) -> dict[str, str]:
         operation = "image"
     elif kind == "webSearch":
         operation = "find" if item.get("action_type") == "findInPage" else "page" if item.get("url") else "web"
+    elif kind == "dynamicToolCall":
+        tool = str(item.get("tool", "")).removeprefix("mcp__pm__")
+        if tool.startswith("pm_"):
+            operation = tool
     elif kind == "computerUse":
         operation = {"list_apps": "apps", "get_app_state": "screen", "pm_screen_capture": "screen",
                      "click": "click", "type_text": "type", "set_value": "type", "press_key": "keys",

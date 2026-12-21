@@ -77,6 +77,7 @@ def tools():
         "files": ("folder", t("Files", "Файлы")),
         "terminal": ("terminal", t("Terminal", "Терминал")),
         "messengers": ("telegram", t("Messengers", "Мессенджеры")),
+        "studio": ("video", t("Studio", "Студия")),
     }
 
 
@@ -106,9 +107,13 @@ class ToolsHome(QWidget):
                 "QPushButton#nav{background:#20252b; font-size:13px; padding:0 6px;} QPushButton#nav:hover{background:#2b383f;}"
             )
             holder.setMaximumWidth(215)
-            grid.addWidget(holder, i // 2, i % 2, 1, 2 if i == 4 else 1)
-            if i == 4:
-                holder.setMaximumWidth(438)
+            if k == "studio":
+                holder.setObjectName("studioLaunch")
+                holder.setStyleSheet(
+                    "QPushButton#studioLaunch {background:#173635;color:#89e8d9;border:1px solid #2d5650;"
+                    "border-radius:9px;font-size:13px;font-weight:600;} QPushButton#studioLaunch:hover{background:#21504b;}"
+                )
+            grid.addWidget(holder, i // 2, i % 2)
         l.addLayout(grid)
         l.addStretch()
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
@@ -372,6 +377,9 @@ class Pane(QFrame):
         return page
 
     def new_page(self, kind, **kw):
+        if kind == "studio":
+            owner = kw.get("key") or getattr(self.current, "key", None) or self.host.panes[0].chat.key
+            return self.host.studio.open(self, owner, pane=self if self.index else None)
         if kind == "chat":
             self.show_page(self.chat)
             self.chat.input.setFocus()

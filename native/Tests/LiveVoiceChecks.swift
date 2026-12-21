@@ -21,6 +21,24 @@ extension NativeChecks {
                   "Existing profiles keep their previous command rate without a write on read")
         voice.setMode(.live)
         voice.setLiveSpeaker(.quartz)
+        voice.setRepliesMuted(true)
+        try check(voice.repliesMuted && !voice.muted && !voice.inCall && voice.orbState == .ready,
+                  "Preparing a silent call starts nothing and leaves the microphone independent")
+        let queued = voice.liveSessionStart(context: "offline")["session"]
+        try check(queued["audio"]["output"]["voice"].text == "quartz" &&
+                  queued["delegation"]["responses"]["tools"] == .array(LiveVoiceProtocol.tools),
+                  "Silent live calls preserve the chosen voice and all command tools")
+        let fresh = LiveVoiceModel(stateDirectory: state, defaults: defaults)
+        try check(!fresh.repliesMuted && fresh.liveSpeaker == .quartz,
+                  "The one-call silence option does not persist across launches")
+        fresh.shutdown()
+        voice.setMode(.mac)
+        voice.setRepliesMuted(true)
+        try check(!voice.repliesMuted, "Live speaker mute cannot leak into the system voice")
+        voice.setMode(.live)
+        voice.toggleReplies()
+        voice.toggleReplies()
+        try check(!voice.repliesMuted && !voice.muted, "Changing the speaker never toggles the microphone")
         try check(!voice.audioOnly && voice.screen.stage == .off && !voice.screen.available,
                   "A WebRTC preference never starts a screen or an API session")
         voice.setAudioOnly(true)

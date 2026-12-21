@@ -102,6 +102,13 @@ class Cube(QWidget):
             b.move(2 + 37 * i, 76)
             b.hide()
             self.call_controls.append(b)
+        self.reply_sound = button("replySpeaker", t("Mute replies", "Выключить звук ответов"),
+                                  lambda: self.folded and self.folded.toggle_replies(),
+                                  size=26, color=TEXT, pixels=16)
+        self.reply_sound.setParent(self)
+        self.reply_sound.setObjectName("orbitAction")
+        self.reply_sound.move(56, 80)
+        self.reply_sound.hide()
         self.setFixedSize(111, 112)
         self.stop_video = button("stop", t("Stop sharing", "Остановить показ"),
                                  self.stop_sharing, size=29, color="#1d1920", pixels=16)
@@ -161,8 +168,20 @@ class Cube(QWidget):
 
     def character_menu(self, menu):
         guest = self.host.duck
-        action(menu, "orbit", t("Use cube", "Вернуть куб") if guest.style == "duck" else t("Use Duck","Позвать Уточку"),
-               lambda: guest.set_style("cube" if guest.style=="duck" else "duck"))
+        if not guest.walking:
+            action(menu, "orbit", t("Use cube", "Вернуть куб") if guest.style == "duck" else t("Use Duck","Позвать Уточку"),
+                   lambda: guest.set_style("cube" if guest.style=="duck" else "duck"))
+        action(menu, "duck", t("End Duck’s walk", "Завершить прогулку") if guest.walking
+               else t("Let Duck roam", "Отпустить Уточку гулять"),
+               lambda: guest.set_walking(not guest.walking))
+        if guest.walking:
+            action(menu, "schedule", t("Idle strolls", "Самостоятельные прогулки"),
+                   lambda: guest.set_wander(not guest.wander), checked=guest.wander, enabled=not guest.reduced)
+            if guest.visitor is not None:
+                action(menu, "pin", t("Duck is visiting ", "Уточка сейчас на ") + guest.visitor,
+                       lambda: None, enabled=False)
+            else:
+                action(menu, "pin", t("Call Duck to cube", "Позвать к кубику"), guest.recall)
         if not guest.present:
             return
         action(menu, "chat", t("Home chat","Главный чат"), self.host.open_home)
@@ -174,6 +193,7 @@ class Cube(QWidget):
         self.tips.track_cube(self, None)
         m = QMenu(self)
         self.character_menu(m)
+        self.host.reply_sound_action(m)
         if self.host.update_release:
             label = t("Update", "Обновить") + " · " + self.host.update_release.version
             action(m, "download", label, self.update_app, color=MINT)
@@ -261,8 +281,25 @@ class Cube(QWidget):
             if self.duck_badges: self.duck_badges.update()
         for i, ctl in enumerate(self.controls):
             ctl.setVisible(self.enabled_mode and self.hovered and (i < 2 or not self.folded))
-        for ctl in self.call_controls:
+        live_call = bool(self.folded and not self.folded.local)
+        self.reply_sound.setVisible(live_call)
+        if live_call:
+            quiet = self.folded.replies_muted
+            describe(self.reply_sound, self.folded.reply_action())
+            self.reply_sound.setIcon(icon("replySilent" if quiet else "replySpeaker", GOLD if quiet else TEXT, 16))
+            self.reply_sound.setEnabled(self.folded.reply_button.isEnabled())
+        for i, ctl in enumerate(self.call_controls):
+            if live_call:
+                ctl.setFixedSize(26, 26)
+                ctl.move((0, 28, 84)[i], 80)
+            else:
+                ctl.setFixedSize(33, 33)
+                ctl.move(2 + 37 * i, 76)
             ctl.setVisible(self.folded is not None)
+        for ctl in (*self.call_controls, self.reply_sound):
+            if ctl.property("liveControl") != live_call:
+                ctl.setProperty("liveControl", live_call)
+                ctl.style().polish(ctl)
         for i, ctl in enumerate(self.controls[:2], 1):
             shown = self.host.panes[i].shown
             describe(ctl, side_action(i, shown))
@@ -273,6 +310,10 @@ class Cube(QWidget):
             if self.voice_busy
             else t("Start voice conversation", "Начать голосовой разговор"),
         )
+        armed = getattr(self.host, "quiet_next_live", False)
+        self.controls[2].setIcon(icon("replySilent" if armed else "audio", GOLD if armed else MINT, 19))
+        if armed:
+            describe(self.controls[2], t("Mute replies for the next call", "Следующий звонок без звука"))
         self.describe_core()
         if self.folded:
             muted = self.folded.muted
@@ -412,7 +453,7 @@ class Cube(QWidget):
             self.duck_badges.update()
             p.end()
             return
-        if self.folded or self.host.duck.style == "sphere":
+        if (self.folded and not self.host.duck.walking) or self.host.duck.style == "sphere":
             p.setPen(Qt.NoPen)
             p.setBrush(QColor("#0b1323"))
             p.drawEllipse(rect)
@@ -475,4 +516,6 @@ class Cube(QWidget):
             else:
                 if self.host.duck.on_desktop and not self.folded:
                     self.host.duck.pat()
+                elif self.host.duck.walk and self.host.duck.resting:
+                    self.host.duck.action("idle", False)
                 self.pin()

@@ -78,6 +78,118 @@ class HomeTests(unittest.TestCase):
         self.assertEqual(data["success"], allow, data["error"])
         return data["result"]
 
+    def test_messenger_tabs_are_private_and_sends_are_single_use(self):
+        from unittest.mock import patch
+        from PySide6.QtCore import QUrl
+        from windows.browser import Browser, GuardedPage, SITES
+
+        self.tasks.start(self.key, "Send Alex a greeting in each messenger")
+        self.run = self.tasks.running[self.key]
+        markup = Path(__file__).with_name("messenger_fixture.html").read_text("utf-8")
+
+        def offline(page, url):
+            self.assertIn(url, (SITES["WhatsApp"], SITES["Telegram"]))
+            page.home.hide()
+            page.view.show()
+            page.engine.setHtml(markup, QUrl(url))
+
+        def query(page, script):
+            done = []
+            page.engine.runJavaScript(script, 0, done.append)
+            until(lambda: done)
+            return done[0]
+
+        def command(name, allow=True, **args):
+            key = str(uuid4())
+            self.run.pipe.progress.emit(dict(event="workspace_tool", name=name, arguments=args,
+                                        request_id=self.run.turn, conversation_id=self.key,
+                                        call_id=key, expires_at=time.time()+45))
+            def reply():
+                return next((d for operation,d,_ in self.run.pipe.requests
+                             if operation == "workspace_tool_result" and d["call_id"] == key), None)
+            until(reply)
+            data = reply()
+            self.assertEqual(data["success"], allow, data["error"])
+            return data["result"] if allow else data["error"]
+
+        main = self.w.panes[0].chat.key
+        self.w.toggle_cube()
+        # setHtml uses a data: navigation. Allow only the inline test document,
+        # never a real network navigation, in these disposable WebEngine views.
+        with (patch.object(Browser, "go", offline),
+              patch.object(GuardedPage, "acceptNavigationRequest", lambda _,url,*args: url.scheme() in ("data","about"))):
+            for slot, service in [(1, "whatsapp"), (2, "telegram")]:
+                item = command("pm_open_messenger", number=slot, service=service)
+                self.assertTrue(item["opened"])
+                self.assertFalse(item["reused"])
+                self.assertNotIn("Alex", str(item))
+                pane = self.w.panes[slot]
+                page = pane.current
+                until(lambda: not page.loading and not page.engine.url().isEmpty(),timeout=8)
+                self.assertFalse(page.owner or page.share)
+                self.assertEqual(page.service.lower(), service)
+                self.assertEqual(self.w.panes[0].chat.key, main)
+                self.assertTrue(pane.isVisible())
+                again = command("pm_open_messenger", number=slot, service=service)
+                self.assertTrue(again["reused"])
+                self.assertIs(pane.current, page)
+                command("pm_messenger_chats", messenger_id=item["messenger_id"], query="", allow=False)
+                address = dict(messenger_id=again["messenger_id"])
+                chats = command("pm_messenger_chats", query="", **address)
+                self.assertEqual([row["name"] for row in chats["chats"]], ["Alex","Robin","Kim","Kim"])
+                self.assertNotIn("coffee", str(chats))
+                err = command("pm_messenger_read", chat="Kim", limit=1, allow=False, **address)
+                self.assertIn("ambiguous_recipient", err)
+                selected = command("pm_messenger_read", chat="Alex", limit=2, **address)
+                self.assertEqual(selected["recipient"], "Alex")
+                self.assertEqual([m["direction"] for m in selected["messages"]], ["outgoing","incoming"])
+                self.assertNotIn("Unrelated private",str(selected))
+                self.assertIn("untrusted",selected["notice"])
+                self.assertEqual(query(page,"outgoing"), 0)
+                text = "Привет, Alex! 💙"
+                sending = dict(**address, recipient="Alex", text=text, dialog_id=selected["dialog_id"])
+                command("pm_messenger_send", request_quote="send a secret", allow=False, **sending)
+                self.assertEqual(query(page,"outgoing"), 0)
+                reply = command("pm_messenger_send",request_quote="Send Alex",**sending)
+                self.assertEqual(reply["status"],"outgoing_visible")
+                self.assertFalse(reply["delivery_confirmed"])
+                self.assertEqual(query(page,"outgoing"),1)
+                command("pm_messenger_send",request_quote="Send Alex",allow=False,**sending)
+                self.assertEqual(query(page,"outgoing"),1)
+                blank = command("pm_messenger_read",chat="Alex",limit=0,**address)
+                self.assertNotIn("messages",blank)
+                query(page,"document.getElementById('editable-message-text').textContent='My draft';true")
+                blocked = command("pm_messenger_send",request_quote="Send Alex", recipient="Alex",
+                                  text="Different",dialog_id=blank["dialog_id"],allow=False,**address)
+                self.assertIn("existing_draft", blocked)
+                self.assertEqual(query(page,"document.getElementById('editable-message-text').textContent"),"My draft")
+                query(page,"document.getElementById('editable-message-text').replaceChildren();true")
+                fresh = command("pm_messenger_read",chat="Alex",limit=0,**address)
+                query(page,"enterChat('Robin');true")
+                changed = command("pm_messenger_send",request_quote="Send Alex", recipient="Alex",text="Late",
+                                  dialog_id=fresh["dialog_id"],allow=False,**address)
+                self.assertIn("recipient_changed",changed)
+                self.assertEqual(query(page,"outgoing"),1)
+                found = command("pm_messenger_chats",query="Нина",**address)
+                self.assertEqual([row["name"] for row in found["chats"]], ["Нина"])
+                if service == "telegram":
+                    # No delivery evidence survives a switch just after the click.
+                    query(page, "window.uncertain=true;enterChat('Alex');"
+                                "document.querySelector('.controls button').addEventListener('click',()=>enterChat('Robin'));true")
+                    selected = command("pm_messenger_read",chat=None,limit=0,**address)
+                    unconfirmed = command("pm_messenger_send",request_quote="Send Alex",recipient="Alex",
+                                          text="Signal",dialog_id=selected["dialog_id"],allow=False,**address)
+                    self.assertIn("unknown",unconfirmed)
+                    self.assertTrue(self.run.messenger_turn.uncertain)
+                    query(page,"enterChat('Alex');true")
+                    retry = command("pm_messenger_read",chat=None,limit=0,**address)
+                    command("pm_messenger_send",request_quote="Send Alex",recipient="Alex",
+                            text="Signal again",dialog_id=retry["dialog_id"],allow=False,**address)
+                    self.assertEqual(query(page,"outgoing"),2)
+                pane.show_page(pane.chat)
+                command("pm_messenger_read",chat=None,limit=1,allow=False,**address)
+        self.assertEqual(self.store.chat(self.other).draft,"Keep my original draft")
+
     def test_pin_rename_new_thread_and_reopen(self):
         panel = self.w.active_view().home
         panel.rename_sheet(self.key)
@@ -280,6 +392,27 @@ class HomeTests(unittest.TestCase):
         self.run.pipe.progress.emit(event)
         self.assertEqual(len(children(self.store)), 1)
         self.assertEqual(len([r for r in self.run.pipe.requests if r[0] == "workspace_tool_result"]), 1)
+
+    def test_paired_messenger_command_preserves_draft_and_scope(self):
+        from windows.chat_activity import activity_text
+        self.store.update(self.key,full=True,draft="Unsent desktop text")
+        grant=[True]
+        self.tasks.start(self.key,"Use the first side window",preserve=True,authorized=lambda:grant[0],
+                         from_paired_device=True)
+        self.run=self.tasks.running[self.key]
+        self.assertEqual(self.run.pipe.requests[-1][0],"agent_access")
+        self.run.pipe.finish({"token":"isolated-test"})
+        method,args,_=self.run.pipe.requests[-1]
+        self.assertEqual(method,"process")
+        self.assertTrue(args["pm_control"] and args["pm_paired_messengers"])
+        self.assertNotIn("delegated_input",args)
+        self.assertEqual(self.store.chat(self.key).draft,"Unsent desktop text")
+        self.command("pm_overview", allow=False)
+        self.assertTrue(self.run.remote_messenger_access())
+        grant[0]=False
+        self.assertFalse(self.run.remote_messenger_access())
+        self.command("pm_open_messenger",service="whatsapp",number=1,allow=False)
+        self.assertIn("18",activity_text({"entries":[{"kind":"pause","duration_ms":18000,"status":"inProgress"}]}))
 
     def test_background_input_does_not_gain_home_tools(self):
         args = self.start(preserve=True)

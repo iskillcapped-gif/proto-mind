@@ -8,7 +8,7 @@ enforce_python_version()
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, nullcontext, redirect_stdout
-from proto_mind.native_workspace_tools import WorkspaceTools, home_requested
+from proto_mind.native_workspace_tools import WorkspaceTools, home_requested, home_scope
 from proto_mind.native_steering import LiveSteering, SteeringAttachments
 from dataclasses import asdict, replace
 import hashlib
@@ -738,7 +738,7 @@ class NativeBackend:
         control = home_requested(params, provider=provider, mode=mode, operator=description["operator"])
         if mode == "full_access" and bool(tools_version) != (agent_contract_version == 3):
             raise ValueError("Workspace tools require an explicit v3 agent contract.")
-        provider_thread = (self.subscription.thread_status(session_id, logical_workspace, mode=mode, **({"workspace_tools": True} if tools_version else {}), **({"control": True} if control else {}))
+        provider_thread = (self.subscription.thread_status(session_id, logical_workspace, mode=mode, **({"workspace_tools": True} if tools_version else {}), **({"control": control} if control else {}))
                            if provider == "codex" and not description["operator"] else None)
         provider_history = ([] if provider_thread and provider_thread["linked"] else history)
         if not self.busy.acquire(blocking=False):
@@ -1184,7 +1184,7 @@ class NativeBackend:
             retrieved_memory,
             correction_hints,
             persona_activation=persona_activation,
-            control=params.get("pm_control") is True, api_tools=params.get("api_workspace_tools") is True,
+            control=home_scope(params), api_tools=params.get("api_workspace_tools") is True,
             personal_recall=personal_recall, shared_voice=shared_voice,
             claude_full_access=provider == "claude" and mode == "full_access",
             claude_workspace_tools=provider == "claude" and mode == "full_access" and params.get("workspace_tools_version") == 1,
@@ -1194,7 +1194,7 @@ class NativeBackend:
             developer = {"full_access": AGENT_INSTRUCTIONS, "project": PROJECT_INSTRUCTIONS}.get(mode, CHAT_DEVELOPER_INSTRUCTIONS)
             if params.get("pm_control") is True:
                 from proto_mind.native_codex import home_instructions
-                developer = home_instructions(mode)
+                developer = home_instructions(mode, home_scope(params))
         return build_instruction_preview(
             provider=provider,
             mode=mode,
@@ -1218,7 +1218,7 @@ class NativeBackend:
         if not isinstance(model, str) or len(model) > 160 or "\x00" in model:
             raise ValueError("Invalid model name.")
         operator = describe_input(text)["operator"] if text else False
-        control = params.get("pm_control") is True and not operator
+        control = home_scope(params) if not operator else False
         if type(params.get("auto_skills", False)) is not bool:
             raise ValueError("Invalid automatic skill selection setting.")
         recall_algorithm = requested_algorithm(params)
@@ -1228,7 +1228,7 @@ class NativeBackend:
         local_history = bounded_history(params.get("history", []), provider)
         logical_workspace = workspace_identity(reader.root) if reader else None
         provider_thread = (self.subscription.thread_status(params.get("conversation_id", ""), logical_workspace,
-                                                           mode=mode, **({"workspace_tools": True} if params.get("workspace_tools_version") == 1 else {}), **({"control": True} if control else {}))
+                                                           mode=mode, **({"workspace_tools": True} if params.get("workspace_tools_version") == 1 else {}), **({"control": control} if control else {}))
                            if provider == "codex" and not operator else None)
         provider_history = [] if provider_thread and provider_thread["linked"] else local_history
         claude_ref = ""
@@ -1781,7 +1781,7 @@ class NativeBackend:
         if method == "codex_thread_status":
             conversation = str(UUID(str(params.get("conversation_id", ""))))
             workspace = workspace_identity(self.workspace(params).root) if params.get("workspace_root") else None
-            return self.subscription.thread_status(conversation, workspace, **({"workspace_tools": True} if params.get("workspace_tools_version") == 1 else {}), **({"control": True} if params.get("pm_control") is True else {}))
+            return self.subscription.thread_status(conversation, workspace, **({"workspace_tools": True} if params.get("workspace_tools_version") == 1 else {}), **({"control": home_scope(params)} if params.get("pm_control") is True else {}))
         if method == "codex_thread_reset":
             if self.busy.locked() or self.closing.is_set():
                 raise ValueError("Wait for the active turn to finish before starting a new Codex session.")

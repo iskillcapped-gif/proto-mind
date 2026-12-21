@@ -792,6 +792,148 @@ class VoiceTests(unittest.TestCase):
             until(lambda: not tasks.busy)
             self.assertFalse(v.closed)
 
+    def test_silent_live_keeps_input_transcripts_and_real_mock_tasks(self):
+        signal = b"\x01\x0f" * 720
+        for audio_only in (False, True):
+            self.store.set("voice.audioOnly", audio_only)
+            self.store.update(self.key, draft="still mine")
+            live = Live(self.host, self.key, self.host)
+            self.addCleanup(live.close)
+            sent, captions, phases = [], [], []
+            live.send = sent.append
+            live.caption.connect(lambda role, delta, _, sink=captions: sink.append((role, delta)))
+            live.phase.connect(phases.append)
+            with (
+                patch.object(self.host.tasks.vault, "read", return_value="fixture"),
+                patch.object(live.mic, "start"),
+                patch.object(live.ws, "open") as socket,
+                patch("windows.live.LiveRTC") as rtc,
+                patch.object(live.audio, "start") as speaker,
+                patch.object(live.audio, "push") as output,
+            ):
+                self.assertTrue(live.set_replies_muted(True))
+                live.connect("quartz", "en", "gpt-6.2-sol")
+                self.assertEqual(live.initial["session"]["audio"]["output"]["voice"], "quartz")
+                self.assertEqual(live.initial["session"]["delegation"]["responses"]["model"], "gpt-6.2-sol")
+                live.uplink(signal)
+                self.assertEqual(socket.call_count, int(audio_only))
+                self.assertEqual(rtc.return_value.begin.call_count, int(not audio_only))
+                live.receive(json.dumps({"type": "session.started"}))
+                self.assertEqual(phases[-1], "listening")
+                self.assertFalse(live.opening)
+                self.assertEqual(sent, [])
+                live.uplink(signal)
+                self.assertEqual(sent[-1]["type"], "session.input_audio.append")
+                self.assertFalse(live.mic.muted)
+                packet = json.dumps(dict(type="session.output_audio.delta", delta=base64.b64encode(signal).decode()))
+                live.receive(packet)
+                live.playing(0.9)
+                speaker.assert_not_called()
+                output.assert_not_called()
+                self.assertEqual(phases[-1], "listening")
+                live.receive(json.dumps(dict(type="session.input_transcript.delta", delta="Do it")))
+                live.receive(json.dumps(dict(type="session.output_transcript.delta", delta="Done")))
+                self.assertEqual(captions, [("me", "Do it"), ("pm", "Done")])
+                live.execute("list_tasks", {})
+                request = command(args=dict(conversation_id=self.key, text="Silent test"))
+                for kind in ("created", "output_item.done", "completed"):
+                    live.receive(json.dumps(event(kind, call=request)))
+                self.assertTrue(self.host.tasks.busy)
+                until(lambda call=live: not self.host.tasks.busy and not call.busy)
+                self.assertEqual(self.store.messages(self.key)[-1]["status"], "complete")
+                self.assertEqual(self.store.chat(self.key).draft, "still mine")
+                self.assertTrue(any(p.get("type") == "response.item.create" for p in sent))
+                self.assertTrue(live.set_replies_muted(False))
+                speaker.assert_called_once()
+                output.assert_not_called()
+                live.receive(packet)
+                output.assert_called_once_with(signal)
+                live.audio.backlog.extend(signal)
+                live.audio.audible = True
+                live.mute(True)
+                live.set_replies_muted(True)
+                self.assertFalse(live.audio.backlog)
+                self.assertFalse(live.audio.audible)
+                self.assertTrue(live.mic.muted)
+                self.assertEqual(phases[-1], "paused")
+                live.receive(packet)
+                self.assertEqual(output.call_count, 1)
+                live.mute(False)
+                self.assertTrue(live.replies_muted)
+                self.assertEqual(phases[-1], "listening")
+                self.assertFalse(live.closed)
+                speaker.side_effect = ValueError("Speaker unavailable")
+                self.assertFalse(live.set_replies_muted(False))
+                self.assertTrue(live.replies_muted and live.running)
+                self.assertFalse(live.muted)
+                live.close()
+
+    def test_live_speaker_panel_and_cube_share_only_one_call(self):
+        from PySide6.QtWidgets import QMenu
+
+        self.store.set("voice.mode", "live")
+        self.store.set("voice.live", "quartz")
+        self.host.duck.set_style("duck")
+        settings = VoicePreferences(self.host)
+        self.addCleanup(settings.deleteLater)
+        settings.quiet_once.setChecked(True)
+        self.assertTrue(self.host.quiet_next_live)
+        menu = QMenu()
+        self.addCleanup(menu.deleteLater)
+        self.host.reply_sound_action(menu)
+        self.assertTrue(menu.actions()[0].isChecked())
+        cube = self.host.cube
+        with patch.object(self.host.tasks.vault, "has", return_value=True), patch.object(VoicePanel, "begin"):
+            self.host.voice_for(self.key, self.host)
+            QApplication.processEvents()
+            panel = self.host.voice
+            panel.demo = True
+            self.assertFalse(self.host.quiet_next_live)
+            self.assertTrue(panel.replies_muted)
+            live = panel.channel = Live(self.host, self.key, panel)
+            live.set_replies_muted(True)
+            live.running = True
+            live.send = lambda *_: None
+            live.phase.connect(panel.show_phase)
+            panel.show_phase("listening")
+            self.assertTrue(panel.reply_button.isVisible())
+            self.assertNotEqual(panel.mic.accessibleName(), panel.reply_button.accessibleName())
+            panel.append("pm", "Silent reply")
+            self.assertIn("Silent reply", panel.detail.text())
+            self.assertTrue(panel.log.isEnabled())
+            panel.collapse()
+            self.assertTrue(cube.reply_sound.isVisible())
+            self.assertEqual(cube.reply_sound.toolTip(), panel.reply_button.accessibleName())
+            for other in cube.call_controls:
+                self.assertFalse(cube.reply_sound.geometry().intersects(other.geometry()))
+                self.assertTrue(cube.rect().contains(other.geometry()))
+            self.assertTrue(cube.rect().contains(cube.reply_sound.geometry()))
+            cube.reply_sound.click()
+            self.assertFalse(panel.replies_muted or live.replies_muted or panel.muted)
+            live.playing(0.8)
+            self.assertEqual(panel.phase, "speaking")
+            cube.reply_sound.click()
+            self.assertEqual(panel.phase, "listening")
+            self.assertEqual(self.host.duck.sample()["mood"], "listening")
+            cube.call_controls[1].click()
+            self.assertTrue(panel.muted and panel.replies_muted)
+            cube.call_controls[0].click()
+            self.assertTrue(panel.isVisible() and not cube.reply_sound.isVisible())
+            panel.reply_button.click()
+            self.assertFalse(panel.replies_muted)
+            self.assertTrue(panel.muted)
+            panel.reply_button.click()
+            panel.close()
+            self.assertEqual(self.store.get("voice.live"), "quartz")
+            self.host.voice_for(self.key, self.host)
+            self.host.voice.demo = True
+            self.assertFalse(self.host.voice.replies_muted)
+            self.host.voice.close()
+        self.store.set("voice.mode", "local")
+        local = self.host.voice = VoicePanel(self.host, self.key, demo=True)
+        self.assertIsNone(local.reply_button)
+        local.close()
+
     def test_live_start_steer_status_cancel_and_end(self):
         live = Live(self.host, self.key, self.host)
         self.addCleanup(live.close)

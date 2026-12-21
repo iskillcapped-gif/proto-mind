@@ -182,6 +182,38 @@ extension NativeChecks {
         refused = false
         do { _ = try await transport.request(endpoint: endpoint, path: "/v1/chats/" + a.uuidString, token: token, body: nil) } catch let error as RemoteHTTPError { refused = error.status == 404 }
         try check(refused, "Removing a chat immediately revokes transcript access")
+        // The message comes from a paired device, not another task. The
+        // desktop draft must remain independent of the command and its grant.
+        app.openHomeChat()
+        guard let home = app.homeChatID else { throw NativeError.message("Home not created") }
+        app.setProvider("codex"); app.setAutoSkillsEnabled(false)
+        app.setComposer("Private desktop draft")
+        app.requestAgentAccess(); await app.confirmAgentAccess()
+        try check(app.fullAccessEnabled, "Desktop explicitly granted access to the fixture home chat")
+        try remote.allow(home, enabled: true)
+        let paired = MobileCommand(id: UUID(), conversationID: home, kind: .send,
+                                   text: "Use the first side tab", expectedRunID: nil, createdAt: Date())
+        let accepted = try await send(paired)
+        let homeState = app.execution(for: home)
+        try await awaitMessenger { homeState.requestID != nil && homeState.homeToolsActive }
+        try check(accepted.status == .accepted && homeState.remoteMessengerAccess?() == true &&
+                  app.composer == "Private desktop draft", "Paired home command enables messenger controls without consuming a desktop draft")
+        let catalog = state.appendingPathComponent("steering-home-" + home.uuidString.lowercased())
+        try await awaitMessenger { FileManager.default.fileExists(atPath: catalog.path) || !homeState.running }
+        let names = try JSONDecoder().decode([String].self, from: Data(contentsOf: catalog))
+        try check(Set(names) == MessengerToolTurn.tools, "The paired transport advertises precisely the four messenger actions")
+        if let request = homeState.requestID {
+            var rejected = false
+            do { _ = try await app.executeWorkspaceTool("pm_overview", args:.object([:]), state:homeState, request:request) }
+            catch { rejected = true }
+            try check(rejected, "The paired messenger route does not add general coordinator controls")
+        }
+        try remote.allow(home, enabled: false)
+        try check(homeState.remoteMessengerAccess?() == false, "Removing a share revokes current messenger actions")
+        try Data().write(to: state.appendingPathComponent("finish-steering-" + home.uuidString.lowercased()))
+        try await awaitMessenger { !app.isRunning(home) }
+        try check(homeState.remoteMessengerAccess == nil && app.composer == "Private desktop draft",
+                  "The paired messenger grant ends with its turn")
         try remote.revoke(device)
         refused = false
         do { _ = try await transport.request(endpoint: endpoint, path: "/v1/chats", token: token, body: nil) } catch let error as RemoteHTTPError { refused = error.status == 401 }

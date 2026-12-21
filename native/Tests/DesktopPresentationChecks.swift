@@ -27,7 +27,8 @@ extension NativeChecks {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let state = root.appendingPathComponent("desktop-presentation")
-        let app = AppModel(configuration: LaunchConfiguration(projectRoot: root, python: root, stateDirectory: state))
+        let app = AppModel(configuration: LaunchConfiguration(projectRoot: root, python: root, stateDirectory: state),
+                           uiDefaults: defaults)
         // Raw tracking-callback checks; real-window pointer recovery is covered in DesktopHoverChecks.
         let desktop = DesktopPresentation(stateDirectory: state, defaults: defaults, presentsWindows: false, pointerLocation: nil)
         desktop.setChatTransparency(0.72)
@@ -104,8 +105,18 @@ extension NativeChecks {
         guard let handle = corePanel.contentView.flatMap({ dragHandle($0) }) else {
             throw NativeError.message("Core drag handle was not mounted")
         }
-        try check(handle.accessibilityCustomActions()?.map(\.name) == ["Голос Proto-Mind", "Обычное окно", "Боковое окно 1", "Боковое окно 2"],
-                  "Voice, normal mode and both companion windows remain accessible without pointer hovering")
+        let coreActions = ["Голос Proto-Mind", "Обычное окно", "Боковое окно 1", "Боковое окно 2"]
+        try check(handle.accessibilityCustomActions()?.map(\.name) == coreActions + ["Отпустить Уточку гулять"],
+                  "Voice, normal mode, both companions and walking remain accessible without pointer hovering")
+        let originalCoreFrame = corePanel.frame
+        app.duck.setWalking(true)
+        try check(handle.accessibilityCustomActions()?.map(\.name) == coreActions + ["Завершить прогулку", "Позвать к кубику"]
+                  && corePanel.frame == originalCoreFrame && !desktop.expanded && execution.running,
+                  "Walking adds accessible recall and stop actions without moving the core or interrupting work")
+        app.duck.setWalking(false)
+        try check(handle.accessibilityCustomActions()?.map(\.name) == coreActions + ["Отпустить Уточку гулять"]
+                  && corePanel.frame == originalCoreFrame && !desktop.expanded,
+                  "The core returns to its original state after recall")
         coreHost.mouseEntered(with: hover)
         try await Task.sleep(for: .milliseconds(260))
         _ = handle.accessibilityPerformPress()

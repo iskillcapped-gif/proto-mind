@@ -200,14 +200,18 @@ class Settings(Sheet):
         l.addStretch()
         return w
 
+    def studio_accounts(self):
+        self.accept()
+        self.host.studio.open(self.host, self.chat_key, page="accounts")
+
     def media_studio(self):
         w, layout = self.base()
         self.section(layout, t("Media Studio", "Медиастудия"),
-                     t("Choose defaults for video, music, speech and effects. Open Studio from + in any chat.",
-                       "Выбери модели для видео, музыки, озвучки и эффектов. Студия доступна в меню + в каждом чате."))
+                     t("Choose defaults for video, music, speech and effects. Choose Studio in a side window.",
+                       "Выбери модели для видео, музыки, озвучки и эффектов. Студия доступна в любом боковом окне."))
         layout.addWidget(text("Google Gemini   ·   ElevenLabs   ·   Runway   ·   Suno", 14, SOFT, wrap=True))
         layout.addWidget(button("link", t("Media services", "Сервисы студии"),
-                         lambda: self.host.studio.open(self, self.chat_key, page="accounts"),
+                         self.studio_accounts,
                          label=t(" Connections and models", " Сервисы и модели"), style="tag", color=MINT))
         layout.addWidget(text(t("You can edit local files without any accounts.",
                                 "Для монтажа локальных файлов аккаунты не нужны."), 13, SOFT, wrap=True))

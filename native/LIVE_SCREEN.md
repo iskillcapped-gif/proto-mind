@@ -25,6 +25,15 @@ that window. Display sharing can include notifications, other apps and
 the floating controls. A region follows the same relative part of the image
 when its contents move. Close private material before sharing.
 
+## Give spoken commands without hearing replies
+
+In 0.90.4 or later, choose **Settings → Voice → GPT Live → Mute replies for the next call**.
+You can also right-click the desktop character. This choice skips the opening
+greeting and resets when the call ends. To change it during a call, use the
+speaker beside the hang-up button, even when folded. Open the transcript to
+read replies. Muting playback immediately discards queued audio. It leaves
+the microphone, video, task permissions, selected voice and API billing unchanged.
+
 ## Where the picture goes
 
 The eye is available in a connected, video-capable GPT Live call. The free

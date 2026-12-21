@@ -35,6 +35,8 @@ final class DesktopDuck: ObservableObject {
     private var nextInputSample: Double = 0
     private var night = false
     private var observers: [NSObjectProtocol] = []
+    private var walkAttached = false
+    private(set) var walk: DuckWalk?
     private var blocked = false
     private var closed = false
     private var lastVoice: DuckMood?
@@ -49,8 +51,12 @@ final class DesktopDuck: ObservableObject {
     @Published private(set) var sound: DuckSound
     @Published private(set) var bedtime: Bool
     @Published private(set) var resting = false
-    var present: Bool { style == .duck || tablet != nil }
-    var onDesktop: Bool { style == .duck && tablet == nil }
+    @Published private(set) var walking: Bool
+    @Published private(set) var wander: Bool
+    @Published private(set) var holidayHat: Bool
+    var present: Bool { style == .duck || tablet != nil || walking }
+    var onDesktop: Bool { style == .duck && tablet == nil && !walking }
+    private var bubbleAnchor: NSPanel? { walk?.panel ?? (onDesktop ? app?.desktop.corePanel : nil) }
     var canTravel: Bool { !blocked && !closed }
     private var now: Double { ProcessInfo.processInfo.systemUptime }
 
@@ -59,6 +65,9 @@ final class DesktopDuck: ObservableObject {
         key = NativeUIPreference.key("duck", stateDirectory: profile)
         style = DesktopCharacter(rawValue: defaults.string(forKey: key) ?? "") ?? .cube
         sound = DuckSound(rawValue: defaults.string(forKey: key + ".sound") ?? "") ?? .silent
+        walking = defaults.bool(forKey: key + ".walking")
+        wander = defaults.object(forKey: key + ".wander") as? Bool ?? true
+        holidayHat = defaults.object(forKey: key + ".hat") as? Bool ?? DuckRhythm.hatSeason()
         bedtime = defaults.object(forKey: key + ".bedtime") as? Bool ?? true
         let center = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.screensDidSleepNotification,
@@ -73,6 +82,7 @@ final class DesktopDuck: ObservableObject {
                         self.nextInputSample = 0
                         self.pointer = nil
                     }
+                    self.syncWalk()
                 }
             })
         }
@@ -81,11 +91,45 @@ final class DesktopDuck: ObservableObject {
         for token in observers { NSWorkspace.shared.notificationCenter.removeObserver(token) }
     }
 
+    func attachWalk() { walkAttached = true; syncWalk() }
+
+    private func syncWalk() {
+        guard walkAttached, walking, canTravel, tablet == nil, app != nil else {
+            walk?.stop(); walk = nil
+            return
+        }
+        if walk == nil { walk = DuckWalk(self) }
+    }
+
+    func setHolidayHat(_ value: Bool) {
+        guard holidayHat != value else { return }
+        defaults.set(value, forKey: key + ".hat")
+        holidayHat = value
+    }
+
+    func setWalking(_ value: Bool) {
+        guard walking != value else { return }
+        clearBubble()
+        defaults.set(value, forKey: key + ".walking")
+        walking = value
+        if tablet == nil {
+            if value { wake(silent: true) }
+            else if style != .duck { player.stop() }
+        }
+        syncWalk()
+    }
+
+    func setWander(_ value: Bool) {
+        guard value != wander else { return }
+        defaults.set(value, forKey: key + ".wander")
+        wander = value
+    }
+
     func setStyle(_ value: DesktopCharacter) {
         guard value != style else { return }
         defaults.set(value.rawValue, forKey: key)
         style = value
-        if value != .duck { player.stop(); clearBubble() }
+        if value != .duck && !walking { player.stop(); clearBubble() }
         else { wake(silent: true) }
     }
     func setBedtime(_ value: Bool) {
@@ -102,6 +146,7 @@ final class DesktopDuck: ObservableObject {
         player.stop(); clearBubble()
         transfer = lease
         tablet = name
+        syncWalk()
         behavior.action(.idle, now: now)
         resting = false
     }
@@ -110,9 +155,10 @@ final class DesktopDuck: ObservableObject {
         guard transfer != nil, lease == nil || transfer == lease else { return }
         transfer = nil; tablet = nil; pointer = nil
         wake(silent: true)
+        syncWalk()
     }
     func shutdown() {
-        closed = true; player.stop(); clearBubble(); returnHome()
+        closed = true; player.stop(); clearBubble(); returnHome(); syncWalk()
         app = nil
     }
 
@@ -125,19 +171,19 @@ final class DesktopDuck: ObservableObject {
         }
     }
     private func nightBubble() {
-        guard onDesktop, app?.desktop.corePanel?.isVisible == true else { return }
+        guard bubbleAnchor?.isVisible == true else { return }
         bubbleTask = Task { @MainActor [weak self] in
             do { try await Task.sleep(for: .milliseconds(2390)) } catch { return }
-            guard let self, self.onDesktop, self.canTravel, self.resting,
+            guard let self, self.canTravel, self.resting,
                   let app = self.app, !app.liveVoice.inCall,
-                  let core = app.desktop.corePanel, core.isVisible else { return }
+                  let core = self.bubbleAnchor, core.isVisible else { return }
             let content = NSHostingView(rootView:
                 Text(L10n.pick("Брат… Мы же договорились спать.", "Bro… We agreed to go to bed."))
                     .font(.system(size: 14, weight: .medium)).padding(.horizontal, 15).padding(.vertical, 11)
                     .background(.thickMaterial, in: RoundedRectangle(cornerRadius: 17)))
             let size = content.fittingSize
             let screen = core.screen?.visibleFrame ?? DesktopGeometry.screen(for: core.frame, screens: NSScreen.screens.map(\.visibleFrame))
-            var r = CGRect(x: core.frame.midX + 22 - size.width/2, y: core.frame.maxY + 5, width: size.width, height: size.height)
+            var r = CGRect(x: core.frame.midX + (self.walk == nil ? 22 : 0) - size.width/2, y: core.frame.maxY + 5, width: size.width, height: size.height)
             if r.maxY > screen.maxY { r.origin.y = core.frame.minY - size.height - 5 }
             let panel = NSPanel(contentRect: DesktopGeometry.fit(r, within: screen), styleMask: [.nonactivatingPanel, .borderless],
                                 backing: .buffered, defer: false)
@@ -251,6 +297,7 @@ final class DesktopDuck: ObservableObject {
             frame.gesture = nil
             frame.level = DuckFrame.unit(player.level)
         }
+        if seat == nil && holidayHat { frame.hat = true }
         let asleep = frame.mood == .night || frame.mood == .sleeping
         if resting != asleep { resting = asleep }
         if frame.mood != .night && bubble != nil { clearBubble() }
@@ -268,10 +315,27 @@ struct DuckSettings: View {
             Picker(L10n.pick("Внешний вид", "Appearance"), selection: Binding(get: { duck.style }, set: duck.setStyle)) {
                 ForEach(DesktopCharacter.allCases, id: \.self) { item in Text(item.title).tag(item) }
             }.pickerStyle(.segmented).accessibilityIdentifier("duck.style")
-            if duck.style == .duck {
+            Toggle(L10n.pick("Отпустить Уточку гулять", "Let Duck roam"),
+                   isOn: Binding(get: { duck.walking }, set: duck.setWalking))
+                .accessibilityIdentifier("duck.walk")
+            if duck.walking {
+                Toggle(L10n.pick("Самостоятельные прогулки", "Idle strolls"),
+                       isOn: Binding(get: { duck.wander }, set: duck.setWander))
+                    .accessibilityIdentifier("duck.wander")
+                    .disabled(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+                Text(L10n.pick("Уточка подходит к действиям помощника и пропускает клики. Кубик остаётся на месте. Отключите самостоятельные прогулки, если хотите, чтобы между задачами она ждала у кубика.",
+                    "Duck follows the assistant’s actions and lets clicks through. The cube stays put. Turn off idle strolls to keep Duck near the cube between tasks."))
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false, vertical:true)
+                if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                    Text(L10n.pick("В macOS включено уменьшение движения. Уточка появляется рядом с действием без анимации и не гуляет сама.",
+                        "Reduce Motion is on. Duck appears beside actions without animation and skips idle strolls."))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if duck.style == .duck || duck.walking {
                 if let name = duck.tablet {
                     Label(L10n.pick("Уточка сейчас на ", "Duck is visiting ") + name, systemImage: "ipad")
-                } else {
+                } else if !duck.walking {
                     DuckSurface(compact: false, russian: ru, sample: { duck.sample() })
                         .frame(maxWidth: .infinity).frame(height: 242)
                         .clipShape(RoundedRectangle(cornerRadius: 16))
@@ -279,12 +343,25 @@ struct DuckSettings: View {
                         .accessibilityLabel(L10n.pick("Погладить Уточку", "Pet Duck"))
                 }
                 PanelWrap(spacing: 8) {
+                    if duck.walking && duck.tablet == nil {
+                        Button(desktop.enabled ? L10n.pick("К кубику", "Back to cube") : L10n.pick("К краю экрана", "Back to edge")) {
+                            duck.wake(silent: true); duck.walk?.recall()
+                        }
+                    }
                     Button(duck.resting ? L10n.pick("Разбудить", "Wake") : L10n.pick("Спать", "Sleep")) { duck.toggleNap() }
                     Button(L10n.pick("Ещё один проект · 03:00", "One more project · 03:00")) { duck.feedback(.night) }
                         .help(L10n.pick("Показать ночную сценку сейчас. Папка проекта останется прежней.", "Play the night scene now. Keeps the current project folder."))
                     Button(L10n.pick("Погладить", "Pet")) { duck.pat() }
                     Menu {
+                        // Settings applies a switch style to toggles. In an AppKit
+                        // menu it would become a disabled, checked heading.
+                        Button(duck.holidayHat ? L10n.pick("Снять новогоднюю шапку", "Remove holiday hat")
+                                               : L10n.pick("Надеть новогоднюю шапку", "Put on holiday hat")) {
+                            duck.setHolidayHat(!duck.holidayHat)
+                        }
+                        Divider()
                         ForEach(DuckGesture.allCases, id: \.self) { gesture in
+                            if gesture == .wave || gesture == .bubble { Divider() }
                             Button(gesture.title(russian: ru)) { duck.play(gesture) }
                         }
                     } label: {

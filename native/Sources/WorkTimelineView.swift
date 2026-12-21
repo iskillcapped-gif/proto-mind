@@ -57,6 +57,13 @@ enum WorkTimelinePresentation {
         return parts.joined(separator: " · ")
     }
 
+    static func pause(_ entry: JSONValue) -> String {
+        if entry["duration_ms"].isNull { return L10n.pick("Пауза Codex", "Codex pause") }
+        let duration = WorkLogPresentation.duration(entry["duration_ms"].integer)
+        if isRunning(entry) { return L10n.pick("Пауза до ", "Waiting up to ") + duration }
+        return L10n.pick("Пауза Codex · до ", "Codex pause · up to ") + duration
+    }
+
     static func tokens(_ count: Int) -> String {
         count >= 1_000_000 ? String(format: "%.1fM", Double(count) / 1_000_000) : count >= 1000 ? "\((count + 500) / 1000)K" : "\(count)"
     }
@@ -117,6 +124,7 @@ enum WorkTimelinePresentation {
             case "tool":
                 if let tool = items.last(where: { $0["id"].text == item["tool_id"].text }),
                    let text = caption(tool, live: true) { return text }
+            case "pause": return isRunning(item) ? pause(item) : nil
             case "context_compaction": return compaction(item)
             default: break
             }
@@ -228,6 +236,8 @@ struct WorkTimelineView: View, Equatable {
                 Text(live ? WorkTimelinePresentation.activeStep(entry) ?? L10n.text("План работы") : L10n.text("План работы"))
                     .lineLimit(2)
             }.font(.system(size: 13)).foregroundStyle(.secondary)
+        case "pause":
+            Label(WorkTimelinePresentation.pause(entry), systemImage: "clock").font(.system(size: 12)).foregroundStyle(.secondary)
         case "context_compaction":
             Label(WorkTimelinePresentation.compaction(entry), systemImage: "rectangle.compress.vertical").font(.system(size: 12)).foregroundStyle(.tertiary)
         default: EmptyView()

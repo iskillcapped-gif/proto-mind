@@ -105,13 +105,17 @@ def public_work_log(value: dict) -> dict:
     if type(value.get("elapsed_ms")) is int:
         result["elapsed_ms"] = max(0, value["elapsed_ms"])
     for item in value.get("entries", [])[:96]:
-        if not isinstance(item, dict) or item.get("kind") not in {"commentary", "tool", "plan", "context_compaction"}:
+        if not isinstance(item, dict) or item.get("kind") not in {"commentary", "tool", "plan", "context_compaction", "pause"}:
             continue
         row = _texts(item, {"id": 200, "kind": 40, "text": 768, "status": 40, "tool_id": 160, "tool_kind": 40})
         if not row.get("id"):
             continue
         if item.get("kind") == "plan":
             row["steps"] = [_texts(step, {"step": 200, "status": 40}) for step in item.get("steps", [])[:12] if isinstance(step, dict)]
+        if item.get("kind") == "pause":
+            row = _texts(item, {"id": 200, "kind": 40, "status": 40})
+            if type(item.get("duration_ms")) is int and 0 <= item["duration_ms"] <= 2**53 - 1:
+                row["duration_ms"] = item["duration_ms"]
         if item.get("kind") == "context_compaction":
             row.update({key: item[key] for key in COMPACTION_COUNTS if type(item.get(key)) is int and 0 <= item[key] < 10**10})
         result["entries"] = [old for old in result["entries"] if old["id"] != row["id"]] + [row]

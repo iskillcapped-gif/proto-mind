@@ -121,6 +121,82 @@ _model(
     5,
 )
 
+# Runway Avatar Videos generates the picture and synchronized voice together.
+# Its duration follows the script/audio and the provider controls the native frame.
+AVATAR_MODEL = "gwm_avatar"
+AVATARS = (
+    "influencer",
+    "fashion-designer",
+    "human-resource",
+    "cooking-teacher",
+    "tennis-coach",
+    "music-superstar",
+    "cat-character",
+    "game-character",
+    "game-character-man",
+)
+AVATAR_VOICES = tuple(
+    [
+        "victoria",
+        "vincent",
+        "clara",
+        "drew",
+        "skye",
+        "max",
+        "morgan",
+        "felix",
+        "mia",
+        "marcus",
+        "summer",
+        "ruby",
+        "aurora",
+        "jasper",
+        "leo",
+        "adrian",
+        "nina",
+        "emma",
+        "blake",
+        "david",
+        "maya",
+        "nathan",
+        "sam",
+        "georgia",
+        "petra",
+        "adam",
+        "zach",
+        "violet",
+        "roman",
+        "luna",
+    ]
+)
+AVATAR_AUDIO = {"mp3": "audio/mpeg", "wav": "audio/wav", "m4a": "audio/mp4"}
+MAX_AVATAR_WIRE = 5 * 1024 * 1024
+_model(
+    AVATAR_MODEL, "Runway · GWM-1 Avatars", "runway", "video", "gwm1_avatars", 0, 0, 0
+)
+MODELS[AVATAR_MODEL].update(
+    avatars=list(AVATARS), voices=list(AVATAR_VOICES), resolutions=[]
+)
+
+
+def _preset(value, allowed):
+    if isinstance(value, str) and value in allowed:
+        return value
+    key = exact_id(value)
+    if UUID(key).version != 4:
+        raise ValueError("Choose a preset or an existing Runway ID.")
+    return key
+
+
+def music_prompt(item):
+    parts = [item["prompt"]]
+    if item.get("title"):
+        parts.append("Title: " + item["title"])
+    if item.get("lyrics"):
+        parts.append("Sing these lyrics in their original language:\n" + item["lyrics"])
+    return "\n\n".join(parts)
+
+
 # Only a locally rendered, human-reviewed plan can reference a local asset. Assistant plans
 # carry text and timings only. Provider IDs, paths, links, credentials and prices never come from AI.
 DIRECTOR = """Create an editable media draft for Proto-Mind. Do not call providers or spend credits.
@@ -186,7 +262,9 @@ def normalize_defaults(value):
         raise ValueError("Invalid media preferences.")
     result = dict(DEFAULTS, **value)
     if any(
-        not isinstance(model, str) or MODELS.get(model, {}).get("kind") != kind
+        not isinstance(model, str)
+        or model == AVATAR_MODEL
+        or MODELS.get(model, {}).get("kind") != kind
         for kind, model in result.items()
     ):
         raise ValueError("Invalid model for this media type.")
@@ -214,7 +292,9 @@ def draft_from_text(text, defaults=None):
 def validate_plan(value, *, assistant=False, defaults=None):
     if (
         not isinstance(value, dict)
-        or not value.keys() <= {"ratio", "items"}
+        or not value.keys()
+        <= ({"ratio", "items"} if assistant else {"ratio", "items", "mix"})
+        or type(value.get("mix", False)) is not bool
         or value.get("ratio", "16:9") not in ("16:9", "9:16")
     ):
         raise ValueError("Invalid studio aspect ratio.")
@@ -223,6 +303,8 @@ def validate_plan(value, *, assistant=False, defaults=None):
         raise ValueError("Choose 1–12 media tracks.")
     defaults = normalize_defaults(defaults or {})
     plan = {"ratio": value.get("ratio", "16:9"), "items": []}
+    if value.get("mix"):
+        plan["mix"] = True
     duration = 0
     for item in items:
         if not isinstance(item, dict) or item.get("kind") not in KINDS:
@@ -231,6 +313,10 @@ def validate_plan(value, *, assistant=False, defaults=None):
         fields = {"kind", "prompt", "duration", "offset", "instrumental"}
         if not assistant:
             fields |= {"model", "reference", "resolution", "asset", "level", "voice"}
+            if kind == "video" and item.get("model") == AVATAR_MODEL:
+                fields |= {"avatar", "narration"}
+            if kind == "music":
+                fields |= {"lyrics", "title"}
         if not item.keys() <= fields:
             raise ValueError("Unsupported studio field.")
         default = {"speech": 100, "music": 24, "effect": 68, "video": 70}[kind]
@@ -253,10 +339,36 @@ def validate_plan(value, *, assistant=False, defaults=None):
             if not isinstance(key, str) or MODELS.get(key, {}).get("kind") != kind:
                 raise ValueError("Unsupported media model.")
             model = MODELS[key]
+            if key == AVATAR_MODEL:
+                track["level"] = number(item.get("level", 100), 0, 120)
+                if (
+                    assistant
+                    or "reference" in item
+                    or "resolution" in item
+                    or "instrumental" in item
+                ):
+                    raise ValueError("Review the avatar and voice separately.")
+                track.update(
+                    avatar=_preset(item.get("avatar", AVATARS[0]), AVATARS),
+                    duration=number(item.get("duration", 0), 0, 0),
+                    model=key,
+                )
+                if "narration" in item:
+                    if "voice" in item or "prompt" in item:
+                        raise ValueError(
+                            "Select a voice recording or a script, not both."
+                        )
+                    track["narration"] = exact_id(item["narration"])
+                    plan["items"].append(track)
+                    continue
+                if item.get("voice") not in (None, ""):
+                    track["voice"] = _preset(item["voice"], AVATAR_VOICES)
             prompt = item.get("prompt")
             if (
                 not isinstance(prompt, str)
-                or not 1 <= len(prompt.strip()) <= (4500 if kind == "speech" else 1000)
+                or not 1
+                <= len(prompt.strip())
+                <= (5000 if key == AVATAR_MODEL else 4500 if kind == "speech" else 1000)
                 or any(ord(c) < 32 and c not in "\t\r\n" for c in prompt)
             ):
                 raise ValueError("Check the length of each prompt.")
@@ -280,7 +392,23 @@ def validate_plan(value, *, assistant=False, defaults=None):
                 if type(item.get("instrumental", True)) is not bool:
                     raise ValueError("Invalid instrumental value.")
                 track["instrumental"] = item.get("instrumental", True)
-            if kind == "video":
+                for field, size in (("title", 100), ("lyrics", 3000)):
+                    if field not in item:
+                        continue
+                    value = item[field]
+                    if (
+                        not isinstance(value, str)
+                        or len(value) > size
+                        or any(ord(c) < 32 and c not in "\n\r\t" for c in value)
+                    ):
+                        raise ValueError("Invalid song title or lyrics.")
+                    if value.strip():
+                        track[field] = value.strip()
+                if track.get("lyrics") and track["instrumental"]:
+                    raise ValueError("Turn on vocals before adding lyrics.")
+                if key == "eleven_music" and len(music_prompt(track)) > 4100:
+                    raise ValueError("Shorten the song description or lyrics.")
+            if kind == "video" and key != AVATAR_MODEL:
                 resolution = item.get("resolution", "720p")
                 if resolution not in model["resolutions"]:
                     raise ValueError("Unsupported resolution.")

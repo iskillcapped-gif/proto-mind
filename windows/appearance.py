@@ -124,6 +124,8 @@ def apply(app, hue, *, force=False):
         elif isinstance(widget, QComboBox) and widget.objectName() == "prefsCompact":
             for i in range(widget.count()):
                 refresh_icon(icons, widget.itemIcon(i), lambda art: widget.setItemIcon(i, art))
+        if widget.objectName() == "mediaStudioTab" and getattr(widget, "ready", False):
+            widget.push(dict(type="appearance", hue=hue))
         if isinstance(widget, Mark) or widget.objectName() == "floatingCube":
             widget.update()
 

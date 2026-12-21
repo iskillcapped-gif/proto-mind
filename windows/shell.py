@@ -199,6 +199,7 @@ class Desktop(Features, QMainWindow):
         self.focus_pane(self.panes[0])
         if self.store.get("cube", False):
             self.toggle_cube()
+        self.duck.sync_walk()
         if not self.testing:
             if self.store.get("check_updates", True):
                 QTimer.singleShot(2600, self, lambda: self.check_update(None))

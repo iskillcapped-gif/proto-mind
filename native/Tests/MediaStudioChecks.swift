@@ -57,15 +57,64 @@ extension NativeChecks {
             """)
         try check(!web.configuration.websiteDataStore.isPersistent && controls as? Bool == true,
                   "WebKit displays validated scene text with four services and no keys")
+        let navigation = try await js("""
+            go('home');
+            const cards=document.querySelectorAll('.tile');
+            if(cards.length!==6)return false;
+            document.querySelector('[data-tool=music]').click();
+            const song=document.querySelector('textarea');
+            song.value="An evening train";song.dispatchEvent(new Event("input",{bubbles:true}));
+            if(document.querySelector('[data-field="brief"]')||document.querySelector('.track-rail')||draft.items[0].kind!=='music')return false;
+            go('avatar');
+            if(draft.items[0].model!=='gwm_avatar'||model.gwm_avatar.avatars.length<2)return false;
+            document.querySelector('[data-choice=audio]').click();
+            if(!('narration' in draft.items[0])||document.querySelector('textarea'))return false;
+            document.querySelector('[data-choice=text]').click();
+            go('music');
+            if(document.querySelector('textarea').value!=="An evening train")return false;
+            go('edit');
+            return draft.items.length===2 && draft.ratio==='9:16';
+            """)
+        try check(navigation as? Bool == true, "The six Studio workspaces keep song, avatar and storyboard edits separate")
+        let sideEdits = try await js("""
+            go('avatar');
+            const first=draft.items[0];
+            first.prompt='Hello, from one'; first.voice='clara';
+            selectNarration(first,'audio');
+            first.narration='local-a';
+            const second=blank('avatar','gwm_avatar');
+            second.prompt='Hello, from two'; selectNarration(second,'audio');
+            selectNarration(first,'text');
+            if(first.prompt!=='Hello, from one'||first.voice!=='clara'||'narration' in first)return false;
+            selectNarration(first,'audio');
+            if(first.narration!=='local-a'||'prompt' in first||'voice' in first)return false;
+            delete plans.avatar; go('edit');
+            return draft.items.length===2;
+            """)
+        try check(sideEdits as? Bool == true, "A presenter keeps its own alternate script and recording outside the order")
+        studio.sharedChanges.send((UUID(), ["asset": .object(["id": .string("foreign")])]))
+        studio.sharedChanges.send((id, ["asset": .object(["id": .string("mine")])]))
+        let scoped = try await js("return db.assets.length===1 && db.assets[0].id==='mine' && draft.items.length===2")
+        try check(scoped as? Bool == true, "Studio shares local imports only with tabs of the owning conversation")
+        _ = try await js("db.assets=[];")
         let captures = LaunchConfiguration.argument("--studio-capture")
         if let captures {
-            _ = try await js("draft.items[0].prompt = 'Blue light trails over water. A glowing cube rises above the waves.'; paint()")
-            for (page, width) in [("edit", 790), ("accounts", 790), ("edit", 360), ("director", 360)] {
+            _ = try await js("""
+                draft.items[0].prompt = 'Ночной океан. Голубые полосы света собираются в куб над волнами.';
+                draft.items[1].prompt = 'Новая идея начинается с одной искры.';
+                Object.assign(plans.music.items[0],{title:'Ночной экспресс',prompt:'Мечтательный синти-поп. Звук колёс задаёт ритм, мягкий женский вокал.'});
+                paint()
+                """)
+            for (page, width) in [("home", 1050), ("home", 760), ("avatar", 930), ("music", 930),
+                                  ("effect", 810), ("video", 930), ("speech", 930), ("edit", 790),
+                                  ("accounts", 790), ("edit", 360), ("director", 360), ("home", 360),
+                                  ("music", 360), ("avatar", 360), ("accounts", 360)] {
                 owner.setContentSize(NSSize(width: CGFloat(width), height: 696))
                 container.layoutSubtreeIfNeeded()
                 _ = try await js("go('\(page)');")
                 try await Task.sleep(for: .milliseconds(150))
-                let fits = try await js("return main.clientWidth >= main.scrollWidth && innerWidth <= " + String(width))
+                let fits = try await js("return main.clientWidth >= main.scrollWidth && innerWidth <= " + String(width)
+                    + " && Array.from(document.querySelectorAll('button,select,input,textarea')).every(b=>b.getBoundingClientRect().right<=innerWidth+2)")
                 try check(fits as? Bool == true, "Studio fits within the host width")
                 let image = try await web.takeSnapshot(configuration: nil)
                 if let data = image.tiffRepresentation, let rep = NSBitmapImageRep(data: data),
@@ -133,5 +182,47 @@ extension NativeChecks {
         for _ in 0..<50 where !app.composer.hasSuffix("Trailer") { try await Task.sleep(for: .milliseconds(30)) }
         try Self.check(app.composer.hasPrefix("🎬 ") && app.composer.hasSuffix("Trailer") && dismissed && !app.isRunning(id),
                        "Native Studio puts a visible brief in the owning chat without sending")
+        try await studioTabChecks(config: config, root: root)
+    }
+
+    @MainActor private static func studioTabChecks(config: LaunchConfiguration, root: URL) async throws {
+        let suite = "test.studio-tabs." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        let panelDir = root.appendingPathComponent("standalone-tabs")
+        let desktop = DesktopPresentation(stateDirectory: panelDir, defaults: defaults, presentsWindows:false, pointerLocation:nil)
+        let app = AppModel(configuration: LaunchConfiguration(projectRoot:config.projectRoot, python:config.python,
+                                                              stateDirectory:panelDir),uiDefaults:defaults,desktop:desktop)
+        defer { app.shutdown(); defaults.removePersistentDomain(forName:suite) }
+        let owner = NSWindow(contentRect:NSRect(x:0,y:0,width:960,height:680),styleMask:.borderless,backing:.buffered,defer:false)
+        owner.isReleasedWhenClosed=false
+        defer { owner.orderOut(nil) }
+        desktop.attach(window:owner,app:app)
+        let initial = app.selectedID!
+        app.setComposer("Private unsent text")
+        let count = app.conversations.count
+        let a = desktop.companions.surface(.first), b = desktop.companions.surface(.second)
+        let browser = NativeBrowserTab()
+        let tab = a.panel.open(.browser(browser))!
+        app.openStudioTab(in:a.panel)
+        guard let (first,screen) = a.panel.studioTab(for:initial) else { throw NativeError.message("No Studio tab") }
+        try check(a.visible && a.expanded && a.panel.selectedID == first && screen.destination === a.presentations &&
+                  app.presentations.pages.isEmpty && a.presentations.pages.isEmpty && !browser.closed,
+                  "Studio enters the requested real side window, keeping existing tabs and no modal editor")
+        a.panel.selectedID = tab
+        app.openMediaStudio(initial,in:a.presentations)
+        try check(a.panel.tabs.count == 2 && a.panel.selectedID == first && a.panel.studioTab(for:initial)?.1 === screen,
+                  "Composer shortcut returns to the same editor without duplicating it")
+        app.openStudioTab(in:b.panel)
+        try check(b.visible && b.expanded && b.panel.studioTab(for:initial)?.1 !== screen &&
+                  app.selectedID == initial && app.composer == "Private unsent text" && app.conversations.count == count,
+                  "The second window has its own Studio and preserves the owner and unsent text")
+        let inner = app.workspacePanels.upper
+        app.openStudioTab(in:inner,owner:initial)
+        try check(inner.studioTab(for:initial)?.0 == inner.selectedID && inner.visible,
+                  "The embedded split supports the same real Studio tab")
+        a.panel.close(first)
+        try check(a.panel.selectedID == tab && !browser.closed && b.panel.studioTab(for:initial) != nil,
+                  "Closing one Studio leaves the browser and the other Studio intact")
+        inner.closeAll(); b.panel.closeAll(); a.panel.closeAll()
     }
 }

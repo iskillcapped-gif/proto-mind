@@ -275,10 +275,12 @@ class Driver:
             send(mouse_event(self.button))
             self.button = 0
 
-    def perform(self, item, result):
+    def perform(self, item, result, *, attention=None):
         action, args = item
         marker = None
         self.verify()
+        if attention and action in ("type", "key", "hold_key"):
+            attention(None)
         if action == "wait":
             yield int(args * 1000)
         elif action == "cursor_position":
@@ -309,6 +311,8 @@ class Driver:
             if start is None:
                 start = self.pointer()
             self.move(start)
+            if attention:
+                attention(end or start)
             if mods:
                 self.press(mods)
             if action in ("click", "double_click", "triple_click", "right_click", "middle_click"):

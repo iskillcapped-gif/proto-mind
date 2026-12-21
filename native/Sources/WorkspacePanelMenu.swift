@@ -36,6 +36,9 @@ struct WorkspacePanelMenu: View {
                 row(L10n.pick("Новый чат", "New chat"), "square.and.pencil") { model.newPanelConversation(in: panel) }
                 branch(L10n.pick("Открыть чат", "Open chat"), icon: "clock", to: .conversations)
                 Divider().padding(.vertical, 3)
+                row(L10n.pick("Студия", "Studio"), "movieclapper", detail: L10n.pick("Видео, музыка и звук", "Video, music and sound")) {
+                    model.openStudioTab(in: panel)
+                }
                 row(L10n.text("Браузер"), "globe") { panel.openBrowser() }
                 branch(L10n.pick("Мессенджеры", "Messengers"), icon: "message", to: .messengers)
                 row(L10n.text("Терминал"), "terminal") { panel.openTerminal(in: model) }

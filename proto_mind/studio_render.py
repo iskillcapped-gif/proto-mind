@@ -326,3 +326,65 @@ def assemble(parts, destination, ratio, *, cancelled=None, progress=None):
     ):
         raise ValueError("The local export did not pass verification.")
     return info
+
+
+def thumbnail(path, meta):
+    """A small, in-memory poster or first 20 seconds of peaks for the local editor."""
+    if meta["kind"] == "audio":
+        return _peaks(path)
+    import base64
+
+    av = _av()
+    _check_frame(meta["width"], meta["height"])
+    if meta["kind"] == "image":
+        codec = av.CodecContext.create("png" if meta["ext"] == "png" else "mjpeg", "r")
+        planes = codec.decode(av.Packet(path.read_bytes()))
+        frame = planes[0]
+    else:
+        with _open(path) as source:
+            stream = next(
+                s for s in source.streams.video if not int(s.disposition) & 0x400
+            )
+            stream.thread_count = 1
+            frame = next(source.decode(stream))
+    _check_frame(frame.width, frame.height)
+    scale = min(1, 400 / max(frame.width, frame.height))
+    encoder = av.CodecContext.create("mjpeg", "w")
+    encoder.width = max(2, int(frame.width * scale / 2) * 2)
+    encoder.height = max(2, int(frame.height * scale / 2) * 2)
+    encoder.pix_fmt = "yuvj420p"
+    encoder.time_base = Fraction(1, 25)
+    picture = frame.reformat(
+        width=encoder.width, height=encoder.height, format=encoder.pix_fmt
+    )
+    picture.pts = 0
+    data = b"".join(bytes(packet) for packet in encoder.encode(picture))
+    if not 0 < len(data) <= 128 * 1024:
+        raise ValueError("Preview is unavailable.")
+    return {
+        "poster": "data:image/jpeg;base64," + base64.b64encode(data).decode(),
+        "rotation": round(getattr(frame, "rotation", 0)) % 360,
+    }
+
+
+def _peaks(path):
+    av = _av()
+    with _open(path) as source:
+        stream = next(iter(source.streams.audio))
+        convert = av.AudioResampler(format="s16", layout="mono", rate=8000)
+        count = min(20 * 8000, max(1, round(_duration(stream, source) * 8000)))
+        peaks = [0] * 96
+        pos = 0
+        for frame in source.decode(stream):
+            for chunk in convert.resample(frame):
+                samples = memoryview(chunk.planes[0]).cast("h")[
+                    : min(chunk.samples, count - pos)
+                ]
+                for sample in samples:
+                    i = pos * len(peaks) // count
+                    peaks[i] = max(peaks[i], abs(sample))
+                    pos += 1
+            if pos >= count:
+                break
+    high = max(1, max(peaks))
+    return {"peaks": [round(value * 100 / high) for value in peaks]}

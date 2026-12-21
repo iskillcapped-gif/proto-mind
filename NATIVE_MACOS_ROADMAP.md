@@ -4,6 +4,21 @@ Decision date: 2026-08-31. This is post-contest work for the operator's personal
 
 For the current priority map, see [Current Direction](PROTO_MIND_EVOLUTION_ROADMAP.md). This file preserves release contracts and historical evidence; a limitation or proposal in an older section is scoped to that release.
 
+## Studio tabs and a roaming Duck — Native 0.91.1 (182)
+
+[Studio](native/MEDIA_STUDIO.md) opens as a side tab with six task-specific editors.
+The two windows keep independent session drafts. Media belongs to the original chat.
+Runway avatar video accepts a script and voice or a verified local recording.
+Local editing and direct provider orders have separate review paths.
+
+[Duck](native/DUCK.md) can walk alongside the cube and follow authorized desktop
+actions. Fifteen gestures include a hop onto a moving skateboard and a turn
+with a glance over the shoulder. PM Remote 0.3.4 renders the same animation
+locally. Older clients can ignore new poses without losing the stream.
+
+The home chat supports explicit WhatsApp and Telegram requests on the desktop
+and in a paired full-access home chat. Codex pause events now keep the turn open.
+
 ## Duck antics and personal memory — Native 0.90.3 (175)
 
 The compact [Duck](native/DUCK.md) resumes drawing after sleep. Scrolling

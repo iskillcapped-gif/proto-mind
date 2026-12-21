@@ -84,6 +84,14 @@ class VoicePreferences(QWidget):
         layout.addWidget(self.explain)
         self.live_page, cloud = panel(gap=8)
         cloud.addWidget(text("GPT Live 1.2", 14, TEXT, True))
+        self.quiet_once = QCheckBox(t("Mute replies for the next call", "Следующий звонок без звука"))
+        self.quiet_once.setChecked(host.quiet_next_live)
+        self.quiet_once.toggled.connect(host.set_quiet_next_live)
+        cloud.addWidget(self.quiet_once)
+        cloud.addWidget(text(t(
+            "For one call only. The mic and commands still work. Replies stay in the transcript. Live charges still apply.",
+            "Только на один звонок. Микрофон и команды работают, ответы остаются в расшифровке. Оплата Live не меняется.",
+        ), 13, SOFT, wrap=True))
         self.audio_only = QCheckBox(t("Audio only · WebSocket", "Только звук · WebSocket"))
         self.audio_only.setChecked(self.store.get("voice.audioOnly", False))
         self.audio_only.toggled.connect(lambda value: self.store.set("voice.audioOnly", value))
@@ -360,6 +368,8 @@ class VoicePreferences(QWidget):
         )
         self.stop_samples()
         if save:
+            if not active:
+                self.quiet_once.setChecked(False)
             self.store.set("voice.mode", mode)
 
     def refresh(self, *_):

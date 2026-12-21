@@ -95,6 +95,9 @@ def observe(call, page, action, marker=None, image=None):
         viewport(), run.preview, marker, image,
     )
     tasks.show_preview(run, item)
+    walk = getattr(getattr(call.host, "duck", None), "walk", None)
+    if walk and marker and run.preview is item and not page.loading:
+        walk.browser_action(page.view, marker, run.turn)
     stamp = item.updated
 
     def grab(attempt=0):

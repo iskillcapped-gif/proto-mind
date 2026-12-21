@@ -170,8 +170,8 @@ private struct HomeSheet: View {
             .textFieldStyle(.roundedBorder)
         Toggle(L10n.pick("Управлять ПМ", "Control PM"), isOn: $control).toggleStyle(.switch)
             .disabled(app.isRunning(id))
-        Text(L10n.pick("Модель может читать ответы и отчёты, создавать чаты, поручать и останавливать работу, открывать разделы ПМ. Поручения расходуют лимиты выбранных аккаунтов. Расписания требуют проверки. Доступ к компьютеру включается отдельно.",
-                       "The model can read answers and reports, create threads, delegate and stop work, and open PM sections. Delegation can use another account’s quota. Schedules need review. Computer access is separate."))
+        Text(L10n.pick("Модель управляет задачами и окнами ПМ. По вашей просьбе она может читать и отправлять текст в WhatsApp и Telegram. Прочитанные сообщения получает выбранная модель. Поручения расходуют лимиты аккаунтов. Расписания требуют проверки. Доступ к компьютеру включается отдельно.",
+                       "The model manages PM tasks and windows. On request it can read and send text in WhatsApp and Telegram. Your model receives the messages it reads. Delegation uses account quotas. Schedules need review. Computer access is separate."))
             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).lineSpacing(3)
         HStack {
             Spacer()

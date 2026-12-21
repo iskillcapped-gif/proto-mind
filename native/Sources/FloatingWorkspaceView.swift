@@ -118,10 +118,13 @@ struct DesktopCoreView: View {
     }
     private var working: Bool { app.executions.values.contains { $0.running } }
     private var active: Bool { working || voice.inCall }
+    private var foldedLive: Bool { desktop.voiceFolded && voice.mode == .live }
     private var coreHint: String {
+        if voice.repliesMuted { return voice.silentLabel }
         if desktop.voiceFolded { return voice.statusLabel }
         if voice.connected { return voice.muted ? L10n.text("Микрофон выключен") : L10n.text("Голос включён") }
         if voice.inCall { return L10n.text("Подключение или завершение разговора…") }
+        if duck.walking { return L10n.pick("Правая кнопка мыши — позвать Уточку", "Right-click to call Duck") }
         if duck.onDesktop {
             return duck.resting
                 ? L10n.pick("Нажмите, чтобы разбудить Уточку", "Click to wake Duck")
@@ -155,6 +158,7 @@ struct DesktopCoreView: View {
                             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8)).contentShape(Rectangle())
                     }.buttonStyle(.nativeHover(minSize: 26)).help(L10n.pick("Show Me · записать экран, видео или звук", "Show Me · screen recording, video or audio"))
                         .accessibilityLabel("Show Me")
+                        .offset(x: foldedLive ? -12 : 0)
                 }
                 .opacity(desktop.coreHovered ? 1 : 0).allowsHitTesting(desktop.coreHovered)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: desktop.coreHovered)
@@ -163,7 +167,7 @@ struct DesktopCoreView: View {
                 if duck.onDesktop && (desktop.enabled || desktop.voiceFolded) {
                     DuckSurface(compact: true, russian: L10n.language.rawValue == "ru", sample: { duck.sample() })
                         .frame(width: 80, height: 78)
-                } else if desktop.voiceFolded || duck.style == .sphere {
+                } else if (desktop.voiceFolded && !duck.walking) || duck.style == .sphere {
                     VoiceOrb(state: voice.orbState, levels: voice.levels, visible: desktop.enabled || desktop.voiceFolded).equatable()
                         .frame(width: 79, height: 79)
                         .background(Circle().fill(Color(red: 0.026, green: 0.043, blue: 0.083).opacity(0.94)).padding(5))
@@ -191,15 +195,21 @@ struct DesktopCoreView: View {
                 .overlay(alignment: .topLeading) { CoreQuestionBadge(app: app).offset(x: -2, y: -2) }
                 .overlay(alignment: .topTrailing) { CoreResponseBadge(app: app).offset(x: 3, y: -2) }
             if desktop.voiceFolded {
-                FoldedVoiceControls(app: app, voice: voice)
-                    .frame(height: 38, alignment: .top)
+                // Reserve the original spot so toggling audio never moves the core.
+                Color.clear.frame(height: 38).allowsHitTesting(false)
             } else {
                 workspaceControls
             }
         }.frame(width: 88, height: DesktopGeometry.coreSize.height)
         }.frame(width: DesktopGeometry.coreSize.width, height: DesktopGeometry.coreSize.height)
+            .overlay(alignment: .bottomTrailing) {
+                if desktop.voiceFolded {
+                    FoldedVoiceControls(app: app, voice: voice)
+                        .padding(.trailing, 2).padding(.bottom, 8)
+                }
+            }
             .overlay(alignment: .bottomLeading) {
-                LiveScreenStopBadge(screen: voice.screen).padding(.leading, 8).padding(.bottom, 9)
+                LiveScreenStopBadge(screen: voice.screen).padding(.leading, foldedLive ? 2 : 8).padding(.bottom, 9)
             }
             .contentShape(Rectangle())
             .help(coreHint)
@@ -208,10 +218,11 @@ struct DesktopCoreView: View {
     private var workspaceControls: some View {
             HStack(spacing: 1) {
                 Button { desktop.openVoice() } label: {
-                    Image(systemName: voice.inCall ? (voice.micListening ? "mic.fill" : "mic.slash.fill") : "mic")
+                    Image(systemName: voice.inCall ? (voice.micListening ? "mic.fill" : "mic.slash.fill") : (voice.repliesMuted ? "speaker.slash.fill" : "mic"))
                         .foregroundStyle(voice.inCall ? PanelDesign.tint : .primary)
                         .frame(width: 26, height: 22).contentShape(Rectangle())
-                }.help(voice.inCall ? L10n.text("Управление разговором") : L10n.text("Начать голосовой разговор"))
+                }.help(voice.repliesMuted ? voice.silentLabel : voice.inCall ? L10n.text("Управление разговором") : L10n.text("Начать голосовой разговор"))
+                    .contextMenu { LiveSoundOption(voice: voice) }
                     .accessibilityLabel(L10n.text("Голос Proto-Mind"))
                 CoreTaskButton(app: app)
                 Button { desktop.restoreWindow() } label: {
@@ -238,10 +249,17 @@ private struct FoldedVoiceControls: View {
             control(voice.muted ? "mic.slash.fill" : "mic.fill", voice.muteAction,
                     voice.muted ? .orange : voice.micListening ? .mint : .white) { voice.toggleMute() }
                 .disabled(!voice.connected)
+            if voice.mode == .live {
+                control(voice.replySymbol, voice.replySoundAction, voice.repliesMuted ? .orange : .white) {
+                    voice.toggleReplies()
+                }
+                .disabled(voice.phase == .closing)
+                .accessibilityIdentifier("voice.foldedReplySound")
+            }
             control("phone.down.fill", L10n.pick("Завершить разговор", "End conversation"),
                     Color(red: 1, green: 0.39, blue: 0.44)) { voice.stop() }
         }
-        .buttonStyle(.nativeHover(minSize: 28, cornerRadius: 14))
+        .buttonStyle(.nativeHover(minSize: voice.mode == .live ? 24 : 28, cornerRadius: 14))
         .padding(2).background(Color(red: 0.06, green: 0.08, blue: 0.13).opacity(0.96), in: Capsule())
         .overlay(Capsule().strokeBorder(.white.opacity(0.2)).allowsHitTesting(false))
         .environment(\.colorScheme, .dark)
@@ -250,7 +268,7 @@ private struct FoldedVoiceControls: View {
     private func control(_ image: String, _ hint: String, _ tint: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: image).font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(tint).frame(width: 28, height: 28).contentShape(Rectangle())
+                .foregroundStyle(tint).frame(width: voice.mode == .live ? 24 : 28, height: 28).contentShape(Rectangle())
         }.help(hint).accessibilityLabel(hint)
     }
 }

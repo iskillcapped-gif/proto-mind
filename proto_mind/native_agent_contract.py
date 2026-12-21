@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 
 from proto_mind.native_computer_use import COMPUTER_USE_TOOLS, REQUIRED_COMPUTER_USE_TOOLS
+from proto_mind.native_workspace_tools import HOME_CONTROL_NAMES
 
 
 SCHEMA = "proto_mind.native_agent_contract.v2"
@@ -67,7 +68,8 @@ def _criteria_digest(criteria: list[str]) -> str:
 
 def build_agent_contract(workspace: Path, *, model: str, reasoning_effort: str,
                          computer_use: bool, criteria: list[str] | None = None, version: int = 2,
-                         media_tools: tuple[str, ...] = (), windows_tools: tuple[str, ...] = ()) -> dict:
+                         media_tools: tuple[str, ...] = (), windows_tools: tuple[str, ...] = (),
+                         home_tools: tuple[str, ...] = ()) -> dict:
     """Freeze authority, budgets and success semantics before provider startup."""
     requested_contract_version({"agent_contract_version": version})
     root = Path(workspace).resolve(strict=True)
@@ -115,12 +117,16 @@ def build_agent_contract(workspace: Path, *, model: str, reasoning_effort: str,
         },
         "stop_conditions": list(LEGACY_STOP_CONDITIONS if version == 1 else STOP_CONDITIONS),
     }
+    if not isinstance(home_tools, tuple) or (home_tools and version != 3):
+        raise AgentContractError("Invalid coordinator tool scope.")
     if media_tools not in _MEDIA_SCOPES or (media_tools and version != 3):
         raise AgentContractError("Invalid media tool scope.")
     if windows_tools and (os.name != "nt" or windows_tools != WINDOWS_TOOLS or version != 3 or computer_use):
         raise AgentContractError("Invalid Windows tool scope.")
     if version == 3:
         contract["tools"]["workspace"] = {"version": 1, "capabilities": list(WORKSPACE_CAPABILITIES)}
+        if home_tools:
+            contract["tools"]["workspace"]["home"] = list(home_tools)
         if media_tools:
             contract["tools"]["workspace"]["media"] = list(media_tools)
         if windows_tools:
@@ -165,10 +171,17 @@ def validate_agent_contract(contract: object) -> dict:
     }
     if contract["schema"] == WORKSPACE_SCHEMA:
         tool_keys.add("workspace")
-        # Preserve previously frozen v3 contracts byte for byte. A media turn
-        # must declare its precise, bounded subset in addition to the base list.
+        # Old v3 contracts have no home field. A later catalog addition must
+        # neither invalidate old receipts nor expand a saved run's authority.
+        scope = tools.get("workspace")
+        home = scope.get("home", []) if isinstance(scope, dict) else None
+        if (not isinstance(home, list) or len(home) > len(HOME_CONTROL_NAMES)
+                or not all(isinstance(name, str) and name in HOME_CONTROL_NAMES for name in home)
+                or home != sorted(set(home))):
+            raise AgentContractError("Invalid coordinator tool scope.")
         scopes = ((), WINDOWS_TOOLS) if os.name == "nt" and not tools.get("computer_use") else ((),)
         if not any(tools.get("workspace") == {"version": 1, "capabilities": WORKSPACE_CAPABILITIES,
+                                               **({"home": home} if home else {}),
                                                **({"media": list(media)} if media else {}),
                                                **({"windows_screen": list(screen)} if screen else {})}
                    for media in _MEDIA_SCOPES for screen in scopes):

@@ -205,8 +205,10 @@ def package(root: Path, binaries: Path, output: Path, cache: Path, identity: str
         for name in ("ProtoMindNative", "ProtoMindPDF"):
             shutil.copy2(binaries / name, executables / name)
         shutil.copytree(binaries / "SwiftTerm_SwiftTerm.bundle", resources / "SwiftTerm_SwiftTerm.bundle")
-        for name in ("inline_app.html", "interactive_demo.html", "media_studio.html", "duck.html", "duck-chirp.wav"):
+        for name in ("inline_app.html", "interactive_demo.html", "media_studio.html", "duck.html", "duck-chirp.wav", "messenger.js"):
             shutil.copy2(root / "proto_mind" / name, resources / name)
+        for name in ("studio-atlas.jpg", "studio-pulse.png"):
+            shutil.copy2(root / "assets" / name, resources / name)
         for localization in sorted((root / "native/Resources").glob("*.lproj")):
             shutil.copytree(localization, resources / localization.name)
         plist = plistlib.loads((root / "native/Info.plist").read_bytes())

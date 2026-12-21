@@ -50,6 +50,12 @@ def _caption(entry, items):
         return next((step["step"] for step in entry.get("steps", []) if step["status"] == "inProgress"), "")
     if kind == "context_compaction":
         return t("Context compaction", "Сжатие контекста")
+    if kind == "pause":
+        ms = entry.get("duration_ms")
+        if type(ms) is not int or ms < 0:
+            return t("Codex pause", "Пауза Codex")
+        seconds = (ms + 999) // 1000
+        return t(f"Codex pause · up to {seconds}s", f"Пауза Codex · до {seconds} с")
     if kind == "tool":
         item = items.get(entry.get("tool_id"), {})
         label = item.get("activity") or {}

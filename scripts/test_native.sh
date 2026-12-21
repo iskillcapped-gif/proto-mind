@@ -13,7 +13,7 @@ if [[ " $* " == *" --live-peer-check "* || " $* " == *" --studio-media "* ]]; th
 fi
 TEMP_DIR="$(mktemp -d -t proto-mind-native-tests)"
 trap 'rm -rf -- "$TEMP_DIR"' EXIT
-cp proto_mind/inline_app.html proto_mind/interactive_demo.html proto_mind/media_studio.html proto_mind/duck.html proto_mind/duck-chirp.wav "$TEMP_DIR/"
+cp assets/studio-atlas.jpg assets/studio-pulse.png windows/tests/messenger_fixture.html proto_mind/messenger.js proto_mind/inline_app.html proto_mind/interactive_demo.html proto_mind/media_studio.html proto_mind/duck.html proto_mind/duck-chirp.wav "$TEMP_DIR/"
 
 # AppKit must run its normal event loop to validate WebKit after parking.
 if [[ $# -eq 0 || " $* " == *" --duck-only "* ]]; then

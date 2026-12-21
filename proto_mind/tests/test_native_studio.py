@@ -138,6 +138,40 @@ class Plans(unittest.TestCase):
                 self.assertEqual(item, catalog.validate_plan(plan(item))["items"][0])
         self.assertEqual(catalog.estimate(track("seedance", duration=5))["value"], 1.5)
 
+    def test_avatar_and_song_inputs_are_user_owned(self):
+        key = catalog.AVATAR_MODEL
+        avatar = track(key, avatar="influencer", voice="clara")
+        verified = catalog.validate_plan(plan(avatar))
+        self.assertEqual(catalog.validate_plan(verified), verified)
+        self.assertEqual(verified["items"][0]["duration"], 0)
+        self.assertEqual(verified["items"][0]["level"], 100)
+        for update in (
+            dict(avatar="other"),
+            dict(voice="../text"),
+            dict(duration=8),
+            dict(reference=str(uuid4())),
+            dict(narration=str(uuid4())),
+            dict(prompt="a" * 5001),
+        ):
+            with self.subTest(update=str(update)[:40]), self.assertRaises(ValueError):
+                catalog.validate_plan(plan({**avatar, **update}))
+        with self.assertRaises(ValueError):
+            catalog.normalize_defaults({"video": key})
+        for item in (
+            avatar,
+            track("lyria", lyrics="unexpected"),
+            track("gen45", narration=str(uuid4())),
+        ):
+            with self.assertRaises(ValueError):
+                catalog.validate_plan(plan(item), assistant=True)
+        for update in (
+            dict(title="T" * 101),
+            dict(lyrics="L" * 3001),
+            dict(lyrics="verse", instrumental=True),
+        ):
+            with self.assertRaises(ValueError):
+                catalog.validate_plan(plan(track("suno_song", **update)))
+
     def test_defaults_and_pure_reads(self):
         with tempfile.TemporaryDirectory() as temp:
             backend = SimpleNamespace(
@@ -254,6 +288,104 @@ class Jobs(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.studio.quote(plan(shot, music))
         self.assertEqual(self.studio.state()["jobs"][0]["id"], job["id"])
+
+    def test_avatar_recording_and_local_posters(self):
+        self.require_av()
+        audio = speech_file(self.root / "speech.wav")
+        clip = tiny_clip(self.root / "scene.mp4")
+        sound = self.studio.import_file(str(audio))
+        video = self.studio.import_file(str(clip))
+        plan_data = plan(
+            dict(
+                kind="video",
+                model="gwm_avatar",
+                avatar="tennis-coach",
+                narration=sound["id"],
+            )
+        )
+        quote = self.studio.quote(plan_data, ru=True)
+        self.assertEqual(quote["routes"], ["runway"])
+        self.assertIn(sound["id"], quote["inputs"])
+        self.assertIn("Аудиофайл", quote["review"])
+        self.assertNotIn(str(self.root), quote["review"])
+        base = SimpleNamespace(closing=threading.Event(), state_dir=self.profile)
+        request = dict(chat=self.chat, op="previews", ids=[sound["id"], video["id"]])
+        preview = core.dispatch(base, request, lambda _: None, "example")
+        self.assertEqual(len(preview[sound["id"]]["peaks"]), 96)
+        self.assertGreater(max(preview[sound["id"]]["peaks"]), 0)
+        self.assertTrue(
+            preview[video["id"]]["poster"].startswith("data:image/jpeg;base64,")
+        )
+        self.assertNotIn(str(self.root), json.dumps(preview))
+        empty = core.dispatch(
+            base, {**request, "chat": str(uuid4())}, lambda _: None, "foreign"
+        )
+        self.assertTrue(all(row == {} for row in empty.values()))
+        with self.assertRaises(ValueError):
+            self.studio.quote(
+                plan(dict(kind="video", model="gwm_avatar", narration=video["id"]))
+            )
+        local = self.studio.quote(
+            plan(
+                {"asset": video["id"], "kind": "video"},
+                {"asset": sound["id"], "kind": "speech"},
+            )
+        )
+        voiced = self.studio.run(local, {})
+        mixed_path, meta = self.studio.resolve(voiced["output"])
+        self.assertTrue(meta["audio"])
+        with patch.object(
+            services, "create", return_value={"bytes": mixed_path.read_bytes()}
+        ) as submit:
+            job = self.studio.run(quote, {"runway": "test-only"})
+            self.assertEqual(job["status"], "ready", job)
+            self.assertTrue(self.studio.resolve(job["output"])[1]["audio"])
+            self.assertEqual(
+                submit.call_args.args[3], ("audio/wav", audio.read_bytes())
+            )
+            self.assertEqual(submit.call_count, 1)
+            with self.assertRaises(ValueError):
+                self.studio.run(quote, {"runway": "test-only"})
+            self.assertEqual(submit.call_count, 1)
+            self.assertNotIn("test-only", json.dumps(job))
+            self.assertNotIn("base64", json.dumps(job))
+        silent = self.studio.quote(plan_data)
+        with patch.object(
+            services, "create", return_value={"bytes": clip.read_bytes()}
+        ) as submit:
+            result = self.studio.run(silent, {"runway": "test-only"})
+            self.assertEqual(result["status"], "review")
+            self.assertIn("avatar audio", result["error"])
+            self.assertNotIn("output", result)
+            self.studio.recover(result["id"], {})
+            submit.assert_called_once()
+        second = self.studio.quote(plan_data)
+        self.studio.resolve(sound["id"])[0].write_bytes(b"changed")
+        with patch.object(services, "create") as submit, self.assertRaises(ValueError):
+            self.studio.run(second, {"runway": "test-only"})
+        submit.assert_not_called()
+
+    def test_editor_applies_a_single_track_and_rejects_an_empty_mix(self):
+        self.require_av()
+        item = track("fx", level=45)
+        audio = speech_file(self.root / "input.wav")
+        data = {**plan(item), "mix": True}
+        with self.assertRaises(ValueError):
+            catalog.validate_plan(
+                {"mix": True, **plan({"kind": "effect", "prompt": "Test"})},
+                assistant=True,
+            )
+        with self.assertRaises(ValueError):
+            self.studio.quote(plan({**item, "level": 0}))
+        with self.assertRaises(ValueError):
+            self.studio.quote(plan({**item, "offset": 300}))
+        with patch.object(
+            services, "create", return_value={"bytes": audio.read_bytes()}
+        ):
+            result = self.studio.run(self.studio.quote(data), {"eleven": "test-only"})
+        self.assertEqual(result["status"], "ready", result)
+        self.assertNotEqual(result["steps"][0]["asset"], result["output"])
+        self.assertEqual(self.studio.resolve(result["output"])[1]["ext"], "m4a")
 
     def test_uncertain_post_is_never_replayed_or_logged(self):
         q = self.studio.quote(plan(track("gen45")))
@@ -387,6 +519,140 @@ class ServiceContracts(unittest.TestCase):
         self.assertEqual(
             services._google({"id": "G-2", "status": "in_progress"}), {"remote": "G-2"}
         )
+
+    def test_avatar_posts_one_combined_generation(self):
+        model = catalog.AVATAR_MODEL
+        preset = catalog.validate_plan(
+            plan(track(model, avatar="influencer", voice="clara"))
+        )["items"][0]
+        custom_id, voice_id = str(uuid4()), str(uuid4())
+        own = catalog.validate_plan(
+            plan(track(model, avatar=custom_id, voice=voice_id))
+        )["items"][0]
+        sound = catalog.validate_plan(
+            plan(dict(kind="video", model=model, narration=str(uuid4())))
+        )["items"][0]
+        with patch.object(
+            services, "_request", return_value={"id": "job1", "status": "PENDING"}
+        ) as call:
+            self.assertEqual(
+                services.create(preset, "16:9", "test"), {"remote": "job1"}
+            )
+            self.assertEqual(call.call_count, 1)
+            self.assertEqual(call.call_args.args[2], "/v1/avatar_videos")
+            self.assertEqual(
+                call.call_args.args[3],
+                {
+                    "model": "gwm1_avatars",
+                    "avatar": {"type": "runway-preset", "presetId": "influencer"},
+                    "speech": {
+                        "type": "text",
+                        "text": "Twilight",
+                        "voice": {"type": "preset", "presetId": "clara"},
+                    },
+                },
+            )
+            services.create(own, "9:16", "test")
+            self.assertEqual(
+                call.call_args.args[3]["avatar"],
+                {"type": "custom", "avatarId": custom_id},
+            )
+            self.assertEqual(
+                call.call_args.args[3]["speech"]["voice"],
+                {"type": "custom", "id": voice_id},
+            )
+            services.create(sound, "16:9", "test", ("audio/mpeg", b"test123"))
+            self.assertEqual(
+                call.call_args.args[3]["speech"],
+                {"type": "audio", "audio": "data:audio/mpeg;base64,dGVzdDEyMw=="},
+            )
+            with self.assertRaises(services.Refused):
+                services.create(sound, "16:9", "test", ("image/png", b"x"))
+            with self.assertRaises(services.Refused):
+                services.create(
+                    sound, "16:9", "test", ("audio/mpeg", b"x" * (4 * 1024 * 1024))
+                )
+            self.assertEqual(call.call_count, 3)
+            services.lookup(preset, "test", "job1")
+            self.assertEqual(call.call_args.args[2], "/v1/tasks/job1")
+            self.assertEqual(len(call.call_args.args), 3)
+
+    def test_song_lyrics_reach_the_selected_service(self):
+        words = "[Verse]\nВсе звёзды рядом"
+
+        def song(key):
+            return catalog.validate_plan(
+                plan(track(key, title="Orbit", lyrics=words, instrumental=False))
+            )["items"][0]
+
+        with patch.object(services, "_request", return_value=b"audio") as call:
+            services.create(song("eleven_music"), "16:9", "fake")
+            self.assertIn(words, call.call_args.args[3]["prompt"])
+            self.assertFalse(call.call_args.args[3]["force_instrumental"])
+            call.return_value = {"id": "g", "status": "pending"}
+            services.create(song("lyria"), "16:9", "fake")
+            self.assertIn(words, call.call_args.args[3]["input"])
+        schema = {
+            "name": "suno_create_song",
+            "inputSchema": {
+                "required": ["style", "lyrics", "title"],
+                "properties": {
+                    "style": {"type": "string"},
+                    "lyrics": {"type": "string"},
+                    "title": {"type": "string"},
+                    "custom_mode": {"type": "boolean"},
+                    "instrumental": {"type": "boolean"},
+                },
+            },
+        }
+        name, args = mcp.select([schema], "suno", song("suno_song"), "16:9")
+        self.assertEqual(
+            args,
+            dict(
+                style="Twilight",
+                lyrics=words,
+                title="Orbit",
+                custom_mode=True,
+                instrumental=False,
+            ),
+        )
+        form = schema["inputSchema"]
+        fields = form["properties"]
+        fields["prompt"] = fields.pop("lyrics")
+        form["required"] = ["style", "prompt", "title"]
+        _, args = mcp.select([schema], "suno", song("suno_song"), "16:9")
+        self.assertEqual(
+            args,
+            dict(
+                style="Twilight",
+                prompt=words,
+                title="Orbit",
+                custom_mode=True,
+                instrumental=False,
+            ),
+        )
+        fields["lyrics"] = {"type": "string"}
+        form["required"] = ["prompt", "lyrics"]
+        _, args = mcp.select([schema], "suno", song("suno_song"), "16:9")
+        self.assertEqual(
+            args,
+            dict(
+                prompt="Twilight",
+                lyrics=words,
+                title="Orbit",
+                custom_mode=True,
+                instrumental=False,
+            ),
+        )
+        plain = {
+            "name": "suno_create_song",
+            "inputSchema": {"properties": {"prompt": {"type": "string"}}},
+        }
+        _, args = mcp.select([plain], "suno", song("suno_song"), "16:9")
+        self.assertIn(words, args["prompt"])
+        plain["inputSchema"]["properties"]["prompt"]["maxLength"] = 6
+        with self.assertRaises(services.Refused):
+            mcp.select([plain], "suno", song("suno_song"), "16:9")
 
     def test_runway_and_eleven(self):
         with patch.object(services, "_request", return_value={"id": "r5"}) as call:

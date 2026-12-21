@@ -135,6 +135,7 @@ extension AppModel {
 
     /// Voice and paired remote input use the same execution and never consume an editor draft.
     func sendExternalTaskMessage(_ supplied: String, id: UUID, macVoice: Bool = false, delegatedBy: String? = nil,
+                                 fromPairedDevice: Bool = false,
                                  authorized: @escaping () -> Bool = { true },
                                  finished: ((JSONValue) -> Void)? = nil) async throws -> JSONValue {
         let text = supplied.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -175,7 +176,8 @@ extension AppModel {
                     return
                 }
                 await perform(text, execution: state, confirmed: false, operatorInput: false, useDraft: false,
-                              delegatedBy: delegatedBy, authorized: permitted)
+                              delegatedBy: delegatedBy, pairedAuthorization: fromPairedDevice ? authorized : nil,
+                              authorized: permitted)
                 if var result = try? liveVoiceTaskStatus(id) {
                     if conversations.first(where: { $0.id == id })?.messages.last?.id == lastMessageBefore {
                         result = .object(["status": .string("needs_attention"), "answer": .string(L10n.text("Запрос не удалось сохранить или запустить. Проверьте сообщение об ошибке в приложении."))])

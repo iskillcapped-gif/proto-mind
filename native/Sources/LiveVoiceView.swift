@@ -31,12 +31,13 @@ struct LiveVoiceButton: View {
 
     var body: some View {
         Button { app.presentLiveVoice(openSettings: { openSettings() }) } label: {
-            Image(systemName: voice.inCall ? "waveform.circle.fill" : "waveform")
+            Image(systemName: voice.repliesMuted ? "speaker.slash.fill" : voice.inCall ? "waveform.circle.fill" : "waveform")
                 .font(.system(size: 16, weight: .regular))
-                .foregroundStyle(voice.inCall ? NativeTheme.accent : .secondary)
+                .foregroundStyle(voice.repliesMuted ? Color.orange : voice.inCall ? NativeTheme.accent : .secondary)
                 .frame(width: 28, height: 28)
         }.buttonStyle(.nativeHover)
-            .help(voice.connected ? L10n.text("Голосовой разговор подключён") : voice.inCall ? L10n.text("Подключение голосового разговора") : L10n.text("Поговорить с Proto-Mind"))
+            .contextMenu { LiveSoundOption(voice: voice) }
+            .help(voice.repliesMuted ? voice.silentLabel : voice.connected ? L10n.text("Голосовой разговор подключён") : voice.inCall ? L10n.text("Подключение голосового разговора") : L10n.text("Поговорить с Proto-Mind"))
             .accessibilityLabel(L10n.text("Голос Proto-Mind"))
     }
 }
@@ -59,8 +60,36 @@ extension LiveVoiceModel {
         }
     }
 
+    var replySoundAction: String {
+        repliesMuted ? L10n.pick("Включить звук ответов", "Unmute replies")
+                     : L10n.pick("Выключить звук ответов", "Mute replies")
+    }
+
+    var replySoundOption: String {
+        inCall ? L10n.pick("Ответы без звука", "Mute spoken replies")
+               : L10n.pick("Следующий звонок без звука", "Mute replies for the next call")
+    }
+
+    var silentLabel: String {
+        inCall ? L10n.pick("Ответы без звука", "Replies muted") : replySoundOption
+    }
+
+    var replySymbol: String { repliesMuted ? "speaker.slash.fill" : "speaker.wave.2.fill" }
+
     var muteAction: String {
         muted ? L10n.text("Включить микрофон") : L10n.pick("Выключить микрофон", "Mute microphone")
+    }
+}
+
+/// A one-call choice, shared by the menu and settings. Toggling it never starts a call.
+struct LiveSoundOption: View {
+    @ObservedObject var voice: LiveVoiceModel
+    var body: some View {
+        if voice.mode == .live {
+            Toggle(voice.replySoundOption, isOn: Binding(get: { voice.repliesMuted }, set: voice.setRepliesMuted))
+                .disabled(voice.phase == .closing)
+                .accessibilityIdentifier("voice.silentChoice")
+        }
     }
 }
 
@@ -176,7 +205,9 @@ struct LiveVoiceView: View {
                 HStack(spacing: 7) {
                     Image(systemName: "waveform").foregroundStyle(orb.accent).accessibilityHidden(true)
                     Text(voice.mode.title).fontWeight(.semibold)
-                    if !speaker.isEmpty { Text(speaker).foregroundStyle(.white.opacity(0.66)) }
+                    if voice.repliesMuted {
+                        Text(L10n.pick("Без звука", "Muted replies")).foregroundStyle(.orange)
+                    } else if !speaker.isEmpty { Text(speaker).foregroundStyle(.white.opacity(0.66)) }
                 }.font(.system(size: 14)).lineLimit(1)
                 Label(context, systemImage: "bubble.left").labelStyle(.titleAndIcon)
                     .foregroundStyle(.white.opacity(0.58)).font(.system(size: 12)).lineLimit(1)
@@ -189,6 +220,14 @@ struct LiveVoiceView: View {
                     Text(String(format: "%02d:%02d", seconds / 60, seconds % 60))
                         .font(.system(size: 12, weight: .medium).monospacedDigit()).foregroundStyle(.white.opacity(0.8))
                 }.fixedSize()
+            }
+            if character.tablet == nil {
+                VoiceDisc(character.walking ? "bird.fill" : "bird",
+                          character.walking ? L10n.pick("Завершить прогулку", "End Duck’s walk") :
+                            L10n.pick("Отпустить Уточку гулять", "Let Duck roam"),
+                          size: 31, color: character.walking ? .yellow : nil) {
+                    character.setWalking(!character.walking)
+                }.accessibilityIdentifier("duck.voice.walk")
             }
             VoiceDisc("gearshape", L10n.text("Настройки голоса"), size: 31) {
                 app.showLiveVoice = false
@@ -244,7 +283,7 @@ struct LiveVoiceView: View {
     }
 
     private var controls: some View {
-        HStack(spacing: voice.mode == .live && !voice.audioOnly ? 18 : 25) {
+        HStack(spacing: voice.mode == .live && !voice.audioOnly ? 12 : 20) {
             if voice.inCall {
                 if voice.mode == .live, !voice.audioOnly {
                     VoiceDisc(screen.sharing ? "stop.fill" : screen.stage == .off ? "eye" : "xmark",
@@ -259,6 +298,12 @@ struct LiveVoiceView: View {
                 VoiceDisc("phone.down.fill", L10n.text("Завершить"), size: 59,
                           color: Color(red: 1, green: 0.32, blue: 0.36)) { voice.stop() }
                     .disabled(voice.phase == .closing)
+                if voice.mode == .live {
+                    VoiceDisc(voice.replySymbol, voice.replySoundAction, size: 48,
+                              color: voice.repliesMuted ? .orange : nil) { voice.toggleReplies() }
+                        .disabled(voice.phase == .closing)
+                        .accessibilityIdentifier("voice.replySound")
+                }
             } else {
                 let allowed = voice.canStart(app: app)
                 Button { app.presentLiveVoice { app.openSettings() } } label: {
@@ -297,6 +342,13 @@ struct LiveVoiceView: View {
         if let notice = screen.notice { return notice }
         if voice.muted { return L10n.pick("Включите микрофон, чтобы продолжить.", "Unmute to continue.") }
         if voice.mode == .live {
+            if voice.repliesMuted {
+                if let last = voice.captions.last, last.role == "Proto-Mind" {
+                    return String(last.text.suffix(88))
+                }
+                return L10n.pick("Говорите как обычно. Ответы видны в расшифровке.",
+                                 "Speak as usual. Read the replies in the transcript.")
+            }
             return screen.available ? L10n.pick("Нажмите на глаз, чтобы показать окно или экран.", "Select the eye to share a window or display.")
                 : L10n.pick("Можно свернуть окно и продолжать разговор.", "You can minimize the window and keep talking.")
         }

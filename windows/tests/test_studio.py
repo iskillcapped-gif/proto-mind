@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QEventLoop, Qt
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QPushButton
 
 from windows import language
 from windows.shell import Desktop
@@ -51,7 +51,7 @@ class StudioWindow(unittest.TestCase):
         language.use("ru")
 
     def close(self):
-        for sheet in list(self.host.studio.editors.values()):
+        for sheet in list(self.host.studio.tabs.values()):
             sheet.close()
         self.host.close()
         dispose(self.host)
@@ -81,6 +81,106 @@ class StudioWindow(unittest.TestCase):
             )
         )
 
+    def test_real_launcher_and_independent_side_studio_tabs(self):
+        main, first, second = self.host.panes
+        self.host.show_side(1, True)
+        button = first.pages["home"].findChild(QPushButton, "studioLaunch")
+        self.assertIsNotNone(button)
+        button.click()
+        self.sheet = one = first.current
+        self.assertIs(one, self.service.tabs[self.key, 1])
+        self.assertFalse(one.isWindow())
+        self.assertTrue(first.full)
+        self.wait(lambda: self.js("typeof loaded!=='undefined' && loaded"))
+        self.assertEqual(self.js("page"), "home")
+        self.assertEqual(self.js("document.querySelectorAll('[data-tool]').length"), 6)
+        self.js("""
+            document.querySelector('[data-tool=music]').click()
+            const area=document.querySelector('textarea')
+            area.value='First song'
+            area.dispatchEvent(new Event('input',{bubbles:true}))
+        """)
+        self.wait(lambda: "First song" in str(self.service.desks.get(one.desk)))
+        self.assertIs(first.new_page("studio"), one)
+        self.assertEqual(self.js("page"), "music")
+        self.sheet = two = second.new_page("studio")
+        self.wait(lambda: self.js("typeof loaded!=='undefined' && loaded"))
+        self.assertTrue(second.full)
+        self.assertIs(two, second.current)
+        self.assertEqual(self.js("page"), "home")
+        self.assertEqual(self.js("go('avatar');draft.items[0].model"), "gwm_avatar")
+        self.assertEqual(self.js("go('music');draft.items[0].prompt"), "")
+        self.assertEqual(len(self.service.screens(self.key)), 2)
+        self.assertIs(main.new_page("studio"), two)
+        self.assertIs(main.current, self.chat)
+        second.remove_page(two)
+        self.assertEqual(self.service.screens(self.key), [one])
+        self.sheet = one
+        self.assertEqual(self.js("draft.items[0].prompt"), "First song")
+        self.assertFalse(self.host.tasks.busy)
+
+    def test_avatar_order_and_separate_alternates(self):
+        self.open(page="avatar")
+        self.assertTrue(
+            self.js("""
+          (()=>{
+            const tr=draft.items[0]
+            tr.prompt='The first presenter';tr.voice='clara'
+            selectNarration(tr,'audio')
+            const alt=blank('avatar','gwm_avatar')
+            alt.prompt='Second';selectNarration(alt,'audio')
+            selectNarration(tr,'text')
+            if(tr.prompt!=='The first presenter'||tr.voice!=='clara'||'narration' in tr)return false
+            go('music')
+            draft.items[0].lyrics='First verse';paint()
+            document.querySelector('[data-choice=instrumental]').click()
+            if('lyrics' in draft.items[0])return false
+            toEditor(draft.items[0])
+            document.querySelector('[data-choice=vocals]').click()
+            if(draft.items[0].lyrics!=='First verse')return false
+            draft.items[0].lyrics='Second verse';paint()
+            document.querySelector('[data-choice=instrumental]').click()
+            go('music')
+            document.querySelector('[data-choice=vocals]').click()
+            return draft.items[0].lyrics==='First verse'
+          })()
+        """)
+        )
+        with patch("windows.studio.ask", return_value=False) as confirm:
+            self.js("go('avatar');action('review',{plan:draft})")
+            self.wait(lambda: confirm.called and not self.js("busy"))
+            summary = confirm.call_args.args[2]
+            self.assertIn("Runway", summary)
+            self.assertIn("The first presenter", summary)
+            self.assertNotIn("Second", summary)
+            self.assertNotIn("verse", summary)
+            self.assertFalse(self.service.running)
+            self.assertFalse((self.store.profile.state / "studio-v1").exists())
+
+    def test_shared_assets_stay_in_their_chat(self):
+        self.open(page="video")
+        self.js("""
+            const area=document.querySelector('textarea')
+            area.value='A moonlit harbor'
+            area.dispatchEvent(new Event('input',{bubbles:true}))
+            area.focus();area.selectionStart=area.selectionEnd=3
+        """)
+        self.service.shared(chat="other-chat", asset={"id": "other"})
+        self.service.shared(
+            chat=self.key, asset={"id": "shared", "kind": "image", "name": "Moon.jpg"}
+        )
+        self.wait(lambda: self.js("db.assets.length===1"))
+        self.assertTrue(
+            self.js("""
+            db.assets[0].id==='shared' && draft.items[0].prompt==='A moonlit harbor' &&
+            document.activeElement===document.querySelector('textarea') &&
+            document.activeElement.selectionStart===3
+        """)
+        )
+        self.service.shared(linked=["google"], route="google")
+        self.wait(lambda: self.js("!!document.querySelector('[data-action=generate]')"))
+        self.assertTrue(self.js("document.activeElement.selectionStart===3"))
+
     def test_draft_in_real_web_channel_and_brief(self):
         self.assertEqual(storyboard(DRAFT), "Intro")
         self.assertIsNone(storyboard(DRAFT.replace("music", "file:///")))
@@ -96,7 +196,9 @@ class StudioWindow(unittest.TestCase):
         self.js("go('accounts');")
         self.assertEqual(self.js("document.querySelectorAll('.info .card').length"), 5)
         self.js("go('director');post('brief',{text:'Short film'})")
-        self.wait(lambda: self.key not in self.service.editors)
+        self.wait(lambda: self.store.chat(self.key).draft == "🎬 Студия · Short film")
+        self.assertIs(self.service.editors[self.key], self.sheet)
+        self.assertIsNone(self.host.expanded)
         self.assertEqual(self.store.chat(self.key).draft, "🎬 Студия · Short film")
         self.assertNotIn(self.key, self.host.tasks.running)
 
@@ -192,7 +294,7 @@ class StudioWindow(unittest.TestCase):
                 )
 
     def test_render_updates_preserve_text_entry(self):
-        self.open()
+        self.open(page="video")
         result = self.js("""
           (()=>{
             studioEvent({type:'live',value:{progress:10}});
@@ -209,7 +311,7 @@ class StudioWindow(unittest.TestCase):
         self.assertTrue(result)
 
     def test_retake_excludes_pending_siblings(self):
-        self.open()
+        self.open(page="video")
         result = self.js("""
             (()=>{
               const job={plan:{ratio:'16:9',items:[
@@ -225,7 +327,7 @@ class StudioWindow(unittest.TestCase):
         self.assertEqual(result, '[["clip","selected"],["clip"]]')
 
     def test_cancel_paid_quote_and_restore(self):
-        self.open()
+        self.open(page="video")
         with patch("windows.studio.ask", return_value=False) as confirm:
             self.js(
                 "draft.items[0].prompt='rough';paint();action('review',{plan:draft})"

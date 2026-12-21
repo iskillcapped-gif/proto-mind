@@ -175,7 +175,8 @@ extension AppModel {
         }
     }
 
-    func perform(_ text: String, execution state: ConversationExecution, confirmed: Bool, operatorInput: Bool, useDraft: Bool = true, showMe: ShowMeTurn? = nil, queued: NextTask? = nil, delegatedBy: String? = nil, videoBatch: ChatVideoBatch? = nil, authorized: () -> Bool = { true }) async {
+    func perform(_ text: String, execution state: ConversationExecution, confirmed: Bool, operatorInput: Bool, useDraft: Bool = true, showMe: ShowMeTurn? = nil, queued: NextTask? = nil, delegatedBy: String? = nil, videoBatch: ChatVideoBatch? = nil,
+                 pairedAuthorization: (() -> Bool)? = nil, authorized: () -> Bool = { true }) async {
         var api: JSONValue?
         if !operatorInput, let origin = conversations.first(where: { $0.id == state.conversationID && $0.provider == "api" }) {
             guard let prepared = await prepareAPIRequest(origin, state: state, authorized: authorized) else { return }
@@ -269,8 +270,14 @@ extension AppModel {
         }
         state.workspaceQuestions = conversation.workspaceQuestions
         state.workspaceCreatedTasks = []
-        let control = !operatorInput && project == nil && delegatedBy == nil && (useDraft || queued != nil)
-            && homeControlsAvailable(conversation) && cloudConsent && conversation.pendingBranch == nil
+        // Preserving the desktop draft is independent of who sent the request.
+        // Only an authenticated direct PM Remote turn may use this narrower route.
+        let home = !operatorInput && project == nil && delegatedBy == nil && homeControlsAvailable(conversation)
+            && cloudConsent && conversation.pendingBranch == nil
+        let paired = home && !useDraft && queued == nil && showMe == nil && videoBatch == nil
+            && grant != nil && pairedAuthorization?() == true
+        let control = home && (useDraft || queued != nil || paired)
+        state.remoteMessengerAccess = paired ? pairedAuthorization : nil
         let broad = grant != nil || conversation.provider == "api" && apiWorkspaceToolsAllowed(conversation)
         state.homeToolsActive = control
         state.homeOnly = control && !broad
@@ -317,6 +324,7 @@ extension AppModel {
             }
             if control {
                 params["pm_control"] = .bool(true)
+                if paired { params["pm_paired_messengers"] = .bool(true) }
                 params["workspace_tools_version"] = .number(1)
             }
             if conversation.provider == "acp" && !operatorInput {

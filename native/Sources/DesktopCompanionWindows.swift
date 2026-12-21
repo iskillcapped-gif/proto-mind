@@ -100,10 +100,19 @@ final class DesktopCompanionWindows: ObservableObject {
         return nil
     }
 
-    private func revealPresentation(_ id: DesktopCompanionID) {
+    /// Reveal an exact side window even if the cube was folded or the
+    /// other docked window covered it. Keep its tabs and detached geometry.
+    func showForHome(_ id: DesktopCompanionID) -> Bool {
+        let item = surface(id)
+        if !item.visible { item.visible = true; save(item) }
+        revealPresentation(id, stopDictation: false)
+        return item.visible && (!presentsWindows || item.window?.isVisible == true)
+    }
+
+    private func revealPresentation(_ id: DesktopCompanionID, stopDictation: Bool = true) {
         let item = surface(id)
         guard item.visible else { return }
-        app?.dictation.stop()
+        if stopDictation { app?.dictation.stop() }
         if item.docked {
             for other in surfaces where other.id != id && other.docked && other.expanded {
                 other.expanded = false; other.panel.expanded = false

@@ -71,6 +71,39 @@ import WebKit
         }
 
         try await check(true, "awake")
+        // A real WebKit canvas must alternate feet even when the mood,
+        // gaze and voice level stay unchanged between steps.
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            var step = DuckStride(stride: .pi/2, pace: 1, flight: 0, face: 1)
+            driver.stride = { step }
+            let feet = """
+            (()=>{const a=document.querySelector('canvas'),w=a.width,h=a.height,
+            p=a.getContext('2d').getImageData(0,0,w,h).data;
+            let l=0,r=0;
+            for(let y=Math.floor(.82*h);y<h;y++)for(let x=0;x<w;x++){
+              const i=(y*w+x)*4;
+              if(p[i+3]>150&&p[i]>175&&p[i+1]<168&&p[i+2]<70){
+                if(x<w/2)l=Math.max(l,y);else r=Math.max(r,y)
+              }
+            }return (l-r)/h})()
+            """
+            func separation() async throws -> Double {
+                try await Task.sleep(for: .milliseconds(480))
+                return (try await web.evaluateJavaScript(feet) as? Double) ?? 0
+            }
+            let left = try await separation()
+            try await check(true, "step-left")
+            step.stride = .pi * 1.5
+            let right = try await separation()
+            try await check(true, "step-right")
+            guard left < -0.023 && right > 0.023 else {
+                throw Failure(message: "Waddle contacts did not alternate: \(left), \(right)")
+            }
+            step.flight = 1
+            try await Task.sleep(for: .milliseconds(470))
+            try await check(true, "flight")
+            driver.stride = nil
+        }
         for (i, name) in ["clicked", "menu", "scroll"].enumerated() {
             let now = Double(i+1) * 700
             if name != "scroll" { clock.action(.sleeping, now: now) }

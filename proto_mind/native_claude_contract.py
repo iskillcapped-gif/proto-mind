@@ -1,6 +1,6 @@
 """PM-authored Claude instructions; the provider's own preset remains opaque."""
 import os
-from proto_mind.native_workspace_tools import GUIDANCE, HOME_GUIDANCE, HOME_ONLY
+from proto_mind.native_workspace_tools import GUIDANCE, HOME_GUIDANCE, HOME_ONLY, PAIRED_GUIDANCE, PAIRED_MESSENGERS
 
 # Claude Code records a session's first system prompt and reuses it on resume,
 # so per-turn memory travels in each user message instead.
@@ -11,7 +11,9 @@ TURN_CONTEXT_CLOSE = "\n</proto_mind_turn_context>\n\n"
 
 def instructions(*, full_access: bool, workspace_tools: bool, control=False) -> str:
     suffix = GUIDANCE if workspace_tools else ""
-    if control:
+    if control == PAIRED_MESSENGERS and full_access:
+        suffix = GUIDANCE + PAIRED_GUIDANCE
+    elif control:
         suffix = GUIDANCE + HOME_GUIDANCE if full_access else HOME_ONLY
     return """
 You are running inside Proto-Mind through the official Claude Agent SDK.

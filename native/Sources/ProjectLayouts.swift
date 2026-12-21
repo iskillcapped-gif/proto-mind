@@ -6,7 +6,7 @@ import SwiftUI
 @MainActor
 final class ProjectLayouts: ObservableObject {
     struct Tab: Codable, Equatable {
-        enum Kind: String, Codable { case chat, file, answer, browser, messenger, shell }
+        enum Kind: String, Codable { case chat, file, answer, browser, messenger, shell, studio }
         let id: UUID
         let kind: Kind
         var chat: UUID?
@@ -88,6 +88,9 @@ final class ProjectLayouts: ObservableObject {
                 if let service = browser.messenger { return Tab(id: item.id, kind: .messenger, value: service.rawValue) }
                 if let owner = browser.bookmarkChatID, !chats.contains(owner) { return nil }
                 return Tab(id: item.id, kind: .browser, chat: browser.bookmarkChatID, value: Self.origin(browser.currentURL))
+            case .studio(let screen):
+                // Restore only the destination. Prompts and orders stay out of layouts.
+                return chats.contains(screen.id) ? Tab(id: item.id, kind: .studio, chat: screen.id) : nil
             case .terminal(let shell):
                 guard let id = shell.conversationID, chats.contains(id) else { return nil }
                 return Tab(id: item.id, kind: .shell, chat: id)
@@ -187,6 +190,10 @@ final class ProjectLayouts: ObservableObject {
                          preview: WorkspacePanelTab.Content?, app: AppModel, used: [UUID]) -> UUID? {
         switch tab.kind {
         case .chat: return owner.flatMap { panel.open(.conversation($0.id)) }
+        case .studio:
+            guard let owner else { return nil }
+            app.openStudioTab(in: panel, owner: owner.id, reveal: false)
+            return panel.studioTab(for: owner.id)?.0
         case .answer:
             guard let owner, let message = owner.messages.first(where: { $0.id == tab.message && $0.role == "assistant" }) else { return nil }
             let document = ResponseDocument(text: message.text, conversationTitle: owner.displayTitle)

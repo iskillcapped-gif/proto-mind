@@ -50,8 +50,9 @@ extension AppModel {
     var allWorkspacePanels: [WorkspacePanelModel] {
         [workspacePanels.upper, workspacePanels.lower] + desktop.companions.surfaces.map(\.panel)
     }
-    func openMessenger(_ service: MessengerService, in destination: WorkspacePanelModel? = nil) {
-        guard !messengers.clearing.contains(service) else { return }
+    @discardableResult
+    func openMessenger(_ service: MessengerService, in destination: WorkspacePanelModel? = nil) -> UUID? {
+        guard !messengers.clearing.contains(service) else { return nil }
         let panel: WorkspacePanelModel
         if let destination { panel = destination }
         else if desktop.enabled {
@@ -61,14 +62,18 @@ extension AppModel {
         } else { panel = workspacePanel }
         if let existing = panel.tabs.first(where: {
             if case .browser(let browser) = $0.content { return browser.messenger == service }; return false
-        }) { panel.visible = true; panel.selectedID = existing.id; return }
+        }) {
+            panel.visible = true; panel.selectedID = existing.id; panel.error = nil
+            return existing.id
+        }
         let browser = NativeBrowserTab(store: messengers.store(service), messenger: service)
-        guard panel.open(.browser(browser)) != nil else { return }
+        guard let id = panel.open(.browser(browser)) else { browser.close(); return nil }
         browser.openTab = { [weak panel, weak browser] url in
             if service.accepts(url) { browser?.navigate(url.absoluteString) }
             else { panel?.openBrowser(url) }
         }
         browser.navigate(service.url.absoluteString)
+        return id
     }
 }
 
@@ -106,8 +111,8 @@ struct MessengerSettings: View {
                 ? L10n.pick("Гостевые входы действуют только до закрытия окна.", "Guest sign-ins last until the window closes.")
                 : L10n.pick("Вход сохраняется отдельно для каждого сервиса на этом Mac.", "Sign-in stays separate for each service on this Mac.")
             Text(signIn + " " + L10n.pick(
-                "Выделите текст и нажмите «В задачу». Файлы можно сохранить через «Загрузки». Звонки и системные уведомления пока недоступны.",
-                "Select text and choose Use in a task. You can save files through Downloads. Calls and system notifications are unavailable."))
+                "Попросите главный чат открыть мессенджер в боковом окне, прочитать последние сообщения или написать собеседнику. Для этого в главном чате включите «Управлять ПМ». Чтобы передать фрагмент вручную, выделите текст и нажмите «В задачу».",
+                "With Control PM enabled in the home chat, ask it to open a messenger in a side window, read recent messages or send a text. For a manual excerpt, select text and choose Use in a task."))
                 .font(.caption).foregroundStyle(.secondary)
         }.workspaceConfirmationDialog(L10n.pick("Сбросить вход на этом Mac?", "Reset sign-in on this Mac?"),
             isPresented: Binding(get: { reset != nil }, set: { if !$0 { reset = nil } }), titleVisibility: .visible) {

@@ -8,6 +8,7 @@ import re
 from urllib.parse import urlsplit
 
 from proto_mind.native_mcp import MCPClient
+from proto_mind.studio_catalog import music_prompt
 from proto_mind.studio_login import OAUTH
 from proto_mind.studio_services import Refused, Uncertain, interruptible, remote_id
 
@@ -29,17 +30,33 @@ def _tools(client):
 
 
 def _accepted(prop, value):
+    if not isinstance(prop, dict):
+        return False
     types = prop.get("type", [])
     if isinstance(types, str):
         types = [types]
+    if not isinstance(types, list):
+        return False
     if isinstance(prop.get("enum"), list) and value not in prop["enum"]:
         return False
     if isinstance(value, str):
-        return not types or "string" in types
+        lo, hi = prop.get("minLength", 0), prop.get("maxLength", 50000)
+        return (
+            type(lo) is int
+            and type(hi) is int
+            and lo <= len(value) <= hi
+            and (not types or "string" in types)
+        )
     if type(value) is bool:
         return not types or "boolean" in types
     if type(value) is int:
-        return not types or "integer" in types or "number" in types
+        lo, hi = prop.get("minimum", value), prop.get("maximum", value)
+        return (
+            type(lo) in (int, float)
+            and type(hi) in (int, float)
+            and lo <= value <= hi
+            and (not types or "integer" in types or "number" in types)
+        )
     return isinstance(value, list) and "array" in types
 
 
@@ -104,8 +121,16 @@ def select(tools, route, item, ratio, identifier=None):
             matched.append((names.index(name), entry))
     for _, row in sorted(matched, key=lambda pair: pair[0]):
         schema = row.get("inputSchema") or {}
+        if not isinstance(schema, dict):
+            continue
         fields = schema.get("properties", {})
-        if not isinstance(fields, dict):
+        required = schema.get("required", [])
+        if (
+            not isinstance(fields, dict)
+            or not all(isinstance(p, dict) for p in fields.values())
+            or not isinstance(required, list)
+            or not all(isinstance(k, str) for k in required)
+        ):
             continue
         values = {}
         if identifier:
@@ -127,7 +152,46 @@ def select(tools, route, item, ratio, identifier=None):
                     values[key] = [identifier]
                     break
         else:
-            for alias in (
+            prompt = item["prompt"]
+
+            # Some Suno catalogs expose lyrics and style separately, others
+            # accept a single description. Never silently discard a verse.
+            def compatible(names, value, properties=fields):
+                return next(
+                    (
+                        k
+                        for k, spec in properties.items()
+                        if _compact(k) in names and _accepted(spec, value)
+                    ),
+                    None,
+                )
+
+            lyrics = music and item.get("lyrics")
+            lyric_key = compatible({"lyrics", "songlyrics"}, lyrics) if lyrics else None
+            title = music and item.get("title")
+            title_key = compatible({"title", "songtitle"}, title) if title else None
+            styles = ("style", "styles", "musicstyle", "tags")
+            # Only a schema explicitly advertising custom mode and a separate
+            # style field can use prompt as the lyric field.
+            custom_prompt = (
+                lyrics
+                and not lyric_key
+                and not any(_compact(k) in {"lyrics", "songlyrics"} for k in fields)
+                and compatible({"custommode"}, True)
+                and compatible(styles, prompt)
+                and compatible({"prompt"}, lyrics)
+            )
+            if custom_prompt:
+                lyric_key = custom_prompt
+            if music:
+                text = dict(item)
+                if lyric_key:
+                    text.pop("lyrics", None)
+                if title_key:
+                    text.pop("title", None)
+                prompt = music_prompt(text)
+            aliases = (
+                *(styles if lyric_key else ()),
                 "description",
                 "songdescription",
                 "gptdescriptionprompt",
@@ -141,17 +205,23 @@ def select(tools, route, item, ratio, identifier=None):
                 "videoprompt",
                 "idea",
                 "query",
-            ):
+            )
+            aliases = sorted(
+                aliases, key=lambda alias: alias not in {_compact(k) for k in required}
+            )
+            for alias in aliases:
                 key = next(
                     (
                         k
                         for k in fields
-                        if _compact(k) == alias and _accepted(fields[k], item["prompt"])
+                        if k != lyric_key
+                        and _compact(k) == alias
+                        and _accepted(fields[k], prompt)
                     ),
                     None,
                 )
                 if key:
-                    values[key] = item["prompt"]
+                    values[key] = prompt
                     break
             if not values:
                 continue
@@ -171,8 +241,12 @@ def select(tools, route, item, ratio, identifier=None):
                     instrumental=item["instrumental"],
                     makeinstrumental=item["instrumental"],
                     isinstrumental=item["instrumental"],
-                    custommode=False,
+                    custommode=bool(lyric_key),
                 )
+                if lyric_key:
+                    values[lyric_key] = lyrics
+                if title_key:
+                    values[title_key] = title
                 if item["instrumental"] and not any(
                     "instrumental" in _compact(k) for k in fields
                 ):
@@ -182,7 +256,7 @@ def select(tools, route, item, ratio, identifier=None):
                 val = extras.get(alias)
                 if val is not None and _accepted(prop, val):
                     values[field] = val
-                if field in schema.get("required", ()) and field not in values:
+                if field in required and field not in values:
                     default = prop.get("default")
                     if (
                         default is not None
@@ -191,7 +265,11 @@ def select(tools, route, item, ratio, identifier=None):
                         and _accepted(prop, default)
                     ):
                         values[field] = default
-        if values and set(schema.get("required", ())) <= values.keys():
+        if (
+            values
+            and set(required) <= values.keys()
+            and all(_accepted(fields[k], v) for k, v in values.items())
+        ):
             return row["name"], values
     raise Refused(
         "No compatible status tool. Check the provider library."

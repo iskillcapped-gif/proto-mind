@@ -132,6 +132,36 @@ def _review(plan, assets, ru):
                 + " · "
                 + assets[t["reference"]]["name"][:80]
             )
+        if t["model"] == catalog.AVATAR_MODEL:
+            voice = t.get("voice") or ("голос аватара" if ru else "avatar voice")
+            if t.get("narration"):
+                detail = (
+                    ("Аудиофайл" if ru else "Audio file")
+                    + " → Runway · "
+                    + assets[t["narration"]]["name"][:80]
+                )
+            else:
+                detail = (
+                    ("Голос" if ru else "Voice")
+                    + " · "
+                    + voice
+                    + " · "
+                    + " ".join(t["prompt"].split())[:84]
+                )
+            lines.append(f"{i}. Runway · GWM-1 Avatars · {t['avatar']}\n{detail}")
+            continue
+        if t.get("title"):
+            lines.append(
+                ("Название · " if ru else "Title · ") + " ".join(t["title"].split())
+            )
+        if t.get("lyrics"):
+            lines.append(
+                ("Текст песни → " if ru else "Lyrics → ")
+                + catalog.PROVIDERS[model["route"]]
+                + " · "
+                + str(len(t["lyrics"]))
+                + (" зн." if ru else " chars")
+            )
         lines.append(
             f"{i}. {catalog.PROVIDERS[model['route']]} · {model['label']}"
             + (f" · {t['duration']} s" if t["duration"] else "")
@@ -210,10 +240,16 @@ class Studio:
         if self.stop.is_set():
             raise InterruptedError("Stopped.")
 
-    def _store(self, path, title, expected=None):
+    def _store(self, path, title, expected=None, *, voiced=False):
         meta = render.inspect(path)
         if expected and meta["kind"] != ("video" if expected == "video" else "audio"):
             raise ValueError("The result does not match the requested media type.")
+        if voiced:
+            with render._open(path) as source:
+                if not meta["audio"] or next(source.decode(audio=0), None) is None:
+                    raise services.Uncertain(
+                        "No decodable avatar audio. Check the original video in Runway."
+                    )
         key = str(uuid4())
         name = " ".join(str(title).split())[:100] or "Proto-Mind"
         row = {
@@ -327,6 +363,18 @@ class Studio:
                     raise ValueError("Trim the track to five minutes.")
             else:
                 length = item["duration"]
+                if item.get("narration"):
+                    ref = self.resolve(item["narration"])[1]
+                    mime = catalog.AVATAR_AUDIO.get(ref["ext"])
+                    if ref["kind"] != "audio" or not mime:
+                        raise ValueError("Avatar audio must be an MP3, WAV or M4A.")
+                    if (
+                        4 * ((ref["size"] + 2) // 3) + len(mime) + 13
+                        > catalog.MAX_AVATAR_WIRE
+                    ):
+                        raise ValueError("Choose a shorter recording for the avatar.")
+                    length = ref["duration"]
+                    refs[ref["id"]] = ref
                 if item.get("reference"):
                     ref = self.resolve(item["reference"])[1]
                     if ref["kind"] != "image":
@@ -336,10 +384,30 @@ class Studio:
                 video_seconds += length
         if video_seconds > 180.5:
             raise ValueError("Trim the timeline to 3 minutes.")
-        if video_seconds and any(
-            t["offset"] >= video_seconds for t in plan["items"] if t["kind"] != "video"
+        known_duration = not any(
+            t.get("model") == catalog.AVATAR_MODEL and not t.get("narration")
+            for t in plan["items"]
+        )
+        if (
+            known_duration
+            and video_seconds
+            and any(
+                t["offset"] >= video_seconds
+                for t in plan["items"]
+                if t["kind"] != "video"
+            )
         ):
             raise ValueError("A soundtrack starts after the video ends.")
+        if all(t["kind"] != "video" for t in plan["items"]):
+            if not any(t["level"] for t in plan["items"]):
+                raise ValueError("All tracks are muted.")
+            for t in plan["items"]:
+                duration = t["duration"]
+                if t.get("asset"):
+                    length = refs[t["asset"]]["duration"]
+                    duration = min(duration or length, length)
+                if t["offset"] + duration > 300.5:
+                    raise ValueError("Trim the audio mix to five minutes.")
         return refs
 
     def quote(self, plan, ru=False):
@@ -405,7 +473,7 @@ class Studio:
                 raise ValueError("Check the existing result.")
             return self._advance(job, secrets, submit=False)
 
-    def _result(self, outcome, kind, title):
+    def _result(self, outcome, kind, title, *, voiced=False):
         temp = self._temp()
         try:
             with temp.open("xb") as f:
@@ -423,7 +491,7 @@ class Studio:
                             f.write(data)
                 f.flush()
                 os.fsync(f.fileno())
-            return self._store(temp, title, kind)
+            return self._store(temp, title, kind, voiced=voiced)
         finally:
             temp.unlink(missing_ok=True)
 
@@ -445,9 +513,15 @@ class Studio:
                 self._check()
                 if submit:
                     reference = None
-                    if track.get("reference"):
-                        path, info = self.resolve(track["reference"])
-                        reference = (info["mime"], path.read_bytes())
+                    media = track.get("reference") or track.get("narration")
+                    if media:
+                        path, info = self.resolve(media)
+                        mime = (
+                            catalog.AVATAR_AUDIO[info["ext"]]
+                            if track.get("narration")
+                            else info["mime"]
+                        )
+                        reference = (mime, path.read_bytes())
                         if hashlib.sha256(reference[1]).hexdigest() != info["sha"]:
                             raise ValueError("Reference changed.")
                     step["status"] = "sending"
@@ -467,10 +541,15 @@ class Studio:
                     if outcome.get("url") or outcome.get("bytes"):
                         step["status"] = "downloading"
                         self._save(job, "downloading")
-                        title = (
+                        title = track.get("title") or (
                             catalog.MODELS[track["model"]]["label"] + " · " + str(i + 1)
                         )
-                        asset = self._result(outcome, track["kind"], title)
+                        asset = self._result(
+                            outcome,
+                            track["kind"],
+                            title,
+                            voiced=track["model"] == catalog.AVATAR_MODEL,
+                        )
                         step.update(asset=asset["id"], status="ready")
                         self._save(job)
                         break
@@ -526,7 +605,12 @@ class Studio:
             (track, *self.resolve(step["asset"]))
             for track, step in zip(tracks, job["steps"])
         ]
-        if len(parts) == 1 and not tracks[0]["offset"] and not tracks[0].get("asset"):
+        if (
+            len(parts) == 1
+            and not tracks[0]["offset"]
+            and not tracks[0].get("asset")
+            and not job["plan"].get("mix")
+        ):
             job["output"] = job["steps"][0]["asset"]
         else:
             temp = self._temp()
@@ -603,6 +687,27 @@ def dispatch(backend, params, emit, request_id):
         return studio.quote(params["plan"], params.get("ru") is True)
     if op == "import":
         return studio.import_file(params["path"])
+    if op == "previews":
+        ids = params["ids"]
+        if not isinstance(ids, list) or not 1 <= len(ids) <= 4:
+            raise ValueError("Invalid preview selection.")
+        result = {}
+        for identifier in dict.fromkeys(catalog.exact_id(key) for key in ids):
+            studio._check()
+            try:
+                path, row = studio.resolve(identifier)
+                result[identifier] = render.thumbnail(path, row)
+            except (
+                OSError,
+                ValueError,
+                RuntimeError,
+                KeyError,
+                IndexError,
+                StopIteration,
+            ):
+                # A moved file or unsupported decoder cannot block the other previews.
+                result[identifier] = {}
+        return result
     if op == "resolve":
         path, row = studio.resolve(params["id"])
         return {"path": str(path), "asset": row}

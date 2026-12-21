@@ -269,7 +269,7 @@ final class MobileRemoteModel: ObservableObject {
             guard authorized(device: device, chat: chat.id, epoch: currentEpoch) else { throw MobileHTTPFailure(status: 403, code: "access_changed") }
             switch command.kind {
             case .send:
-                let result = try await app.sendExternalTaskMessage(command.text, id: chat.id, authorized: { [weak self] in
+                let result = try await app.sendExternalTaskMessage(command.text, id: chat.id, fromPairedDevice: true, authorized: { [weak self] in
                     self?.authorized(device: device, chat: chat.id, epoch: currentEpoch) == true
                 })
                 receipt.status = .accepted; receipt.code = result["status"].text == "preparing" ? "preparing" : "update_queued"

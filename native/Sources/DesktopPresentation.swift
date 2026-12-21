@@ -144,6 +144,7 @@ final class DesktopPresentation: ObservableObject {
     }
 
     var character: DesktopDuck? { app?.duck }
+    var voiceForCore: LiveVoiceModel? { app?.liveVoice }
     func showHomeWithDuck() { app?.openHomeChat(); if enabled { expand() } }
     func openVoice() {
         if app?.duck.onDesktop == true { app?.duck.wake(silent: true) }
@@ -327,6 +328,7 @@ final class DesktopPresentation: ObservableObject {
         regularWorkspaceVisible = true
         regularContentRect = nil
         companions.attach(desktop: self, app: app)
+        if presentsWindows { app.duck.attachWalk() }
         app.presentations.window = window
         app.presentations.destination = { [weak self] in
             self?.companions.presentationSource(for: NSApp.keyWindow)
@@ -737,7 +739,10 @@ final class DesktopCoreDragView: NSView {
     // VoiceOver and a mouse click must both wake the desktop character.
     // Keep the usual pin/unpin behavior and never pet the Duck on drag.
     private func pressCore() {
-        if let duck = desktop?.character, duck.onDesktop { duck.pat() }
+        if let duck = desktop?.character {
+            if duck.onDesktop { duck.pat() }
+            else if duck.walk != nil && duck.resting { duck.wake(silent: true) }
+        }
         desktop?.toggleWorkspace()
     }
     override func rightMouseDown(with event: NSEvent) {
@@ -747,9 +752,28 @@ final class DesktopCoreDragView: NSView {
         let toggle = NSMenuItem(title: desktop?.previewing == true ? L10n.text("Оставить открытым") : desktop?.expanded == true ? L10n.text("Свернуть в ядро") : L10n.text("Открыть Proto-Mind"), action: #selector(toggleWorkspace), keyEquivalent: "")
         toggle.target = self; if desktop?.enabled == true { menu.addItem(toggle) }
         if let duck = desktop?.character {
-            let title = duck.style == .duck ? L10n.pick("Вернуть куб", "Use cube") : L10n.pick("Позвать Уточку", "Use Duck")
-            let item = NSMenuItem(title: title, action: #selector(toggleDuck), keyEquivalent: "")
-            item.target = self; menu.addItem(item)
+            if !duck.walking {
+                let title = duck.style == .duck ? L10n.pick("Вернуть куб", "Use cube") : L10n.pick("Позвать Уточку", "Use Duck")
+                let item = NSMenuItem(title: title, action: #selector(toggleDuck), keyEquivalent: "")
+                item.target = self; menu.addItem(item)
+            }
+            let walk = NSMenuItem(title: duck.walking ? L10n.pick("Завершить прогулку", "End Duck’s walk") :
+                L10n.pick("Отпустить Уточку гулять", "Let Duck roam"), action: #selector(toggleWalk), keyEquivalent: "")
+            walk.target = self; menu.addItem(walk)
+            if duck.walking {
+                let wander = NSMenuItem(title: L10n.pick("Самостоятельные прогулки", "Idle strolls"),
+                                        action: #selector(toggleWander), keyEquivalent: "")
+                wander.target = self; wander.state = duck.wander ? .on : .off
+                if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { wander.action = nil }
+                menu.addItem(wander)
+                if let name = duck.tablet {
+                    menu.addItem(withTitle: L10n.pick("Уточка сейчас на ", "Duck is visiting ") + name, action: nil, keyEquivalent: "")
+                } else {
+                    let call = NSMenuItem(title: L10n.pick("Позвать к кубику", "Call Duck to cube"),
+                                          action: #selector(recallDuck), keyEquivalent: "")
+                    call.target = self; menu.addItem(call)
+                }
+            }
             if duck.present {
                 for (title, selector) in [(HomeChatCopy.title, #selector(duckHome)),
                     (duck.resting ? L10n.pick("Разбудить", "Wake Duck") : L10n.pick("Уложить спать", "Let Duck sleep"), #selector(duckNap)),
@@ -759,7 +783,14 @@ final class DesktopCoreDragView: NSView {
                 }
                 let activities = NSMenuItem(title: L10n.pick("Утиные дела", "Duck antics"), action: nil, keyEquivalent: "")
                 let choices = NSMenu()
+                let hat = NSMenuItem(title: L10n.pick("Новогодняя шапка", "Holiday hat"),
+                                     action: #selector(duckHat), keyEquivalent: "")
+                hat.state = duck.holidayHat ? .on : .off
+                hat.target = self
+                choices.addItem(hat)
+                choices.addItem(.separator())
                 for action in DuckGesture.allCases {
+                    if action == .wave || action == .bubble { choices.addItem(.separator()) }
                     let item = NSMenuItem(title: action.title(russian: L10n.language.rawValue == "ru"),
                                           action: #selector(duckPlay(_:)), keyEquivalent: "")
                     item.representedObject = action.rawValue
@@ -772,6 +803,12 @@ final class DesktopCoreDragView: NSView {
         }
         let voice = NSMenuItem(title: L10n.text("Голос Proto-Mind"), action: #selector(openVoice), keyEquivalent: "")
         voice.target = self; menu.addItem(voice)
+        if let call = desktop?.voiceForCore, call.mode == .live, call.phase != .closing {
+            let sound = NSMenuItem(title: call.replySoundOption, action: #selector(toggleReplySound), keyEquivalent: "")
+            sound.target = self
+            sound.state = call.repliesMuted ? .on : .off
+            menu.addItem(sound)
+        }
         for (title, action) in [(L10n.text("Боковое окно 1"), #selector(toggleFirstCompanion)), (L10n.text("Боковое окно 2"), #selector(toggleSecondCompanion))] {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
             item.target = self; menu.addItem(item)
@@ -784,8 +821,22 @@ final class DesktopCoreDragView: NSView {
     @objc private func toggleDuck() {
         if let duck = desktop?.character { duck.setStyle(duck.style == .duck ? .cube : .duck) }
     }
+    @objc private func toggleWalk() {
+        if let duck = desktop?.character { duck.setWalking(!duck.walking) }
+    }
+    @objc private func toggleWander() {
+        if let duck = desktop?.character { duck.setWander(!duck.wander) }
+    }
+    @objc private func recallDuck() {
+        desktop?.character?.wake(silent: true)
+        desktop?.character?.walk?.recall()
+    }
     @objc private func duckHome() { desktop?.showHomeWithDuck() }
     @objc private func duckNap() { desktop?.character?.toggleNap() }
+    @objc private func duckHat() {
+        guard let duck = desktop?.character else { return }
+        duck.setHolidayHat(!duck.holidayHat)
+    }
     @objc private func duckPlay(_ sender: NSMenuItem) {
         guard let name = sender.representedObject as? String, let trick = DuckGesture(rawValue: name) else { return }
         desktop?.character?.play(trick)
@@ -793,6 +844,7 @@ final class DesktopCoreDragView: NSView {
     @objc private func duckNight() { desktop?.character?.feedback(.night) }
     @objc private func restoreWorkspace() { desktop?.restoreWindow() }
     @objc private func openVoice() { desktop?.openVoice() }
+    @objc private func toggleReplySound() { desktop?.voiceForCore?.toggleReplies() }
     @objc private func toggleFirstCompanion() { desktop?.companions.toggle(.first) }
     @objc private func toggleSecondCompanion() { desktop?.companions.toggle(.second) }
     override func isAccessibilityElement() -> Bool { true }
@@ -804,7 +856,7 @@ final class DesktopCoreDragView: NSView {
     override func accessibilityHelp() -> String? { L10n.text("Наведите курсор, чтобы заглянуть в чат и боковую панель. Нажмите, чтобы оставить открытыми, ещё раз — свернуть. Перетащите в удобное место.") }
     override func accessibilityPerformPress() -> Bool { pressCore(); return true }
     override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
-        [NSAccessibilityCustomAction(name: L10n.text("Голос Proto-Mind"), handler: { [weak self] in
+        var actions = [NSAccessibilityCustomAction(name: L10n.text("Голос Proto-Mind"), handler: { [weak self] in
             guard let desktop = self?.desktop else { return false }; desktop.openVoice(); return true
         }), NSAccessibilityCustomAction(name: L10n.text("Обычное окно"), handler: { [weak self] in
             guard let desktop = self?.desktop else { return false }; desktop.restoreWindow(); return true
@@ -813,6 +865,23 @@ final class DesktopCoreDragView: NSView {
         }), NSAccessibilityCustomAction(name: L10n.text("Боковое окно 2"), handler: { [weak self] in
             guard let desktop = self?.desktop else { return false }; desktop.companions.toggle(.second); return true
         })]
+        if let duck = desktop?.character, duck.tablet == nil {
+            let name = duck.walking ? L10n.pick("Завершить прогулку", "End Duck’s walk") :
+                L10n.pick("Отпустить Уточку гулять", "Let Duck roam")
+            actions.append(NSAccessibilityCustomAction(name: name, handler: { [weak self] in
+                guard let self else { return false }
+                self.toggleWalk()
+                return true
+            }))
+            if duck.walking {
+                actions.append(NSAccessibilityCustomAction(name: L10n.pick("Позвать к кубику", "Call Duck to cube"), handler: { [weak self] in
+                    guard let self else { return false }
+                    self.recallDuck()
+                    return true
+                }))
+            }
+        }
+        return actions
     }
 }
 

@@ -26,6 +26,7 @@ struct WorkspacePanelTab: Identifiable {
         case pdf(NativePDFPreview)
         case document(WorkspaceDocumentPreview)
         case browser(NativeBrowserTab)
+        case studio(StudioPageModel)
         case conversation(UUID)
         case terminal(WorkspaceTerminal)
         case answer(WorkspaceAnswerPreview)
@@ -39,6 +40,7 @@ struct WorkspacePanelTab: Identifiable {
         case .pdf(let pdf): return pdf.source.name
         case .document(let document): return document.url.lastPathComponent
         case .browser(let browser): return browser.messenger?.title ?? L10n.text("Браузер")
+        case .studio: return L10n.pick("Студия", "Studio")
         case .conversation: return L10n.text("Диалог PM")
         case .terminal: return L10n.text("Терминал")
         case .answer(let answer): return answer.title
@@ -51,6 +53,7 @@ struct WorkspacePanelTab: Identifiable {
         case .pdf: return "doc.richtext"
         case .document: return "doc.richtext"
         case .browser(let browser): return browser.messenger == nil ? "globe" : "message"
+        case .studio: return "movieclapper"
         case .conversation: return "bubble.left.and.bubble.right"
         case .terminal: return "terminal"
         case .answer: return "doc.text"
@@ -64,7 +67,7 @@ struct WorkspacePanelTab: Identifiable {
         case .document(let document): return "document:\(document.conversationID):\(document.url.path)"
         case .conversation(let id): return "conversation:\(id)"
         case .answer(let answer): return "answer:\(answer.conversationID):\(answer.messageID)"
-        case .browser, .terminal: return nil
+        case .browser, .terminal, .studio: return nil
         }
     }
 }
@@ -176,10 +179,12 @@ final class WorkspacePanelModel: ObservableObject {
         let closed = tabs[index].content
         if case .browser(let browser) = tabs[index].content { browser.close() }
         if case .terminal(let terminal) = tabs[index].content { terminal.close() }
+        if case .studio(let session) = closed { session.end() }
         tabs.remove(at: index)
         if selectedID == id { selectedID = tabs.isEmpty ? nil : tabs[min(index, tabs.count - 1)].id }
         error = nil
         if case .conversation(let conversationID) = closed { onConversationClosed?(conversationID) }
+        if case .studio(let session) = closed { onConversationClosed?(session.id) }
     }
 
     func closeAll() {
@@ -187,6 +192,7 @@ final class WorkspacePanelModel: ObservableObject {
         for tab in tabs {
             if case .browser(let browser) = tab.content { browser.close() }
             if case .terminal(let terminal) = tab.content { terminal.close() }
+            if case .studio(let session) = tab.content { session.end() }
         }
         tabs = []; selectedID = nil; error = nil; visible = false; expanded = false
         filesSelected = false

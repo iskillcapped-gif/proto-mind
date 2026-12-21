@@ -42,6 +42,7 @@ class Execution:
     log: list = field(default_factory=list)
     update_positions: dict = field(default_factory=dict)
     handled_tools: set = field(default_factory=set, repr=False)
+    messenger_turn: object | None = field(default=None, repr=False)
     ancestors: tuple = ()
     pane: int = 0
     media: dict | None = None
@@ -52,6 +53,7 @@ class Execution:
     selected: dict = field(default_factory=dict)
     screen: bool = False
     control: bool = False
+    remote_messenger_access: object | None = field(default=None, repr=False)
     restricted: bool = False
     preview: Observation | None = field(default=None, repr=False)
     flow: dict = field(default_factory=dict, repr=False)
@@ -344,6 +346,7 @@ class Tasks(QObject):
         expected_claude_account=None,
         use_plan=False,
         authorized=None,
+        from_paired_device=False,
         queued=None,
         delegated_by="",
     ):
@@ -416,9 +419,17 @@ class Tasks(QObject):
             params.pop("workspace_tools_version", None)
         mode = "project" if project else "full_access" if chat.full else "chat"
         from windows.home import has_control
-        control = (has_control(self.store, chat) and not
-                   (project or chat_only or ancestors or delegated_by or text.startswith("/") or
-                    (preserve and queued is None) or self.store.get("branch." + key)))
+        home = (has_control(self.store, chat) and not
+                (project or chat_only or ancestors or delegated_by or text.startswith("/") or self.store.get("branch." + key)))
+        paired = (home and from_paired_device and preserve and not (media or queued or one_turn_access)
+                  and stored.full and chat.model.provider in ("codex", "claude")
+                  and authorized is not None and authorized())
+        control = home and (not preserve or queued is not None or paired)
+        if paired:
+            # Keep the desktop draft and learning policy. This command came
+            # directly from the operator, not another agent or automation.
+            params.pop("delegated_input", None)
+            params["pm_paired_messengers"] = True
         if (self.duck_active() and key == self.store.home_id() and not chat.workspace
                 and not delegated_by and not ancestors and not text.startswith("/")):
             params["duck_companion"] = True
@@ -461,6 +472,7 @@ class Tasks(QObject):
             media=media,
             screen=params.get("windows_screen_tools", False),
             control=bool(control),
+            remote_messenger_access=authorized if paired else None,
             restricted=bool(control and not chat.full and not params.get("api_workspace_tools")),
             prompt=text,
             selected=specs(regular),

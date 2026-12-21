@@ -78,6 +78,9 @@ class FixtureSubscription(CodexSubscription):
             raise AssertionError("A regular steering request must not include Show Me media")
         rpc = self.connect()
         rpc.state.mkdir(parents=True, exist_ok=True)
+        if getattr(self.workspace_tools, "home_tools", ()):
+            (rpc.state / ("steering-home-" + conversation.lower())).write_text(
+                json.dumps(sorted(self.workspace_tools.home_tools)))
         time.sleep(rpc.control().get("ready_delay", 0))
         if self.cancelled.is_set(): raise CodexConnectionError("Fixture stopped before start")
         rpc.turn_id = str(uuid4())

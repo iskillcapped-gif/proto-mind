@@ -71,6 +71,29 @@ class WorkLog:
         self._record({"id": "tool:" + item["id"], "kind": "tool", "tool_id": item["id"],
                       "tool_kind": item["kind"], "status": item.get("status", "unknown")}, force=True)
 
+    def observe_pause(self, method: str, params: dict, turn_id: str) -> bool:
+        """The app server, not PM, waits. Keep Cancel and steering responsive."""
+        if method not in {"item/started", "item/completed"} or params.get("turnId") != turn_id:
+            return False
+        item = params.get("item") or {}
+        key = item.get("id")
+        if not isinstance(key, str) or not 1 <= len(key) <= 160:
+            return False
+        identity = "pause:" + key
+        if item.get("type") == "functionCallOutput":
+            return (identity in self.entries and item.get("namespace") == "clock"
+                    and item.get("name") == "sleep")
+        duration = item.get("durationMs")
+        if (item.get("type") != "sleep" or type(duration) is not int or not 0 <= duration < 2**64):
+            return False
+        # This is the maximum delay requested, not proof of elapsed time.
+        row = {"id": identity, "kind": "pause",
+               "status": "completed" if method == "item/completed" else "inProgress"}
+        if duration <= 2**53 - 1:
+            row["duration_ms"] = duration
+        self._record(row, force=True)
+        return True
+
     def observe(self, method: str, params: dict) -> None:
         if method == "turn/plan/updated" and isinstance(params.get("plan"), list):
             steps = [{"step": display_text(step.get("step"), 300), "status": step["status"]}

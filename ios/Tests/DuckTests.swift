@@ -25,6 +25,11 @@ final class DuckTests: XCTestCase {
             let map = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String:Any])
             XCTAssertEqual(Set(map.keys), ["x","y","level","jobs","event","mood","version","gesture"])
             XCTAssertEqual(try DuckFrame.decodeLine(Data("data: ".utf8)+data), frame)
+            let wire = try frame.wireData()
+            let packet = try XCTUnwrap(JSONSerialization.jsonObject(with: wire) as? [String:Any])
+            XCTAssertEqual(packet[gesture.classic ? "gesture" : "extraGesture"] as? String, gesture.rawValue)
+            if !gesture.classic { XCTAssertNil(packet["gesture"]) }
+            XCTAssertEqual(try DuckFrame.decodeLine(Data("data: ".utf8)+wire), frame)
         }
         for bad in [DuckFrame(mood: .sleeping, gesture: .nod), DuckFrame(gesture: .yawn),
                     DuckFrame(level: 1, gesture: .look), DuckFrame(jobs: 1, gesture: .shrimp)] {

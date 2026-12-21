@@ -141,10 +141,33 @@ struct WorkspacePanelView: View {
                 VStack(spacing: 9) {
                     HStack(spacing: 9) { newChat; web }
                     HStack(spacing: 9) { files; terminal }
+                    studioLaunch
                 }
             }.frame(maxWidth: 370).padding(18)
-            HStack(spacing: 5) { newChat; web; files; terminal }.padding(8)
+            VStack(spacing: 5) {
+                HStack(spacing: 5) { newChat; web; files; terminal }
+                studioLaunch
+            }.padding(8)
+            ScrollView { studioLaunch; HStack(spacing: 5) { newChat; web; files; terminal } }.padding(6)
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var studioLaunch: some View {
+        Button { activate(); model.openStudioTab(in: panel) } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "movieclapper").font(.system(size: 20, weight: .medium))
+                Text(L10n.pick("Студия", "Studio")).font(.system(size: 14, weight: .semibold))
+                Spacer(minLength: 3)
+                Image(systemName: "arrow.up.right").font(.system(size: 13, weight: .semibold))
+            }.padding(.horizontal, 17).frame(maxWidth: .infinity, minHeight: 46)
+                .foregroundStyle(PanelDesign.tint)
+                .background(LinearGradient(colors: [PanelDesign.tint.opacity(0.17), PanelDesign.tint.opacity(0.055)],
+                                           startPoint: .leading, endPoint: .trailing), in: RoundedRectangle(cornerRadius: PanelDesign.radius))
+                .overlay(RoundedRectangle(cornerRadius: PanelDesign.radius).stroke(PanelDesign.tint.opacity(0.24)))
+                .contentShape(Rectangle())
+        }.buttonStyle(.nativeHover(minSize: 0, cornerRadius: PanelDesign.radius))
+            .help(L10n.pick("Аватар, видео, песни, озвучка и монтаж", "Avatar, video, songs, voiceover and editing"))
+            .accessibilityIdentifier("studio.launch")
     }
 
     private var newChat: some View {
@@ -190,6 +213,12 @@ struct WorkspacePanelView: View {
                 WorkspaceDocumentView(document: document).id(document.sha256)
             }
         case .browser(let browser): BrowserView(browser: browser, app: model, sourcePanel: panel)
+        case .studio(let screen):
+            StudioPage(screen: screen)
+                .environment(\.workspaceInline, true)
+                .environment(\.workspaceDismiss, { [weak panel, weak model, weak screen] in
+                    if let panel, let screen { model?.showStudioBrief(in: panel, chat: screen.id) }
+                })
         case .conversation(let id): ConversationPaneView(app: model, conversationID: id, panel: panel)
         case .terminal(let terminal): WorkspaceTerminalView(terminal: terminal)
         case .answer(let answer): WorkspaceAnswerView(model: model, panel: panel, answer: answer)
@@ -198,6 +227,11 @@ struct WorkspacePanelView: View {
 
     private func title(_ tab: WorkspacePanelTab) -> String {
         if case .conversation(let id) = tab.content { return model.conversations.first { $0.id == id }?.displayTitle ?? L10n.text("Диалог") }
+        if case .studio(let screen) = tab.content,
+           panel.tabs.filter({ if case .studio = $0.content { return true }; return false }).count > 1,
+           let chat = model.conversations.first(where: { $0.id == screen.id }) {
+            return tab.title + " · " + chat.displayTitle
+        }
         return tab.title
     }
     private func close(_ tab: WorkspacePanelTab) {

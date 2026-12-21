@@ -10,15 +10,15 @@ jump in a screen recording and checks the total. Try the same
 [eight-second clip](https://virencore.com/assets/show-me/seat-picker.mp4)
 in **+ → Show Me → Analyze clip**. [Walkthrough and privacy notes](native/SHOW_ME.md).
 
-## Download 0.90.3
+## Download 0.91.1
 
 | Platform | Package | First launch |
 | --- | --- | --- |
-| macOS 14+ · Apple Silicon | [Mac beta · DMG](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.90.3-beta/Proto-Mind-0.90.3-arm64-beta.dmg) | [Mac instructions](INSTALL_MACOS.md) · Ad-hoc signed, without Apple notarization |
-| Windows x64 | [Windows preview · EXE](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.90.3-beta/Proto-Mind-0.90.3-Windows-x64-Setup.exe) | [Windows instructions](windows/README.md) · [Первый запуск](windows/START_RU.md) · Unsigned |
+| macOS 14+ · Apple Silicon | [Mac beta · DMG](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.91.1-beta/Proto-Mind-0.91.1-arm64-beta.dmg) | [Mac instructions](INSTALL_MACOS.md) · Ad-hoc signed, without Apple notarization |
+| Windows x64 | [Windows preview · EXE](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.91.1-beta/Proto-Mind-0.91.1-Windows-x64-Setup.exe) | [Windows instructions](windows/README.md) · [Первый запуск](windows/START_RU.md) · Unsigned |
 
-[Checksums for both installers](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.90.3-beta/SHA256SUMS)
-· [Release notes](https://github.com/iskillcapped-gif/proto-mind/releases/tag/v0.90.3-beta)
+[Checksums for both installers](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.91.1-beta/SHA256SUMS)
+· [Release notes](https://github.com/iskillcapped-gif/proto-mind/releases/tag/v0.91.1-beta)
 · [Send private feedback](https://virencore.com/feedback/) · [Оставить отзыв](https://virencore.com/ru/feedback/)
 
 Both packages include their own runtimes and use per-user profiles. The Windows
@@ -27,7 +27,7 @@ x64. Physical microphone and speaker testing on a personal PC is still pending.
 The [portable Mac installation](native/Distribution/README.md) keeps the
 development profile separate.
 
-## New in 0.90.3 for Mac and Windows
+## New in 0.91.1 for Mac and Windows
 
 <img src="assets/duck.png" width="128" align="right" alt="Duck wearing a knitted scarf and a glass Proto-Mind cube" />
 
@@ -36,13 +36,16 @@ your pointer, nods off when idle, puts on reading glasses while PM is working
 and moves her bill with speech. Try **Settings → Appearance → Desktop character**.
 Choose silent reactions, soft chirps or a system voice.
 
-Right-click Duck and choose **Duck antics** to see six new gestures. After
+Use **Let Duck roam** to keep the cube where it is while Duck walks beside your work.
+Right-click Duck or the cube and choose **Duck antics** to play any of 15 silent scenes.
+She can follow tiny footprints, glance back over her shoulder, ride a skateboard or
+dance in her headphones. The holiday hat has its own switch. After
 two minutes of inactivity she looks around. At five minutes she starts yawning,
 and at ten she falls asleep. Scrolling counts even if the pointer stays still.
 Click once to wake Duck and toggle the workspace, or choose **Wake** to leave
 your windows in place. [Try Duck on the web](https://virencore.com/#duck)
 
-Open **Duck** in [PM Remote 0.3.3](ios/README.md) for iPad or iPhone. Move the
+Open **Duck** in [PM Remote 0.3.4](ios/README.md) for iPad or iPhone. Move the
 character between a paired computer and the tablet with a separate, optional
 animation stream. Shared chats support reviewed voice messages and on-device
 reading of the new reply. [Как подключить Уточку](native/DUCK.md)
@@ -54,13 +57,24 @@ Set a name, tone and conversational preferences with **Shared identity**. Import
 history grants no model access. The local index is separate from PM chat encryption
 and private backups. [What is stored and shared](LOCAL_DATA.md#chatgpt-archive-and-shared-identity-on-macos)
 
+### Side windows and messages
+
+The [home chat](AUTOMATIONS.md#whatsapp-and-telegram-in-the-home-chat) can select a WhatsApp or Telegram tab,
+find a conversation and send a message on an explicit request. A paired PM Remote
+device can use those messenger actions in an already shared home chat with PM
+controls and full desktop access enabled. Check the conversation if the status
+is uncertain. Codex pauses show up in the activity log.
+
 ### Media Studio and API chats
 
-**[Media Studio](native/MEDIA_STUDIO.md#english-quick-start)** opens from **+** in a chat.
-Combine local footage and audio, or ask the current assistant for an editable storyboard.
-Choose Google Gemini, ElevenLabs, Runway or Suno for individual tracks. Check the estimate
-before approving generation, preview the result and save a copy. Cloud generation uses
-the selected service account. Local editing works without an account.
+Open **[Studio](native/MEDIA_STUDIO.md#english-quick-start)** in either side window on macOS or Windows.
+Choose a talking avatar, video, song, voiceover, sound effects or the timeline editor.
+The avatar tool uses a Runway presenter with a script and voice or your recording.
+Keep separate drafts in each window, use **AI storyboard** with the current chat model,
+and combine the results with local clips. **+ → Media Studio** remains a shortcut in chat.
+
+Connect Google Gemini, ElevenLabs, Runway or Suno in **Services** and review the order
+before approving cloud generation. Local editing works without a provider account.
 
 **API chats** can send JPEG and PNG attachments to a vision model. The globe switches
 on public web search and page reading for the selected chat and model during this session.
@@ -166,7 +180,7 @@ For current development guidance, see [`AGENTS.md`](AGENTS.md). The [current pri
 
 ## Native macOS Direction
 
-The current development workspace is **Native 0.90.3 / PM Remote 0.3.3 Preview**, built with SwiftUI/AppKit over the existing Python cognitive core. Models can work with PM projects, conversations, browser pages, documents and explicitly connected services. This development line is separate from the earlier submitted Build Week baseline.
+The current desktop release is **Native 0.91.1 / PM Remote 0.3.4 Preview**, built with SwiftUI/AppKit over the existing Python cognitive core. Models can work with PM projects, conversations, browser pages, documents and explicitly connected services. This development line is separate from the earlier submitted Build Week baseline.
 
 **[Project memory and experience](native/LEARNING.md)** lets you
 choose **Review first** or **Automatic** under Settings → Memory. A new chat
@@ -308,7 +322,7 @@ it for the selected model.
 
 **Multiple ChatGPT accounts:** **Settings → Models → ChatGPT accounts** adds named subscription logins through the official Codex browser sign-in. The account menu inside each chat's model selector chooses its login, including either companion window. Work and personal chats can run simultaneously with separate credentials, model catalogs, provider sessions and usage displays. Account selection survives restart; the original main login remains unchanged. An active chat's account cannot be replaced or logged out. Switching an idle chat preserves its local messages, starts a fresh provider session with recent chat context, and clears model/Mac-access choices. These are provider connections within one PM installation: PM memory and local history remain shared. Credentials and provider rollouts stay outside private backups.
 
-**Messengers** — choose **Messengers → Telegram / WhatsApp** in a panel's add-tab menu, or open them from **Settings → Connections**. Each service keeps a separate session per Mac profile. Ordinary browser tabs use temporary website storage. Select message text before choosing **Use in a task**. File uploads use a picker attached to the originating window. In 0.83.0, you can also save incoming files through **Downloads**. Calls and system notifications remain unavailable. Resetting sign-in closes that service's tabs across all panels and clears its local web data. Messages on the service stay intact.
+**Messengers** — choose **Messengers → Telegram / WhatsApp** in a panel's add-tab menu, or open them from **Settings → Connections**. Each service keeps a separate session per Mac profile. Ordinary browser tabs use temporary website storage. The [home chat](AUTOMATIONS.md#whatsapp-and-telegram-in-the-home-chat) can also find a conversation, read recent text, and send a requested message. For a manual excerpt, select message text before choosing **Use in a task**. File uploads use a picker attached to the originating window. In 0.83.0, you can also save incoming files through **Downloads**. Calls and system notifications remain unavailable. Resetting sign-in closes that service's tabs across all panels and clears its local web data. Messages on the service stay intact.
 
 **Tasks from your phone:** **Settings → Connections → Telegram bot** accepts a separate BotFather token into macOS Keychain. Enable the connection, open the pairing link and approve the exact Telegram account on the Mac. Share the PM chats it may use. `/tasks`, `/use 1`, `/new title`, `/status` and `/stop` select and manage them; ordinary text starts work or queues a live correction. Saved answers return to the paired private chat. Remote input preserves Mac drafts, and new remote chats do not inherit Full Mac access. Groups, forwarded/edited messages, other senders and messages queued before connecting are ignored. PM must be open and the Mac awake; enable the connection again after restarting PM or a connection failure. No cloud bot server is required. Bot messages and replies pass through Telegram; this is separate from connecting Telegram Web.
 

@@ -4,20 +4,21 @@ For CI use a GitHub-hosted Windows desktop. Local checks use offscreen Qt.
 All UI and mock activity belong to a disposable profile. No calls or microphone.
 """
 
+import json
 import os
 import sys
 import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from PySide6.QtCore import QCoreApplication, QEvent, QEventLoop, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QEventLoop, QPointF, Qt
 from PySide6.QtGui import QFontInfo, QTextLayout
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from windows import language
 from windows.design import setup
-from windows.duck import DuckOptions
+from windows.duck import DuckOptions, GESTURES
 from windows.shell import Desktop
 from windows.storage import Profile, Store
 
@@ -91,15 +92,40 @@ def run(out):
         wait(lambda: view.loaded or view.dead)
         assert not view.dead and view.surface.profile.isOffTheRecord()
         result = []
+        # During a three-quarter turn the middle pixel can be a dark iris.
+        # Look for the opaque silhouette, two separated pupils and gold down.
         view.surface.page.runJavaScript(
-            "(()=>{let a=document.querySelector('canvas');if(!a||!a.width)return false;"
-            "let mid=a.getContext('2d').getImageData(a.width>>1,a.height>>1,1,1).data;"
-            "return mid[0]>150 && mid[3]>230})()",
-            0,
-            result.append,
+            """(()=>{
+                const a=document.querySelector('canvas')
+                if(!a||!a.width)return null
+                const ctx=a.getContext('2d'), w=a.width, h=a.height, k=Math.min(w/378,h/442)
+                const mid=ctx.getImageData(w>>1,h>>1,1,1).data
+                const data=ctx.getImageData(0,0,w,h).data
+                const regions=[[-125,-60],[-55,7],[10,56]]
+                const counts=regions.map(([lo,hi])=>{
+                    let dark=0,gold=0,total=0
+                    for(let x=Math.round(w/2+k*lo);x<w/2+k*hi;x++)
+                      for(let y=Math.round(.43*h);y<.53*h;y++){
+                        const i=(y*w+x)*4
+                        if(data[i+3]>224){
+                          if(data[i]<60&&data[i+1]<85&&data[i+2]<150)dark++
+                          if(data[i]>180&&data[i+1]>105&&data[i+2]<165)gold++
+                        }
+                        total++
+                      }
+                    return [dark/total,gold/total]
+                })
+                return JSON.stringify([mid[0],mid[3],...counts])
+            })()""", 0, result.append,
         )
         wait(lambda: result)
-        assert result[0]
+        assert result[0], name
+        red, alpha, first, second, cheek = json.loads(result[0])
+        assert alpha > 230, (name, "transparent center")
+        if name == "duck-tracks":
+            assert min(first[0],second[0]) > .17 and cheek[1] > .32, (name, result[0])
+        else:
+            assert red > 150, (name, result[0])
         wait(lambda: golden(view))
         assert view.grab().save(str(out / (name + ".png")))
         print(
@@ -145,14 +171,23 @@ def run(out):
                 russian(panel.antics.font(), panel.antics.text())
             # A still pose lets the test inspect the new scene regardless of
             # the runner's frame rate. Only this disposable profile is used.
-            actions = panel.antics.menu().actions()
-            assert len(actions) == 6
+            menu = panel.antics.menu()
+            actions = [a for a in menu.actions() if not a.isSeparator() and not a.isCheckable()]
+            assert len(actions) == len(GESTURES) == 15
+            assert menu.actions()[0].isCheckable()
             panel.set_reduced(True)
-            actions[3].trigger()
+            actions[list(GESTURES).index("shrimp")].trigger()
             wait(lambda: panel.preview.last.get("gesture") == "shrimp")
             for _ in range(12):
                 advance()
             picture(panel.preview, "duck-shrimp")
+            host.duck.set_holiday_hat(True)
+            for name in ("dance", "tracks", "tail", "skate"):
+                actions[list(GESTURES).index(name)].trigger()
+                wait(lambda n=name: panel.preview.last.get("gesture") == n and panel.preview.last.get("hat"))
+                for _ in range(10):
+                    advance()
+                picture(panel.preview, "duck-"+name)
             panel.set_reduced(False)
             host.duck.action("idle", False)
             sheet.accept()
@@ -184,6 +219,43 @@ def run(out):
             assert bubble.pixelColor(0, 0).alpha() < 30
             host.duck.pat()
             assert host.duck.message is None
+            before = cube.geometry()
+            host.duck.set_wander(False)
+            host.duck.set_walking(True)
+            walk = host.duck.walk
+            assert walk and walk.windowFlags() & Qt.WindowTransparentForInput
+            assert walk.windowFlags() & Qt.WindowDoesNotAcceptFocus
+            picture(walk.picture, "duck-walker")
+            assert not pic.isVisible()
+            screen = walk.screen().availableGeometry()
+            aim = QPointF(screen.left() + 0.18*screen.width(), screen.top() + 0.35*screen.height())
+            if (aim - walk.trail.center).manhattanLength() < 240:
+                aim.setX(screen.right() - 0.18*screen.width())
+            walk.trail.attend(aim, "offline-demo", time.monotonic())
+            walk.tick()
+            wait(lambda: walk.picture.last and walk.picture.last.get("pace", 0) > 0)
+            wait(lambda: not walk.trail.leg)
+            assert cube.geometry() == before and not walk.geometry().contains(aim.toPoint())
+            assert screen.contains(walk.geometry())
+            assert not walk.isActiveWindow()
+            if windows:
+                import ctypes
+                from ctypes import wintypes
+                from windows.win32 import api
+                # Hit-test the nontransparent center with the same native
+                # check the real driver uses. No desktop clicks are sent.
+                user = api()[0]
+                hwnd = int(walk.winId())
+                bounds = wintypes.RECT()
+                assert user.GetWindowRect(hwnd, ctypes.byref(bounds))
+                mid = wintypes.POINT((bounds.left + bounds.right)//2, (bounds.top + bounds.bottom)//2)
+                hit = user.WindowFromPoint(mid)
+                assert hit and user.GetAncestor(hit, 2) != hwnd
+                assert user.GetForegroundWindow() != hwnd
+                print("Native walker passed focus and Windows hit testing", flush=True)
+            host.duck.set_walking(False)
+            assert host.duck.walk is None and cube.geometry() == before
+            print("Duck followed a target and left the cube in place", flush=True)
             host.toggle_cube()
         finally:
             host.close()

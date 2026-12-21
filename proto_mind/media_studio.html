@@ -1,262 +1,1369 @@
 <!doctype html>
-<html lang="en"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; connect-src 'none'; frame-src 'none'; object-src 'none'">
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; connect-src 'none'; frame-src 'none'; object-src 'none'">
 <title>Proto-Mind · Studio</title>
 <style>
-:root{color-scheme:dark;--accent:#72e2ce;--bg:#151719;--layer:#202326;--inner:#171a1c;--muted:#a6aeb7;--main:#f5f7f9;--line:#ffffff17;--focus:#ffffff35;--warn:#ffbe79;--raise:#ffffff09;--violet:#b7a2fc;--blue:#86bcff;--rose:#ff9cac}
-:root.light{color-scheme:light;--bg:#f7f8fa;--layer:#fff;--inner:#f3f4f6;--muted:#586371;--main:#1a2229;--line:#1b253a1d;--focus:#1b253a40;--warn:#905304;--raise:#00000007;--violet:#7050bd;--blue:#205dba;--rose:#a62c4a}
-*{box-sizing:border-box}html,body{margin:0;height:100%;font:14px/1.42 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:var(--bg);color:var(--main)}
-body{display:flex;flex-direction:column}button,input,select,textarea{font:inherit;color:inherit;border-radius:9px;border:1px solid var(--line);background:var(--inner);min-width:0;padding:8px 10px;outline:none}
-button,select{cursor:pointer}button{display:inline-flex;gap:7px;align-items:center;justify-content:center;line-height:1.22;background:var(--raise);font-weight:520;min-height:34px;transition:background .15s,border-color .15s}
-button:hover,select:hover{background:color-mix(in srgb,var(--main) 8%,var(--layer));border-color:var(--focus)}
-button:focus-visible,select:focus-visible,input:focus,textarea:focus{box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 42%,transparent)}
-button:disabled{opacity:.45;cursor:default}button.primary{background:var(--accent);color:#102026;border-color:transparent;font-weight:650}
-button.primary:hover{filter:brightness(1.07)}button.flat{background:none;border-color:transparent;color:var(--muted)}button.flat:hover{color:var(--main);background:var(--raise)}
-button.mini{min-height:29px;padding:5px 8px;font-size:12px}button.selected{color:var(--main);background:var(--layer);box-shadow:0 1px 5px #0001;border:1px solid var(--line)}
-input,select,textarea{width:100%}textarea{resize:vertical;min-height:67px;max-height:280px;line-height:1.48}input[type=checkbox]{accent-color:var(--accent);width:15px;height:15px}
-p,h2,h3{margin:0}h2{font-size:19px;letter-spacing:-.4px}h3{font-size:14px}p{color:var(--muted);font-size:13px;overflow-wrap:anywhere}small{color:var(--muted);font-size:12px}
-nav,footer{flex-shrink:0;display:flex;align-items:center;gap:4px;padding:10px clamp(10px,3vw,26px);flex-wrap:wrap}nav{border-bottom:1px solid var(--line)}footer{gap:10px;border-top:1px solid var(--line);background:var(--bg);padding-block:12px}
-main{flex:1;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--focus) transparent}#content{max-width:1000px;margin:auto;padding:18px clamp(10px,3vw,26px);display:grid;gap:13px;min-width:0}
-#banner{display:none;padding:9px 16px;background:color-mix(in srgb,var(--warn) 10%,var(--bg));color:var(--warn);overflow-wrap:anywhere;font-size:13px}
-#banner:not(:empty){display:block}footer:empty{display:none}.stack{display:grid;gap:9px;min-width:0}.row{display:flex;gap:8px;align-items:center;min-width:0;flex-wrap:wrap}.grow{flex:1;min-width:0;overflow-wrap:anywhere}
-.card{padding:15px;background:var(--layer);border-radius:15px;display:grid;gap:11px;border:1px solid var(--line);min-width:0}
-.track{--tone:var(--blue);position:relative}.track[data-kind=music]{--tone:var(--violet)}.track[data-kind=effect]{--tone:var(--rose)}.track[data-kind=speech]{--tone:var(--accent)}
-.pill{display:inline-flex;font-size:12px;align-items:center;border-radius:7px;padding:5px 9px;line-height:1.3;gap:7px;color:var(--tone,var(--accent));background:color-mix(in srgb,var(--tone,var(--accent)) 10%,transparent);font-weight:600}
-.light .pill{color:color-mix(in srgb,var(--tone,var(--accent)) 68%,black)}
-.row .pill{max-width:100%;overflow-wrap:anywhere}.labels{display:flex;flex-wrap:wrap;align-items:end;gap:10px}.labels label{flex:1;min-width:86px;display:grid;gap:4px}.labels .wide{flex:3;min-width:min(200px,100%)}
-label small{font-weight:500}.inline{display:inline-flex;gap:5px;align-items:center;font-size:13px;cursor:pointer}.inline input{width:auto;min-width:48px}
-.orange{color:var(--warn)}.visual{background:linear-gradient(112deg,color-mix(in srgb,var(--accent) 9%,var(--layer)),var(--layer) 75%);border-color:color-mix(in srgb,var(--accent) 16%,var(--line))}
-.rail{display:flex;gap:5px;min-height:35px;align-items:stretch}.rail button{padding:0;border-radius:7px;background:color-mix(in srgb,var(--tone) 14%,var(--inner));border-color:color-mix(in srgb,var(--tone) 24%,transparent);color:var(--tone);font-size:12px;overflow:hidden;min-height:32px;white-space:nowrap}
-.rail button:hover{border-color:var(--tone)}.rail b{overflow:hidden;text-overflow:ellipsis;padding:4px 6px}
-.info{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(268px,100%),1fr));gap:12px}.info>.card{align-content:start}
-.tag{font-variant-numeric:tabular-nums;font-size:12px;color:var(--muted)}.line{height:1px;background:var(--line)}
-.progress{background:var(--line);height:4px;overflow:hidden;border-radius:3px}.progress i{display:block;width:30%;height:100%;background:var(--accent);border-radius:4px;animation:move 1.7s ease-in-out infinite alternate}
-@keyframes move{to{transform:translateX(235%)}}@media(prefers-reduced-motion:reduce){.progress i{animation:none}}
-svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.65;stroke-linejoin:round;stroke-linecap:round;flex-shrink:0}
-nav button{border:none;font-size:13px}select:disabled,input:disabled,textarea:disabled{opacity:.65}
-.cost{font-size:14px;font-weight:630;font-variant-numeric:tabular-nums}.note{font-size:12px;color:var(--muted);max-width:560px}.cap{font-size:11px;letter-spacing:1.3px;font-weight:650;color:var(--muted);text-transform:uppercase}
-@media(max-width:510px){nav{padding:6px 7px;gap:1px}nav button{flex:1;font-size:12px;padding-inline:6px}nav svg{display:none}.card{padding:11px}.labels{gap:6px}.labels .wide{flex-basis:100%}footer{padding-block:9px}.row{gap:6px}.tools button{font-size:12px;padding:7px}.tag{font-size:11px}}
-@media(max-width:365px){nav button{padding:4px;font-size:11px}footer>*{flex-basis:100%!important}.card{padding:9px}h2{font-size:16px}.tag{max-width:140px}}
-</style></head>
-<body><nav id="nav"></nav><div id="banner" role="status"></div><main id="main"><div id="content"></div></main><footer id="bottom"></footer>
+:root {
+  color-scheme:dark;
+  --bg:#121416; --layer:#1b1e21; --inner:#141719; --raised:#24282c;
+  --main:#f4f6f7; --sub:#b6bec3; --muted:#969fa6; --line:#ffffff17; --strong:#ffffff38;
+  --accent:#83e3d0; --ink:#0b2b25; --warn:#ffba78; --wash:color-mix(in srgb,var(--accent) 11%,transparent);
+  --hover:color-mix(in srgb,var(--main) 6%,transparent);
+  --pad:clamp(14px,3.9vw,48px); --max:1130px;
+  --art:url("data:image/jpeg;base64,__PM_STUDIO_ART__");
+}
+:root.light {
+  color-scheme:light;
+  --bg:#f6f7f9; --layer:#fff; --inner:#f2f4f6; --raised:#edf0f4;
+  --main:#162127; --sub:#41535f; --muted:#596b73; --line:#1b2b381c; --strong:#1b2b3845;
+  --accent:#076d62; --ink:#fff; --warn:#9a5200;
+}
+* {box-sizing:border-box; min-width:0}
+[hidden] {display:none!important}
+html,body {height:100%; margin:0; color:var(--main); background:var(--bg);
+  font:14px/1.42 -apple-system,BlinkMacSystemFont,"Segoe UI Variable","Segoe UI",sans-serif; -webkit-font-smoothing:antialiased}
+body {display:flex; flex-direction:column; overflow:hidden}
+svg {width:17px;height:17px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+h1,h2,h3,p,figure {margin:0;overflow-wrap:anywhere}
+h1 {font-size:clamp(25px,3.65vw,39px);line-height:1.14;letter-spacing:-.04em;font-weight:680}
+h2 {font-size:clamp(19px,2.5vw,25px);line-height:1.25;letter-spacing:-.025em;font-weight:640}
+h3 {font-size:14px;line-height:1.4;font-weight:620;letter-spacing:-.01em}
+small,.subtle {color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+p {color:var(--sub);font-size:13px;line-height:1.55}
+strong {font-weight:620}
+b {font-weight:610}
+button,input,textarea,select {font:inherit;color:inherit;border-radius:10px;border:1px solid var(--line);outline:none}
+button {
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;cursor:pointer;
+  line-height:1.26;padding:9px 13px;min-height:37px;font-size:13px;font-weight:560;
+  background:var(--layer);transition:background-color .16s,border-color .16s,color .16s,transform .16s;
+}
+button:disabled {cursor:default;opacity:.46}
+button:hover:not(:disabled) {background-color:var(--raised);border-color:var(--strong)}
+button:active:not(:disabled) {transform:scale(.982)}
+button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible {
+  outline:2px solid var(--accent); outline-offset:2px
+}
+button svg {pointer-events:none}
+button.flat {background:transparent;color:var(--sub);border-color:transparent}
+button.flat:hover:not(:disabled) {color:var(--main);background:var(--hover);border-color:transparent}
+button.primary {background:var(--accent);color:var(--ink);font-weight:640;border-color:transparent}
+button.primary:hover:not(:disabled) {background:var(--accent);filter:brightness(1.07)}
+button.selected,button.selected:hover:not(:disabled) {color:var(--accent);background:var(--wash);border-color:transparent}
+button.mini {min-height:31px;padding:6px 10px;font-size:12px;border-radius:8px}
+button.sq {width:34px; min-width:34px; padding:6px;min-height:34px}
+button.danger,.warn {color:var(--warn)}
+button.tinted {background:var(--wash);color:var(--accent);border-color:transparent}
+button.large {font-size:14px;min-height:44px;padding-inline:21px;border-radius:13px}
+input,select,textarea {width:100%;padding:10px 12px;background:var(--inner);font-size:14px}
+input::placeholder,textarea::placeholder {color:var(--muted);opacity:.85}
+select {appearance:none;cursor:pointer;max-width:100%;padding-right:30px;white-space:nowrap;text-overflow:ellipsis}
+.select {position:relative;display:flex;align-items:center;width:100%}
+.select svg {position:absolute;right:11px;pointer-events:none;color:var(--muted);width:14px}
+textarea {resize:vertical;min-height:92px;max-height:58vh;line-height:1.58;padding:14px 15px}
+textarea:focus,input:focus,select:focus {border-color:var(--accent);outline:none}
+input[type=range] {cursor:pointer;height:22px;padding:0;accent-color:var(--accent);border:0;min-width:64px}
+input[type=checkbox] {width:17px;height:17px;accent-color:var(--accent);margin:0}
+input[type=number] {font-variant-numeric:tabular-nums}
+label.field,.field {display:flex;flex-direction:column;gap:7px;min-width:0}
+.field>span,.legend {font-size:13px;font-weight:590;color:var(--sub)}
+.row,.between,.actions,.links,.tag,.brand,.titlebar,.segments,.identity,.navlink,.tap,.duration,.track-info,.foot-inner,.main-title {display:flex;align-items:center;gap:10px}
+.row,.between,.actions,.links {flex-wrap:wrap}
+.between {justify-content:space-between}
+.stack {display:flex;flex-direction:column;gap:14px}
+.grow {flex:1 1 100px}
+.ellipsis {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.controls {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(165px,100%),1fr));gap:14px}
+.card {padding:clamp(14px,2.3vw,22px);background:var(--layer);border:1px solid var(--line);border-radius:18px}
+.tag {font-size:12px;line-height:1.25;gap:6px;color:var(--sub)}
+.tag svg {width:15px;height:15px}
+.model-line .tag {gap:7px}
+.model-line button {flex:none}
+.titlebar>.grow {flex:1 1 0}
+.titlebar .brand,.navlink {flex:none}
+.titlebar .crumb {flex-shrink:1}
+.crumb .ellipsis {max-width:100%}
+.badge,.chip {display:inline-flex;gap:6px;align-items:center;font-size:12px;line-height:1.32;
+  padding:6px 11px;border-radius:100px;background:var(--hover);color:var(--sub);border-color:transparent;min-height:29px}
+.badge.ok,.ok {color:var(--accent)}
+.badge.ok {background:var(--wash)}
+.chip svg {width:13px;height:13px}
+.dot {display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--muted);flex:none}
+.dot.on {background:var(--accent)}
+.segments {border:1px solid var(--line);padding:3px;border-radius:12px;background:var(--inner);gap:3px}
+.segments button {flex:1 1 auto;border:0;background:transparent;color:var(--muted);padding:7px 10px;min-height:32px}
+.segments button.selected {box-shadow:0 1px 4px #0002;background:var(--raised);color:var(--main);border-radius:8px}
+.light .segments button.selected {background:white}
+nav {background:var(--bg);border-bottom:1px solid var(--line);flex:none;padding:9px var(--pad)}
+.titlebar {max-width:var(--max);margin:auto;gap:6px;height:37px}
+.brand {font-size:16px;font-weight:670;letter-spacing:-.02em;padding:4px 7px 4px 0;border:0;background:none}
+.brand svg {width:23px;height:23px;color:var(--accent);stroke-width:1.75}
+.brand:hover:not(:disabled) {background:transparent;color:var(--accent)}
+.crumb {display:flex;align-items:center;gap:10px;min-width:0;color:var(--sub);font-weight:530}
+.crumb svg {color:var(--muted);width:14px}
+.navlink {padding:7px 11px;gap:7px;font-size:13px}
+.identity {font-size:12px;max-width:245px;color:var(--muted);gap:6px;margin-right:12px}
+.identity svg {width:14px;height:14px}
+main {flex:1;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;scrollbar-color:var(--strong) transparent;overscroll-behavior:contain}
+#content {max-width:calc(var(--max) + 2 * var(--pad));margin:auto;padding:clamp(21px,4.2vh,42px) var(--pad) 32px;
+  display:flex;flex-direction:column;gap:clamp(16px,2.7vh,26px)}
+#banner:empty {display:none}
+#banner {display:flex;gap:12px;align-items:center;justify-content:space-between;padding:7px var(--pad);background:var(--wash);font-size:13px;color:var(--main);flex:none}
+#banner span {overflow-wrap:anywhere;max-height:96px;overflow:auto}
+#job:empty {display:none}
+#job {background:var(--wash);padding:7px var(--pad);flex:none}
+#job .row {max-width:var(--max);margin:auto}
+.progress {position:relative;overflow:hidden;width:100px;height:4px;border-radius:8px;background:var(--line)}
+.progress i {display:block;background:var(--accent);height:100%;border-radius:8px}
+.progress i.running {width:38%;animation:run 1.8s ease-in-out infinite alternate}
+@keyframes run {to {transform:translateX(170%)}}
+footer {padding:13px var(--pad);border-top:1px solid var(--line);background:var(--bg);flex:none}
+footer:empty {display:none}
+.foot-inner {margin:auto;max-width:var(--max);gap:12px;justify-content:space-between}
+.foot-meta {display:grid;gap:3px}
+.foot-meta strong {font-size:14px;font-variant-numeric:tabular-nums}
+.foot-meta small {line-height:1.35}
+.actions {gap:7px}
+/* The shared atlas is purely decorative. Provider selection and user media
+   come from the native catalog, never from an image or from the model. */
+.art {position:absolute;inset:0;isolation:isolate;overflow:hidden;container-type:size;pointer-events:none}
+.art::before {content:"";position:absolute;left:50%;top:50%;width:max(100cqw,100cqh);aspect-ratio:1;
+  background-image:var(--art);background-position:var(--pos);background-size:300% 200%;
+  transform:translate(-50%,-50%) scale(1.012);transition:transform .55s cubic-bezier(.2,.7,.1,1)}
+.art[data-art=avatar] {--pos:0% 0%}
+.art[data-art=video] {--pos:50% 0%}
+.art[data-art=music] {--pos:100% 0%}
+.art[data-art=speech] {--pos:0 100%}
+.art[data-art=effect] {--pos:50% 100%}
+.art[data-art=edit] {--pos:100% 100%}
+.gallery {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(10px,1.65vw,19px)}
+.tile {position:relative;text-align:left;display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-end;
+    border:0;overflow:hidden;border-radius:19px;color:white;isolation:isolate;
+    min-height:clamp(150px,min(22vw,26vh),245px);padding:clamp(15px,2.3vw,24px);gap:6px;
+    box-shadow:inset 0 0 0 1px #ffffff14;background:#0e1d22}
+.tile::after,.hero::after {position:absolute;content:"";inset:0;pointer-events:none;
+    background:linear-gradient(180deg,#04090c00 22%,#03070d12 37%,#04070bae 78%,#050609f5 100%)}
+.tile .art {z-index:-2}
+.tile::after {z-index:-1}
+.tile strong {font-size:clamp(18px,2.3vw,25px);font-weight:640;letter-spacing:-.032em}
+.tile .caption {color:#e3e8ee;font-size:clamp(11.5px,1.48vw,14px);line-height:1.3;font-weight:430}
+.tile .corner {position:absolute;right:14px;top:14px;width:30px;height:30px;display:grid;place-items:center;border-radius:50%;
+    border:1px solid #ffffff31;background:#09141b55;backdrop-filter:blur(15px);-webkit-backdrop-filter:blur(15px);color:white;
+    transition:color .23s,background .23s}
+.tile:hover .art::before,.tile:focus-visible .art::before {transform:translate(-50%,-50%) scale(1.072)}
+.tile:hover .corner,.tile:focus-visible .corner {background:white;color:#111}
+.tile .saved {position:absolute;top:14px;left:14px;color:white;background:#090f18aa;backdrop-filter:blur(20px);
+   -webkit-backdrop-filter:blur(20px);padding:6px 10px;font-size:11px;font-weight:560;border-radius:30px}
+.pulse-row {display:flex;align-items:center;gap:15px;text-align:left;padding:14px 17px;border-radius:18px;
+  border:1px solid color-mix(in srgb,var(--accent) 22%, transparent);
+  background:linear-gradient(110deg,var(--wash),var(--layer) 55%);width:100%}
+.pulse-row:hover:not(:disabled){border-color:color-mix(in srgb,var(--accent) 50%,transparent)}
+.pulse-logo {width:43px;height:43px;flex:none;object-fit:contain}
+.pulse-row .grow {display:grid;gap:3px}
+.pulse-row b {font-size:15px;font-weight:620}
+.pulse-row span {color:var(--sub);font-weight:400;font-size:13px;line-height:1.4}
+.pulse-row svg {width:19px;color:var(--accent)}
+.workbench {display:grid;grid-template-columns:minmax(210px,.78fr) minmax(0,1.35fr);gap:clamp(18px,3.6vw,39px);align-items:start}
+.form,.left {display:flex;flex-direction:column;gap:16px}
+.form {gap:19px}
+.hero {border-radius:20px;position:relative;isolation:isolate;min-height:208px;aspect-ratio:1/1;
+  max-height:51vh;width:100%;overflow:hidden;color:#fff;background:#121a20}
+.hero .art {z-index:-2}
+.hero::after {z-index:-1}
+.hero .copy {position:absolute;bottom:0;padding:clamp(17px,2.4vw,27px);display:grid;gap:7px}
+.hero h1 {font-size:clamp(24px,3.18vw,37px);letter-spacing:-.035em}
+.hero p {font-size:13px;line-height:1.35;color:#e9edef}
+.hero .art[data-art=avatar]::before {transform:translate(-50%,-50%) scale(1.015)}
+.hero .icon-pill {position:absolute;top:14px;left:14px;padding:8px;display:flex;align-items:center;gap:8px;
+ background:#12151f74;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-radius:13px;color:#fff;border:1px solid #ffffff24}
+.hero .icon-pill svg{width:20px;height:20px}
+.hero .picture {position:absolute;inset:0;background:#070b0e;display:flex;align-items:center;justify-content:center;z-index:-2}
+.hero .picture img {width:100%;height:100%;object-fit:contain}
+.hero.actual {aspect-ratio:16/9;min-height:140px}
+.hero.actual.vertical {aspect-ratio:9/16}
+.hero.actual::after {display:none}
+.hero.actual .copy {display:none}
+.model-line {display:flex;gap:13px;align-items:center;justify-content:space-between}
+.provider {font-size:13px;font-weight:600}
+.side-note {padding:0 3px;line-height:1.45;font-size:12px;color:var(--muted)}
+.counter {font-variant-numeric:tabular-nums;color:var(--muted);font-size:12px;font-weight:450}
+.text-label {display:flex;justify-content:space-between;gap:12px;align-items:baseline}
+.fill {display:flex;flex-direction:column;gap:7px}
+.addons {display:flex;flex-wrap:wrap;gap:6px}
+.duration input[type=number] {width:76px;padding:7px}
+.duration .suffix {font-size:12px;color:var(--muted)}
+.duration input {flex:1}
+.duration input[type=number]{flex:0 0 70px}
+.drop {display:flex;text-align:left;justify-content:flex-start;gap:12px;min-height:66px;padding:13px;
+ width:100%;border:1px dashed var(--strong);border-radius:14px;background:transparent}
+.drop>svg {color:var(--accent);width:23px;height:23px}
+.drop .grow {display:grid;gap:3px}
+.drop small {font-weight:420}
+.audio-cover {position:relative;display:flex;align-items:center;gap:10px}
+.editor {gap:18px}
+.track-head {display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+.track-head .grow {display:flex;align-items:center;gap:9px}
+.track {--track:#88adff}
+.track[data-kind=music] {--track:#c1a4ff}
+.track[data-kind=speech] {--track:#73dfce}
+.track[data-kind=effect] {--track:#f1b474}
+.track[data-kind=avatar] {--track:#f29f91}
+.light .track[data-kind] {--track:var(--accent)}
+.track-label {color:var(--track);font-size:12px;font-weight:650}
+.track-label svg {width:16px;height:16px}
+.track-set {margin-top:13px;display:grid;gap:13px}
+.track-rail {display:grid;gap:6px}
+.track-tools {display:flex;gap:6px;flex-wrap:wrap}
+.track-tools button {font-weight:530;font-size:12.5px}
+.mono {font-variant-numeric:tabular-nums}
+.ruler {display:flex;justify-content:space-between;gap:8px;font-size:11px;font-variant-numeric:tabular-nums;color:var(--muted)}
+.lane {background:var(--inner);border-radius:9px;min-height:37px;position:relative;overflow:hidden}
+.clip {display:flex;gap:6px;justify-content:flex-start;min-height:37px;padding:7px 9px;border-radius:8px;
+  position:absolute;top:0;left:var(--start);width:var(--span);min-width:4px;max-width:100%;overflow:hidden;
+  color:var(--track);white-space:nowrap;font-size:12px;font-weight:610;
+  background:color-mix(in srgb,var(--track) 12%,var(--inner));border:1px solid color-mix(in srgb,var(--track) 22%,transparent)}
+.clip:hover:not(:disabled),.clip.focus {background:color-mix(in srgb,var(--track) 23%,var(--inner));border-color:var(--track)}
+.clip .ellipsis {z-index:1}
+.clip svg {width:15px;height:15px}
+.clip .wave {position:absolute;inset:3px;opacity:.28;pointer-events:none}
+.wave {display:flex;align-items:center;justify-content:center;gap:1px;overflow:hidden;min-height:27px;color:var(--accent)}
+.wave i {flex:1;background:currentColor;border-radius:4px;min-height:1px}
+.thumbnail {position:relative;display:flex;align-items:center;justify-content:center;border-radius:10px;overflow:hidden;
+  width:69px;height:53px;background:var(--inner);color:var(--accent);flex:none}
+.thumbnail img {width:100%;height:100%;object-fit:cover}
+.thumbnail .wave {position:absolute;inset:8px}
+.media-file {align-items:center;display:flex;gap:12px}
+.media-file .grow {display:flex;flex-direction:column;gap:3px}
+.media-file .actions {flex:none}
+.media-file h3 {max-width:100%}
+.divider {height:1px;background:var(--line)}
+.empty {display:flex;flex-direction:column;align-items:center;text-align:center;gap:14px; padding:clamp(24px,6vw,64px) 12px}
+.empty>svg {width:38px;height:38px;color:var(--accent)}
+.empty p {max-width:360px}
+.job {display:flex;flex-direction:column;gap:14px}
+.job .details {display:flex;gap:8px;flex-direction:column}
+.job summary {cursor:pointer;color:var(--sub);font-size:13px;padding:4px}
+.job .item {background:var(--inner);border-radius:13px;padding:12px;display:flex;align-items:center;gap:10px}
+.job .item>.grow {display:grid;gap:2px}
+.info {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:12px}
+.service {display:flex;flex-direction:column;gap:11px}
+.service .links {margin-top:auto;gap:6px}
+.service .head {display:flex;align-items:center;gap:11px}
+.service .head h3 {font-size:15px}
+.service .head span {flex:1}
+.service .monogram {width:37px;height:37px;display:grid;place-items:center;background:var(--wash);color:var(--accent);
+  font-size:18px;font-weight:700;flex:none;border-radius:11px;letter-spacing:-.04em}
+.service .head .status {flex:0 1 auto}
+.service p {font-size:13px}
+.tools-page {max-width:720px;margin:0 auto;width:100%;display:grid;gap:19px}
+.tools-page .pulse-logo {width:53px;height:53px}
+.tools-page .intro {display:flex;align-items:center;gap:15px}
+.tools-page .grow {display:grid;gap:5px}
+.tools-page textarea {min-height:165px;font-size:15px}
+@media(min-width:1050px) {
+  .form {gap:21px}
+  .hero {min-height:265px}
+  .editor {gap:20px}
+}
+@media(max-width:790px) {
+  .identity {display:none}
+  .workbench {grid-template-columns:minmax(185px,.76fr) minmax(0,1.42fr);gap:20px}
+  .card {border-radius:15px}
+  .hero .copy {padding:16px}
+  .hero .copy p {font-size:12px}
+  .gallery {gap:12px}
+}
+@media(max-width:659px) {
+  .gallery {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .tile {min-height:clamp(138px,31vw,177px);border-radius:15px;gap:4px;padding:14px}
+  .tile .corner {top:10px;right:10px;width:26px;height:26px}
+  .workbench {display:flex;flex-direction:column;align-items:stretch}
+  .hero,.hero.actual,.hero.actual.vertical {aspect-ratio:auto;min-height:clamp(116px,32vw,162px)}
+  .hero .copy {padding:17px;max-width:77%}
+  .hero:not(.actual)::after {background:linear-gradient(90deg,#090c11e8,#0c111699 53%,transparent 95%)}
+  .hero:not(.actual) .art {inset:0 0 0 auto;width:75%;mask-image:linear-gradient(90deg,transparent,#000 42%);-webkit-mask-image:linear-gradient(90deg,transparent,#000 42%)}
+  .hero:not(.actual) .art[data-art=avatar]::before {transform:translate(-50%,-46%) scale(1.02)}
+  .hero:not(.actual) {background:#111a1c}
+  .hero .icon-pill {display:none}
+  .navlink {padding-inline:9px}
+  .titlebar {gap:5px}
+  .pulse-row {gap:11px;padding:12px}
+  .pulse-logo {width:36px;height:36px}
+  .foot-inner {flex-wrap:wrap;gap:8px}
+  .foot-meta small {font-size:11.5px}
+  .foot-meta {flex:1;min-width:130px}
+  .form {gap:15px}
+  .service .head {gap:8px}
+}
+@media(max-width:530px) {
+  .navlink span {display:none}
+  .navlink {min-width:32px;min-height:32px}
+  .crumb {font-size:13px;gap:5px}
+  .brand {font-size:15px;gap:7px}
+  .card {padding:13px}
+  .large {font-size:13px!important;padding:9px 13px!important;min-height:39px!important}
+  .tile strong {font-size:16px;line-height:1.15}
+  .tile .caption {font-size:11.5px}
+  .pulse-row span {font-size:12px}
+  .job .item {flex-wrap:wrap}
+  .tools-page .between {flex-direction:column;align-items:stretch}
+  .tools-page .between>.grow {flex-basis:auto}
+  .job .item>.grow {min-width:105px}
+  .media-file {flex-wrap:wrap;gap:8px}
+  .thumbnail {width:50px;height:44px}
+  .track-tools {gap:5px}
+  .foot-inner>.actions {flex:1 1 auto}
+  .foot-inner>.actions button.primary {flex:1}
+}
+@media(max-width:375px) {
+  .tile {min-height:140px;padding:11px}
+  .tile .caption {font-size:11px}
+  .tile .saved {left:8px;top:10px;font-size:10px;padding:5px 7px}
+  .tile .corner {right:8px}
+  .titlebar {gap:3px}
+  .brand svg {width:19px;height:19px}
+  .brand {font-size:14px;gap:5px}
+  .foot-inner {gap:6px}
+  .foot-meta {min-width:100%}
+  .hero .copy p {font-size:11px}
+}
+@media(max-width:315px) {
+  .gallery {grid-template-columns:1fr}
+  .tile {min-height:111px}
+}
+@media(max-height:430px) {
+  nav {padding-block:4px}
+  footer {padding-block:7px}
+  .foot-meta small {display:none}
+  .foot-meta {min-width:60px}
+  .foot-inner {gap:6px}
+  .hero {min-height:96px}
+  #content {padding-top:13px}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<nav id="nav"></nav>
+<div id="job" aria-live="polite"></div>
+<div id="banner" role="status"></div>
+<main id="main"><div id="content"></div></main>
+<footer id="bottom"></footer>
 <script>/*PM_QT_BOOTSTRAP*/</script>
 <script>
 'use strict';
-const el=id=>document.getElementById(id),main=el('main'),content=el('content'),footer=el('bottom'),nav=el('nav'),banner=el('banner')
-let lang='en',page='edit',db=null,model={},active=false,live=null,loaded=false,busy=false,linked=[],defaults={},voices=[],draft=null,idea='',pendingRef=null,stashed=null
+
+const el=id=>document.getElementById(id)
+const nav=el('nav'), main=el('main'), content=el('content'), footer=el('bottom'), banner=el('banner'), jobBar=el('job')
+let lang='en',page='home',loaded=false,busy=false,active=false,live=null
+let db,model={},linked=[],defaults={},voices=[],owner='',pendingPick=null
+let plans={},draft={ratio:'16:9',items:[]},idea='',lastDraft='',backup=null
+// Inactive text, voice and lyrics belong to one track. Never send them in an order.
+const alternate=new WeakMap()
+let reviewing=null,previous='home',section='recent',dirtyDefaults=false
+let requestQueue=[],opening=false,previewBusy=false
 const t=(en,ru)=>lang==='ru'?ru:en
-const kindName=k=>({video:t('Video','Видео'),music:t('Music','Музыка'),speech:t('Voiceover','Озвучка'),effect:t('Sound effect','Эффект')})[k]
-const paths={video:'M3 5h12v14H3z M15 10l6-4v12l-6-4z',music:'M9 17V5l11-2v12 M9 17a3 3 0 1 1-3-3h3 M20 15a3 3 0 1 1-3-3h3',speech:'M5 9v6m4-10v14m4-17v20m4-16v12m4-9v6',effect:'M4 12h3l3-9 4 18 3-9h4',add:'M12 5v14M5 12h14',up:'M6 15l6-6 6 6',down:'M6 9l6 6 6-6',remove:'M6 6l12 12M6 18L18 6',play:'M7 4v16l13-8z',save:'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',file:'M3 5h7l2 2h9v12H3z',library:'M3 4h7v7H3zM14 4h7v7h-7zM3 15h7v5H3zM14 15h7v5h-7z',edit:'M4 4h16v16H4zM4 9h16m-11 0v11',links:'M9 8H6a4 4 0 0 0 0 8h3m6-8h3a4 4 0 0 1 0 8h-3M8 12h8',star:'M12 2l2.5 7.5L22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5z'}
-function node(tag,cls='',label=''){let n=document.createElement(tag);if(cls)n.className=cls;if(label)n.textContent=label;return n}
-function icon(name){let ns='http://www.w3.org/2000/svg',s=document.createElementNS(ns,'svg'),p=document.createElementNS(ns,'path');s.setAttribute('viewBox','0 0 24 24');s.setAttribute('aria-hidden','true');p.setAttribute('d',paths[name]||'');s.append(p);return s}
-function group(cls,...children){let e=node('div',cls);e.append(...children.filter(Boolean));return e}
-const row=(...a)=>group('row',...a),stack=(...a)=>group('stack',...a),grow=(...a)=>group('grow',...a),p=s=>node('p','',s),small=s=>node('small','',s),strong=s=>node('h3','',s),head=s=>node('h2','',s)
-function btn(label,fn,name,cls='',hint=''){let b=node('button',cls,label);if(name)b.prepend(icon(name));b.type='button';b.onclick=fn;if(hint){b.title=hint;b.setAttribute('aria-label',hint)}return b}
-function mini(label,fn,name,hint){return btn(label,fn,name,'mini',hint)}
-function select(pairs,key,change){let s=node('select');for(let [v,txt] of pairs){let o=node('option','',txt);o.value=v;s.append(o)}s.value=key;s.onchange=()=>change(s.value);return s}
-function field(title,child,cls=''){let l=node('label',cls);l.append(small(title),child);return l}
-function num(v,min,max,change){let e=node('input');e.type='number';e.min=min;e.max=max;e.value=v;e.onchange=()=>{e.value=Math.min(max,Math.max(min,Math.round(+e.value||0)));change(+e.value)};return e}
-function post(op,values={}){let msg=JSON.stringify({op,...values})
- if(window.webkit?.messageHandlers?.studio)window.webkit.messageHandlers.studio.postMessage(msg)
- else if(window.studioHost)window.studioHost.post(msg)
- else if(window.qt?.webChannelTransport&&window.QWebChannel)new QWebChannel(qt.webChannelTransport,c=>{window.studioHost=c.objects.studio;window.studioHost.post(msg)})
- else banner.textContent=t('Studio bridge disconnected. Reopen the editor.','Нет связи с ПМ. Откройте студию заново.')}
-let lastDraft=''
+const kinds=['video','music','speech','effect']
+const modes=['avatar','video','music','speech','effect','edit']
+const tabs=[...modes,'home','director','library','accounts']
+const names=()=>({
+  home:t('Studio','Студия'), avatar:t('Talking avatar','Видео с аватаром'), video:t('Video','Видео'),
+  music:t('Song & music','Песня и музыка'),speech:t('Voiceover','Озвучка'),effect:t('Sound effects','Звуки'),
+  edit:t('Editor','Монтаж'),director:t('AI storyboard','Сценарий с ИИ'),
+  accounts:t('Services','Сервисы'), library:t('Library','Мои файлы')
+})
+const kindName=k=>({music:t('Music','Музыка'),video:t('Video','Видео'),avatar:t('Avatar','Аватар'),speech:t('Voice','Голос'),effect:t('Sound','Звук')})[k]||''
+const hints=()=>({
+  avatar:t('Presenter and voice in one take','Ведущий с голосом'),
+  video:t('From a prompt or image','По тексту или кадру'),
+  music:t('With lyrics or instrumental','С вокалом или без'),
+  speech:t('From text to speech','Из текста в речь'),
+  effect:t('Ambience and effects','Эффекты и атмосфера'),
+  edit:t('Clips and audio tracks','Сцены и дорожки')
+})
+const examples=()=>({
+  video:t('A lone figure on a rocky shore. The camera moves forward as a huge sun rises through the mist…','Путник на скалистом берегу. Камера приближается, из тумана поднимается огромное солнце…'),
+  music:t('Dreamy synth pop, warm bass and a soft female voice. A song about a city at night…','Мечтательный синти-поп, тёплый бас и мягкий женский вокал. Песня о ночном городе…'),
+  instrumental:t('A piano motif over a soft pulse, slowly joined by strings…','Фортепиано и мягкий пульс, к середине вступают струнные…'),
+  speech:t('Type or paste the exact words the voice should say…','Вставь текст, который нужно произнести…'),
+  avatar:t('Welcome! Today I’ll show you what we built…','Привет! Сегодня я покажу, что мы придумали…'),
+  effect:t('One drop hitting a still lake. A soft splash and a long echo…','Капля падает в воду. Тихий всплеск, затем долгое эхо…')
+})
+const icons={
+  home:'M3 10h18v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Zm0 0L2 6l18-4 1 4zM7 5l3 3M14 3.5l3 3M10 13v5l5-2.5z',
+  avatar:'M4 21v-1a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v1M12 3a4.5 4.5 0 1 0 .01 0',
+  video:'M3 5h12v14H3z M15 10l6-4v12l-6-4z',
+  music:'M9 17V5l11-2v12 M9 17a3 3 0 1 1-3-3h3 M20 15a3 3 0 1 1-3-3h3M9 9l11-2',
+  speech:'M9 6a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5.5 11v1a6.5 6.5 0 0 0 13 0v-1M12 19v3M9 22h6',
+  effect:'M3 10v4m4-9v14m5-17v20m5-15v10m4-7v4',
+  edit:'M3 5h18M3 12h18M3 19h18M7 2v6M16 9v6M10 16v6',
+  cut:'M7 9 20 21M7 15 20 3M5 3a3 3 0 1 1 0 6 3 3 0 0 1 0-6M5 15a3 3 0 1 1 0 6 3 3 0 0 1 0-6',
+  accounts:'M3 7h5m5 0h8M3 17h10m5 0h3M8 7a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M13 17a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0',
+  library:'M3 8V5a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8Zm0 2h18',
+  picture:'M3 4h18v16H3zM3 17l6-6 5 5 3-3 4 4M16 8h.1',
+  add:'M12 5v14M5 12h14',remove:'M6 6l12 12M6 18L18 6',up:'M6 15l6-6 6 6',down:'M6 9l6 6 6-6',next:'M9 6l6 6-6 6',back:'M19 12H4m6-6-6 6 6 6',
+  arrow:'M5 19 19 5M6 5h13v13',play:'M7 4v16l13-8z',save:'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',
+  upload:'M12 15V3m-5 5 5-5 5 5M4 16v5h16v-5',link:'M9 8H6a4 4 0 0 0 0 8h3m6-8h3a4 4 0 1 1 0 8h-3M8 12h8',
+  star:'M10 3l2.6 6.4L19 12l-6.4 2.6L10 21l-2.6-6.4L1 12l6.4-2.6L10 3Zm9-2v6m-3-3h6',
+  check:'m4 12 5 5L20 6',refresh:'M20 10a8 8 0 1 0-.9 7M20 4v6h-6',
+  chat:'M21 11a8 8 0 0 1-8 8H9l-6 3 1.6-6A8 8 0 0 1 11 3h2a8 8 0 0 1 8 8Z',
+  stop:'M6 6h12v12H6z',copy:'M8 8h13v13H8z M16 4V3H3v13h1',
+  landscape:'M2 6h20v12H2z',portrait:'M6 2h12v20H6z',clock:'M12 3a9 9 0 1 0 .01 0 M12 7v5l4 2',
+  reset:'M4 5v6h6M5 10a8 8 0 1 1 1 8'
+}
+function node(tag,cls='',s='') {
+  const n=document.createElement(tag)
+  if(cls)n.className=cls
+  if(s!=='' && s!=null)n.textContent=s
+  return n
+}
+function icon(key){
+  const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),shape=document.createElementNS(ns,'path')
+  svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true')
+  shape.setAttribute('d',icons[key]||'');svg.append(shape);return svg
+}
+function group(cls,...children){const n=node('div',cls);n.append(...children.filter(Boolean));return n}
+const row=(...a)=>group('row',...a), stack=(...a)=>group('stack',...a), grow=(...a)=>group('grow',...a)
+const small=s=>node('small','',s), strong=s=>node('h3','',s), p=s=>node('p','',s), head=s=>node('h2','',s)
+const card=(...a)=>group('card stack',...a), divider=()=>group('divider')
+function btn(label,fn,ic,cls='',help=''){
+  const b=node('button',cls); b.type='button'
+  if(ic)b.append(icon(ic))
+  if(label)b.append(node('span','',label))
+  if(help){b.title=help;b.setAttribute('aria-label',help)}
+  b.onclick=fn;return b
+}
+const mini=(label,fn,ic,hint)=>btn(label,fn,ic,'mini'+(!label?' sq':''),hint)
+function field(title,child){let l=node('label','field');l.append(node('span','',title),child);return l}
+function choose(list,value,change,label){
+  const s=node('select')
+  for(const [k,name] of list){const option=node('option','',name);option.value=String(k);s.append(option)}
+  s.value=String(value??'')
+  if(label)s.setAttribute('aria-label',label)
+  s.onchange=()=>change(s.value)
+  return group('select',s,icon('down'))
+}
+function segments(options,selected,fn){
+  return group('segments',...options.map(([id,label,ic])=>{
+    const button=btn(label,()=>{if(selected!==id)fn(id)},ic,id===selected?'selected':'')
+    button.setAttribute('aria-pressed',String(selected===id))
+    button.dataset.choice=id
+    return button
+  }))
+}
+function input(value,max,placeholder,update){
+  let i=node('input');i.type='text';i.maxLength=max;i.value=value||'';i.placeholder=placeholder
+  i.oninput=()=>{update(i.value);updateFooter()};return i
+}
+function textArea(label,value,max,placeholder,rows,fn,tag='prompt'){
+  const area=node('textarea'),counter=node('span','counter')
+  const refresh=()=>{counter.textContent=area.value.length+' / '+max}
+  area.dataset.field=tag;area.value=value||'';area.rows=rows;area.placeholder=placeholder;area.maxLength=max
+  area.setAttribute('aria-label',label)
+  area.oninput=()=>{fn(area.value);refresh();updateFooter()}
+  refresh()
+  return group('fill',group('text-label',node('span','legend',label),counter),area)
+}
+function range(title,value,min,max,fn,unit=t('s','с')){
+  let slider=node('input'),number=node('input')
+  slider.type='range';number.type='number'
+  for(let e of [slider,number]){
+    e.min=min;e.max=max;e.value=value;e.step=1;e.setAttribute('aria-label',title)
+  }
+  slider.oninput=()=>{number.value=slider.value;fn(+slider.value);updateFooter()}
+  number.onchange=()=>{number.value=Math.min(max,Math.max(min,Math.round(+number.value||0)));slider.value=number.value;fn(+number.value);updateFooter()}
+  return group('fill',node('span','legend',title),group('duration',slider,number,node('span','suffix',unit)))
+}
+function art(kind){let a=group('art');a.dataset.art=kind;a.setAttribute('aria-hidden','true');return a}
+function pulse(){const img=node('img','pulse-logo');img.alt='';img.src='data:image/png;base64,__PM_STUDIO_PULSE__';return img}
+function say(message='',extra=null){
+  banner.replaceChildren()
+  if(message)banner.append(node('span','grow',message),...(extra?[extra]:[]),btn('',()=>say(),'remove','flat sq',t('Dismiss','Скрыть')))
+}
+function post(op,values={}){
+  const raw=JSON.stringify({op,...values})
+  if(window.webkit?.messageHandlers?.studio){window.webkit.messageHandlers.studio.postMessage(raw);return}
+  if(window.studioHost){window.studioHost.post(raw);return}
+  if(window.qt?.webChannelTransport && window.QWebChannel){
+    requestQueue.push(raw)
+    if(!opening){
+      opening=true
+      new QWebChannel(qt.webChannelTransport,c=>{
+        window.studioHost=c.objects.studio
+        for(const msg of requestQueue)window.studioHost.post(msg)
+        requestQueue=[]
+      })
+    }
+    return
+  }
+  say(t('Reopen Studio to reconnect.','Открой студию заново, чтобы восстановить связь.'))
+}
 function remember(){
- if(!loaded||!draft)return
- let json=JSON.stringify(draft)
- if(json!==lastDraft){lastDraft=json;post('stash',{plan:draft})}}
+  if(!loaded)return
+  const alternatives={}
+  for(const [id,plan] of Object.entries(plans)){
+    if(plan.items.some(tr=>alternate.has(tr)))alternatives[id]=plan.items.map(tr=>alternate.get(tr)??null)
+  }
+  const state={version:1,plans,idea,page,previous,section,alternatives}
+  const key=JSON.stringify(state)
+  if(lastDraft!==key){lastDraft=key;post('stash',{plan:draft,book:state})}
+}
 document.addEventListener('input',remember)
 document.addEventListener('change',remember)
-function action(op,v={}){if(busy)return;busy=true;banner.textContent='';paint();post(op,v)}
-function go(tab){page=tab;banner.textContent='';paint();main.scrollTop=0}
-function blank(k='video',key=defaults[k]){let m=model[key];let track={kind:k,model:key,prompt:'',duration:m.duration,level:({speech:100,video:70,music:24,effect:68})[k],offset:0}
- if(k==='video')track.resolution=m.resolutions[0];if(k==='speech')track.voice=db.voice;if(k==='music')track.instrumental=true;return track}
-function models(k){return db.models.filter(m=>m.kind===k).map(m=>[m.id,(linked.includes(m.route)?'● ':'')+m.label+' · '+db.routes[m.route]])}
-function chooseTrack(track,idx){
- if(idx!=null)draft.items[idx]=track
- else if(draft.items.length===1&&draft.items[0].prompt===''&&!draft.items[0].reference)draft.items[0]=track
- else if(draft.items.length<12)draft.items.push(track)
- else{banner.textContent=t('Up to 12 tracks.','До 12 дорожек.');return}
- page='edit';paint();focusTrack(idx??draft.items.length-1)}
-function focusTrack(i){requestAnimationFrame(()=>el('track'+i)?.scrollIntoView({block:'nearest'}))}
+const copy=o=>JSON.parse(JSON.stringify(o))
+function pocket(tr){
+  if(!alternate.has(tr))alternate.set(tr,{})
+  return alternate.get(tr)
+}
+function duplicate(tr){
+  const other=copy(tr)
+  if(alternate.has(tr))alternate.set(other,copy(alternate.get(tr)))
+  return other
+}
+const asTime=seconds=>Number.isFinite(seconds)?String(Math.floor(Math.round(seconds)/60)).padStart(2,'0')+':'+String(Math.round(seconds)%60).padStart(2,'0'):'—'
+function action(op,params={}){
+  if(busy)return
+  if(op==='review'||op==='recover')reviewing={page,snapshot:JSON.stringify(draft)}
+  busy=true;say();paint();post(op,params)
+}
+function fresh(k){
+  const key=k==='avatar'?'gwm_avatar':defaults[k]
+  return {ratio:'16:9',items:k==='edit'?[]:[blank(k,key)]}
+}
+function blank(k='video',key=defaults[k]){
+  const m=model[key]
+  const media=m.kind
+  let tr={kind:media,model:key,prompt:'',duration:m.duration,offset:0,level:({speech:100,video:100,music:24,effect:68})[media]}
+  if(m.avatars)tr.avatar=m.avatars[0]
+  else if(media==='video')tr.resolution=m.resolutions[0]
+  if(media==='music')tr.instrumental=false
+  if(media==='speech')tr.voice=db.voice
+  return tr
+}
+function activate(id){
+  if(!tabs.includes(id))id='home'
+  if(modes.includes(id)){
+    if(!plans[id])plans[id]=fresh(id)
+    draft=plans[id]
+  }
+  page=id
+}
+function go(id){
+  if((id==='accounts'||id==='library'||id==='director') && modes.includes(page))previous=page
+  if(page==='home')previous='home'
+  say();activate(id);paint();main.scrollTop=0
+}
 function currentAsset(id){return db.assets.find(a=>a.id===id)}
+function assets(...types){return db.assets.filter(a=>types.includes(a.kind))}
 function asFile(kind,id,old={}){return {kind,asset:id,duration:0,level:old.level??(kind==='music'?24:100),offset:old.offset||0}}
-function availableAction(a){return row(mini(t('Play','Открыть'),()=>post('play',{id:a.id}),'play'),mini(t('Save as…','Сохранить…'),()=>post('save',{id:a.id}),'save'))}
-function size(a){return a?[(a.width?a.width+'×'+a.height:''),(a.duration?Math.round(a.duration*10)/10+t(' s',' с'):''),a.ext.toUpperCase(),(a.size/1048576).toFixed(1)+' MB'].filter(Boolean).join(' · '):''}
-function options(track,idx){let m=model[track.model],k=track.kind
- let buttons=group('labels',field(t('Model','Модель'),select(models(k),track.model,v=>{
-   let item=blank(k,v);item.prompt=track.prompt;item.level=track.level;item.offset=track.offset
-   if(k==='speech')item.voice=track.voice;if(k==='music')item.instrumental=track.instrumental
-   if(track.reference&&model[v].reference)item.reference=track.reference;chooseTrack(item,idx)}),'wide'))
- if(m.max){let dur=m.lengths.length?select(m.lengths.map(v=>[v,String(v)]),track.duration,v=>{track.duration=+v;paint()}):num(track.duration,m.min,m.max,v=>{track.duration=v;paint()})
- buttons.append(field((m.id==='lyria'||m.id==='suno_song')?t('Target, s','Цель, с'):t('Length, s','Длина, с'),dur))}
- if(k==='video')buttons.append(field(t('Quality','Качество'),select(m.resolutions.map(v=>[v,v]),track.resolution,v=>{track.resolution=v;paint()})))
- return buttons}
-function trackCard(track,i){
- const k=track.kind,m=model[track.model],f=currentAsset(track.asset)
- let card=group('card track');card.id='track'+i;card.dataset.kind=k
- let label=node('span','pill',String(i+1).padStart(2,'0')+'  ·  '+kindName(k));label.prepend(icon(k))
- let move=delta=>{let j=i+delta;[draft.items[i],draft.items[j]]=[draft.items[j],track];paint();focusTrack(j)}
- card.append(row(label,grow(),i>0&&mini('',()=>move(-1),'up',t('Move up','Выше')),i+1<draft.items.length&&mini('',()=>move(1),'down',t('Move down','Ниже')),mini('',()=>{draft.items.splice(i,1);paint()},'remove',t('Remove track','Убрать дорожку'))))
- if(track.asset){card.append(row(grow(strong(f?.name||t('Saved clip','Готовый фрагмент')),small(size(f))),availableAction({id:track.asset})))
- }else{
- let area=node('textarea');area.value=track.prompt;area.maxLength=k==='speech'?4500:1000;area.rows=k==='speech'?4:2
- area.placeholder=({video:t('Describe the shot, motion and lighting…','Опиши сцену, движение и свет…'),speech:t('Exact words to say…','Текст, который нужно произнести…'),music:t('Style, instruments, mood…','Стиль, инструменты, настроение…'),effect:t('What should it sound like?','Какой звук нужен?')})[k]
- area.setAttribute('aria-label',area.placeholder);area.oninput=()=>{track.prompt=area.value;updateFooter()}
- card.append(area,options(track,i))
- if(m.reference){let ref=currentAsset(track.reference)
-  let imageSelect=select([['',t('No starting image','Без исходного кадра')],...db.assets.filter(a=>a.kind==='image').map(a=>[a.id,a.name])],track.reference||'',key=>{if(key)track.reference=key;else delete track.reference;paint()})
-  card.append(row(grow(imageSelect),mini(t('Image…','Картинка…'),()=>{pendingRef=i;action('pick',{picture:true})},'file')))
-  if(ref)card.append(node('p','orange',ref.name+' → '+db.routes[m.route]))}
- if(k==='speech'){let v=node('input');v.value=track.voice;v.placeholder='Voice ID';v.maxLength=80;v.oninput=()=>track.voice=v.value.trim()
- let voiceRow=row(grow(v),mini(t('Load voices','Загрузить голоса'),()=>action('voices'),'speech'))
- if(voices.length)voiceRow.prepend(grow(select([['','Voice ID'],...voices.map(x=>[x.id,x.name])],track.voice,id=>{if(id){track.voice=id;paint()}})))
- card.append(field(t('ElevenLabs voice · name or ID','Голос ElevenLabs · выбор или ID'),voiceRow))}
- if(k==='music'){let c=node('input');c.type='checkbox';c.checked=track.instrumental;c.onchange=()=>track.instrumental=c.checked;let l=node('label','inline');l.append(c,t('Instrumental','Без вокала'));card.append(l)}
- if(m.route==='suno')card.append(small(t('Suno sets the final length. Free-plan songs are for personal, non-commercial use.','Длину определит Suno. Бесплатный тариф только для личного некоммерческого использования.')))
- if(!linked.includes(m.route))card.append(row(node('span','tag',db.routes[m.route]),btn(t('Connect','Подключить'),()=>go('accounts'),'links','mini')))
- }
- let mix=group('labels')
- if(track.asset)mix.append(field(t('Trim end at, s · 0 = full','Обрезать на, с · 0 = всё'),num(track.duration||0,0,k==='video'?180:300,v=>{track.duration=v;paint()})))
- if(k!=='video')mix.append(field(t('Start at, s','Начало, с'),num(track.offset,0,300,v=>{track.offset=v;paint()})))
- mix.append(field(t('Mix volume, %','Громкость в миксе, %'),num(track.level,0,120,v=>{track.level=v})))
- card.append(mix);return card}
+function size(a){return a?[(a.width?a.width+'×'+a.height:''),(a.duration?asTime(a.duration):''),a.ext.toUpperCase(),(a.size/1048576).toFixed(1)+' MB'].filter(Boolean).join(' · '):''}
+function trackKind(tr){return tr.model && model[tr.model]?.avatars?'avatar':tr.kind}
+function hasWork(id){
+  const plan=plans[id]
+  return plan && plan.items.some(x=>x.prompt?.trim()||x.reference||x.asset||x.narration||x.lyrics||x.title||
+    alternate.get(x)?.prompt?.trim()||alternate.get(x)?.lyrics?.trim()||alternate.get(x)?.recording)
+}
+function changeModel(tr,id){
+  const next=blank(tr.kind,id)
+  for(let field of ['prompt','level','offset','title','lyrics','instrumental','voice'])if(field in tr)next[field]=tr[field]
+  const m=model[id]
+  if(m.reference && tr.reference)next.reference=tr.reference
+  if(m.resolutions.includes(tr.resolution))next.resolution=tr.resolution
+  for(const key of Object.keys(tr))delete tr[key]
+  Object.assign(tr,next)
+  paint()
+}
+function modelSelect(tr){
+  let list=db.models.filter(m=>m.kind===tr.kind&&!m.avatars).map(m=>[m.id,(linked.includes(m.route)?'● ':'')+m.label+' · '+db.routes[m.route].replace(' API','')])
+  return field(t('Model','Модель'),choose(list,tr.model,key=>changeModel(tr,key)))
+}
+function lengthPicker(tr){
+  const m=model[tr.model],title=['lyria','suno_song'].includes(m.id)?t('Target length','Желаемая длина'):t('Duration','Длительность')
+  if(!m.max)return null
+  if(m.lengths.length)return field(title,segments(m.lengths.map(n=>[n,n+t(' s',' с')]),tr.duration,n=>{tr.duration=n;paint()}))
+  return range(title,tr.duration,m.min,m.max,n=>{tr.duration=n;if(page==='edit')refreshRail()})
+}
+function aspect(){
+  return field(t('Frame','Формат кадра'),segments([['16:9','16:9','landscape'],['9:16','9:16','portrait']],draft.ratio,v=>{draft.ratio=v;paint()}))
+}
+function quality(tr){
+  let list=model[tr.model].resolutions
+  return field(t('Resolution','Разрешение'),choose(list.map(v=>[v,v]),tr.resolution,key=>{tr.resolution=key;paint()}))
+}
+function simplePick(options){
+  if(!options)return null
+  return group('addons',...options.map(([label,fn])=>btn(label,fn,null,'chip')))
+}
+function tags(tr,words){
+  return group('addons',...words.map(word=>btn(word,e=>{
+    const block=e.currentTarget.closest('.form, .track-set')
+    const area=block?.querySelector('textarea[data-field=prompt]')
+    const current=tr.prompt.trim()
+    if(!area||current.toLowerCase().includes(word.toLowerCase()))return
+    const next=current?current+', '+word:word
+    if(next.length>area.maxLength)return
+    area.value=next;area.dispatchEvent(new Event('input',{bubbles:true}));area.focus()
+  },'add','chip')))
+}
 
-function timeline(){
- let clips=draft.items.filter(x=>x.kind==='video'),len=tr=>tr.duration||currentAsset(tr.asset)?.duration||0
- let total=clips.reduce((s,x)=>s+len(x),0),top=group('card visual')
- let aspect=select([['16:9',t('16:9 · Landscape','16:9 · Горизонтально')],['9:16',t('9:16 · Vertical','9:16 · Вертикально')]],draft.ratio,v=>draft.ratio=v)
- aspect.style.width='auto'
- top.append(row(grow(head(t('Timeline','Монтаж')),small((total?Math.round(total*10)/10+t(' s video',' с видео')+'  ·  ':'')+t('Tracks · ','Дорожки · ')+draft.items.length)),aspect))
- let rail=group('rail')
- draft.items.forEach((tr,i)=>{let b=btn('',()=>focusTrack(i),null,'track');b.dataset.kind=tr.kind;b.append(node('b','',String(i+1)+'  '+kindName(tr.kind)));b.title=kindName(tr.kind);b.style.flex=String(Math.min(30,Math.max(len(tr),5)));rail.append(b)})
- if(draft.items.length)top.append(rail)
- let tools=group('row tools')
- for(let k of ['video','speech','music','effect'])tools.append(btn(kindName(k),()=>chooseTrack(blank(k)),k))
- tools.append(btn(t('File…','Файл…'),()=>{pendingRef=null;action('pick')},'file'))
- top.append(tools);return top}
-function updateFooter(){
- if(page!=='edit')return
- let amount=0,credits=0,pay=0
- for(let tr of draft.items){if(tr.asset)continue;pay++;let k=tr.model,d=tr.duration
- if(k==='omni')amount+=d*(tr.resolution==='1080p'?8688:5792)*.000012
- else if(k==='lyria')amount+=.1
- else if(k==='seedance')amount+=.30*d
- else if(k==='gen45')amount+=.12*d
- else credits++}
- let label=[amount?'≈ $'+amount.toFixed(2):'',credits?t('Provider credits','Кредиты сервиса'):''].filter(Boolean).join(' + ')||t('On device','Локально')
- let start=btn(pay?t('Review & create','Проверить и создать'):t('Export mix','Собрать файл'),()=>action('review',{plan:draft}),'play','primary')
- start.disabled=active||busy||!draft.items.length||draft.items.some(x=>!x.asset&&!x.prompt.trim())
- footer.replaceChildren(grow(node('div','cost',label),node('div','note',pay?t('Estimate per take. Review before spending.','Оценка за дубль. Сначала проверка заказа.'):t('No upload. Local media only.','Без отправки файлов в сеть.'))),start)}
-function edit(){
- content.append(timeline())
- draft.items.forEach((item,i)=>content.append(trackCard(item,i)))
- content.append(p(t('Video clips play in order. Audio layers start at their own offsets. A mix fits the video timeline and exports at 720p. Originals stay in the library.','Сцены идут по порядку. Звук накладывается с указанного времени. Монтаж ограничен длиной видео, экспорт в 720p. Исходники остаются в библиотеке.')))
- content.append(row(btn(t('New project','Новый проект'),()=>{draft={ratio:'16:9',items:[blank()]};go('edit')},'add','flat'),btn(t('Ask my model','Поручить модели'),()=>go('director'),'star','flat')))
- updateFooter()}
+
+// Previews are small, verified, local images or peaks. The page gets no file
+// paths, remote URLs, OAuth data or media credentials.
+const previews=new Map(),wantPreview=new Set()
+let previewRequests=[]
+function drawPreview(box){
+  const data=previews.get(box.dataset.preview)
+  if(!data)return
+  if(data.poster?.startsWith('data:image/jpeg;base64,')){
+    const img=node('img');img.alt='';img.src=data.poster
+    if(data.rotation)img.style.transform='rotate('+(-Number(data.rotation))+'deg)'
+    box.replaceChildren(img)
+  } else if(Array.isArray(data.peaks)){
+    const wave=group('wave')
+    for(let level of data.peaks.slice(0,96)){const i=node('i');i.style.height=Math.min(100,Math.max(2,level))+'%';wave.append(i)}
+    box.replaceChildren(wave)
+  }
+}
+function nextPreview(){
+  if(previewBusy||!wantPreview.size)return
+  const ids=Array.from(wantPreview).slice(0,4)
+  for(let id of ids)wantPreview.delete(id)
+  previewBusy=true;previewRequests=ids;post('previews',{ids})
+}
+const pictures=new IntersectionObserver(entries=>{
+  for(const item of entries){
+    const box=item.target,key=box.dataset.preview
+    if(!item.isIntersecting||!box.isConnected)continue
+    if(previews.has(key))drawPreview(box)
+    else if(!previewRequests.includes(key))wantPreview.add(key)
+    pictures.unobserve(box)
+  }
+  nextPreview()
+},{root:main,rootMargin:'100px'})
+function thumb(asset,cls='thumbnail'){
+  const box=group(cls,icon(({image:'picture',audio:'effect',video:'video'})[asset.kind]))
+  box.dataset.preview=asset.id;box.setAttribute('aria-hidden','true')
+  if(previews.has(asset.id))drawPreview(box)
+  else pictures.observe(box)
+  return box
+}
+function fileActions(asset){
+  return group('actions',mini('',()=>post('play',{id:asset.id}),asset.kind==='image'?'picture':'play',t('Preview','Просмотр')),
+    mini('',()=>post('save',{id:asset.id}),'save',t('Save a copy','Сохранить копию')))
+}
+function fileRow(asset){
+  if(!asset)return p(t('Reopen the file from your library.','Выбери файл в библиотеке ещё раз.'))
+  const name=node('h3','ellipsis',asset.name);name.title=asset.name
+  return group('media-file',thumb(asset),grow(name,small(size(asset))),fileActions(asset))
+}
+function selectMedia(tr,type){
+  const image=type==='image',key=image?'reference':'narration'
+  const candidates=image?assets('image'):assets('audio').filter(a=>['wav','m4a','mp3'].includes(a.ext)&&a.size<=3932142&&a.duration<=180)
+  const chosen=currentAsset(tr[key])
+  const label=image?t('Start frame','Первый кадр'):t('Voice recording','Запись голоса')
+  const b=btn('',()=>{pendingPick={type,track:tr};action('pick',{picture:image,audio:!image})},image?'picture':'speech','drop')
+  b.append(grow(strong(chosen?t('Replace file','Заменить файл'):image?t('Add image','Добавить изображение'):t('Choose audio','Выбрать аудио')),
+    small(image?t('PNG or JPG · up to 4 MiB','PNG или JPG · до 4 МиБ'):t('MP3, M4A or WAV · up to 3.7 MiB','MP3, M4A или WAV · до 3,7 МиБ'))))
+  let box=group('fill',node('span','legend',label))
+  if(chosen)box.append(fileRow(chosen))
+  if(candidates.length){
+    const pick=choose([['',image?t('Without image','Без изображения'):t('From my files','Из моих файлов')],...candidates.map(a=>[a.id,a.name])],
+      tr[key],id=>{if(id)tr[key]=id;else if(image)delete tr[key];else tr[key]='';paint()},label)
+    box.append(pick)
+  }
+  if(chosen)box.append(row(mini(t('Replace','Заменить'),()=>b.click(),'upload'),
+    mini(t('Remove','Убрать'),()=>{if(image)delete tr[key];else tr[key]='';paint()},'remove')))
+  else box.append(b)
+  return box
+}
+function serviceInfo(route){
+  const ready=linked.includes(route)
+  const title=group('tag',node('i',ready?'dot on':'dot'),node('div','provider',db.routes[route]))
+  return group('model-line',title,btn(ready?t('Connected','Подключено'):t('Connect','Подключить'),
+    ()=>showService(route),ready?'check':'link','mini '+(ready?'flat':'tinted')))
+}
+let serviceFocus=null
+function showService(route){
+  serviceFocus=route||null
+  go('accounts')
+  requestAnimationFrame(()=>{if(serviceFocus)el('route-'+serviceFocus)?.scrollIntoView({block:'nearest'})})
+}
+function voiceControls(tr){
+  let line=row()
+  const options=[['',t('Choose from account','Выбрать из аккаунта')],...voices.map(v=>[v.id,v.name])]
+  if(voices.length)line.append(grow(choose(options,tr.voice,id=>{if(id){tr.voice=id;paint()}},t('Voice','Голос'))))
+  const key=input(tr.voice,80,'Voice ID',s=>tr.voice=s.trim())
+  key.setAttribute('aria-label','ElevenLabs Voice ID')
+  const load=mini(voices.length?t('Refresh','Обновить'):t('Load voices','Загрузить голоса'),
+    ()=>linked.includes('eleven')?action('voices'):showService('eleven'),'speech')
+  if(!voices.some(x=>x.id===tr.voice)||!voices.length)line.append(grow(key))
+  line.append(load)
+  const block=group('fill',node('span','legend',t('ElevenLabs voice','Голос ElevenLabs')),line)
+  if(voices.some(x=>x.id===tr.voice))block.append(row(btn(t('Enter another ID','Другой ID'),()=>{tr.voice='';paint()},null,'mini flat')))
+  else block.append(small(tr.voice===db.voice?t('Default voice. Load the list to select another.','Стандартный голос. Загрузи список для выбора другого.'):t('Use the ID from your voice library.','ID из твоей библиотеки голосов.')))
+  return block
+}
+const personaLabels={
+  'influencer':['Creator','Блогер'],'tennis-coach':['Tennis coach','Тренер по теннису'],
+  'human-resource':['HR specialist','Специалист по кадрам'],'fashion-designer':['Fashion designer','Дизайнер'],
+  'cooking-teacher':['Cooking teacher','Шеф-повар'],'music-superstar':['Music star','Звезда сцены'],
+  'game-character':['Game heroine','Героиня игры'],'game-character-man':['Game hero','Герой игры'],
+  'cat-character':['Cat','Кот']
+}
+function presets(tr,key,title){
+  const isVoice=key==='voice',options=isVoice?model[tr.model].voices:model[tr.model].avatars
+  const value=tr[key]??'',custom=(!isVoice||Object.hasOwn(tr,key))&&!options.includes(value)
+  let pairs=options.map(v=>[v,isVoice?v[0].toUpperCase()+v.slice(1):personaLabels[v]?t(...personaLabels[v]):v])
+  if(isVoice)pairs.unshift(['',t('Avatar’s own voice','Голос аватара')])
+  pairs.push(['custom',t('My Runway ID','Мой ID Runway')])
+  let box=field(title,choose(pairs,custom?'custom':value,id=>{
+    if(!id)delete tr[key];else tr[key]=id==='custom'?'':id
+    paint()
+  }))
+  if(custom){
+    const control=input(value,36,isVoice?'Voice ID':'Avatar ID',v=>tr[key]=v.trim())
+    control.setAttribute('aria-label',isVoice?'Voice ID':'Avatar ID')
+    return group('fill',box,control,small(t('Existing ID in your Runway account.','ID из твоего аккаунта Runway.')))
+  }
+  return box
+}
+function selectNarration(tr,to){
+  const alt=pocket(tr)
+  if(to==='audio'){
+    alt.prompt=tr.prompt;alt.voice=tr.voice
+    delete tr.prompt;delete tr.voice;tr.narration=alt.recording||''
+  }else{
+    alt.recording=tr.narration
+    delete tr.narration;tr.prompt=alt.prompt||''
+    if(alt.voice!==undefined)tr.voice=alt.voice
+  }
+  paint()
+}
+function avatarForm(tr){
+  let audio=Object.hasOwn(tr,'narration')
+  const controls=group('controls',presets(tr,'avatar',t('Presenter','Аватар')),
+    !audio&&presets(tr,'voice',t('Voice','Голос')))
+  let source=segments([['text',t('Text to speech','Озвучить текст'),'speech'],['audio',t('Audio file','Своя запись'),'upload']],
+    audio?'audio':'text',id=>selectNarration(tr,id))
+  return stack(controls,source,
+    audio?selectMedia(tr,'audio'):textArea(t('Script','Текст выступления'),tr.prompt,5000,examples().avatar,7,s=>tr.prompt=s),
+    small(audio?t('Runway receives this recording and syncs the avatar to it.','Runway получит эту запись и синхронизирует с ней аватара.'):
+      t('One Runway generation includes narration and lip sync. The script sets the length.','Runway создаст речь и синхронизирует мимику за один запуск. Длина зависит от текста.')))
+}
+function musicForm(tr){
+  let form=stack(segments([['vocals',t('Song','С вокалом'),'speech'],['instrumental',t('Instrumental','Без вокала'),'music']],
+    tr.instrumental?'instrumental':'vocals',v=>{
+      tr.instrumental=v==='instrumental'
+      if(tr.instrumental){
+        const alt=pocket(tr)
+        alt.custom=Object.hasOwn(tr,'lyrics')
+        if(alt.custom){alt.lyrics=tr.lyrics;delete tr.lyrics}
+      }else if(alternate.get(tr)?.custom)tr.lyrics=pocket(tr).lyrics
+      paint()
+    }),
+    field(t('Title · optional','Название · необязательно'),input(tr.title,100,t('Untitled song','Без названия'),s=>{
+      if(s)tr.title=s;else delete tr.title
+      const title=el('albumTitle');if(title)title.textContent=s||names().music
+    })),
+    textArea(t('Style and idea','Стиль и идея'),tr.prompt,1000,tr.instrumental?examples().instrumental:examples().music,3,s=>tr.prompt=s),
+    tags(tr,['Synthwave','Lo-fi','Indie pop','Jazz','Ambient']))
+  if(!tr.instrumental){
+    const custom=Object.hasOwn(tr,'lyrics')
+    const toggle=btn(custom?t('Write lyrics for me','Сочинить автоматически'):t('Add my lyrics','Добавить свой текст'),
+      ()=>{if(custom){pocket(tr).lyrics=tr.lyrics;delete tr.lyrics}else tr.lyrics=pocket(tr).lyrics||'';paint()},
+      custom?'star':'add','mini flat')
+    form.append(group('between',strong(t('Lyrics','Текст песни')),toggle))
+    if(custom)form.append(textArea(t('Verses and chorus','Куплеты и припев'),tr.lyrics,3000,
+      t('[Verse]\nThe lights are fading…','[Куплет]\nГаснут огни…'),6,s=>tr.lyrics=s,'lyrics'))
+    else form.append(small(t('The model will write the lyrics from your description.','Сервис сочинит текст по описанию.')))
+  }
+  form.append(lengthPicker(tr))
+  if(tr.model==='suno_song')form.append(small(t('Suno sets the final length. Lyrics support depends on the account tools.','Длину определит Suno. Поддержка своего текста зависит от инструментов аккаунта.')))
+  return form
+}
+function promptForm(tr,inMix=false){
+  const k=trackKind(tr)
+  if(k==='avatar')return avatarForm(tr)
+  if(k==='music')return musicForm(tr)
+  const titles={video:t('Describe the scene','Описание сцены'),speech:t('Text to speak','Текст для озвучки'),effect:t('Describe the sound','Описание звука')}
+  const text=textArea(titles[k],tr.prompt,k==='speech'?4500:1000,examples()[k],inMix?3:k==='speech'?8:5,s=>tr.prompt=s)
+  if(k==='speech')return stack(text,voiceControls(tr))
+  if(k==='effect')return stack(text,tags(tr,[t('Rain','Дождь'),t('Footsteps','Шаги'),t('Whoosh','Вжух'),t('Echo','Эхо')]),lengthPicker(tr))
+  const settings=group('controls',!inMix&&aspect(),quality(tr))
+  return stack(text,tags(tr,[t('Dolly in','Наезд камеры'),t('Wide shot','Общий план'),t('Soft light','Мягкий свет')]),
+    settings,lengthPicker(tr),model[tr.model].reference&&selectMedia(tr,'image'))
+}
+function hero(k,tr){
+  const heading=node('h1','',tr.title||names()[k])
+  if(k==='music')heading.id='albumTitle'
+  const descriptions={
+    avatar:t('Illustration. Runway supplies the selected presenter.','Иллюстрация. В кадре будет выбранный персонаж Runway.'),
+    video:t('Set the scene, motion and framing.','Задай движение, ракурс и свет.'),
+    music:t('From an idea to a full track.','От идеи до целого трека.'),
+    speech:t('Choose a voice for your words.','Выбери голос для своего текста.'),
+    effect:t('Design a single moment in sound.','Создай звук для своей сцены.')
+  }
+  const fig=group('hero',art(k),group('icon-pill',icon(k)),group('copy',heading,p(descriptions[k])))
+  if(k==='music')heading.style.fontSize='clamp(19px,3.1vw,32px)'
+  const ref=currentAsset(tr.reference)
+  if(ref){
+    fig.classList.add('actual')
+    if(draft.ratio==='9:16')fig.classList.add('vertical')
+    fig.append(thumb(ref,'picture'))
+  }
+  return fig
+}
+function studioTool(){
+  const tr=draft.items[0],k=trackKind(tr)
+  const left=group('left',hero(k,tr),serviceInfo(model[tr.model].route))
+  if(k==='avatar')left.append(node('div','side-note',t('Use a Runway presenter or paste your own avatar ID. The result is a video with sound.','Выбери готового персонажа или введи ID своего аватара Runway. На выходе — видео со звуком.')))
+  const form=group('form',k!=='avatar'&&modelSelect(tr),promptForm(tr))
+  content.append(group('workbench',left,form))
+  updateFooter()
+}
+function home(){
+  content.append(group('between',node('h1','',t('What will you create?','Что создадим?'))))
+  const cards=group('gallery')
+  for(const id of modes){
+    const b=btn('',()=>go(id),null,'tile',names()[id])
+    b.dataset.tool=id
+    b.append(art(id),group('corner',icon('arrow')),node('strong','',names()[id]),node('span','caption',hints()[id]))
+    if(hasWork(id))b.append(node('span','saved',t('Draft','Черновик')))
+    cards.append(b)
+  }
+  content.append(cards)
+  const ask=btn('',()=>go('director'),null,'pulse-row')
+  ask.append(pulse(),grow(node('b','',names().director),
+    node('span','',t('Describe an idea. Your chat model can plan the shots and narration.','Опиши идею — модель чата поможет со сценами и озвучкой.'))),icon('next'))
+  content.append(ask)
+}
 function director(){
- let area=node('textarea');area.rows=6;area.maxLength=3200;area.value=idea
- area.placeholder=t('Make a 15-second vertical trailer for Proto-Mind with two shots, an English voiceover and electronic music…','Сделай вертикальный трейлер Proto-Mind на 15 секунд. Две сцены, английская озвучка и электронная музыка…')
- let ask=btn(t('Add brief to chat','Вставить задание в чат'),()=>post('brief',{text:idea.trim()}),'star','primary');ask.disabled=!idea.trim()||busy
- area.oninput=()=>{idea=area.value;ask.disabled=!idea.trim()}
- content.append(group('card visual',head(t('AI storyboard','Сценарий с ИИ')),p(t('Write the idea in your own words. Your current chat model will prepare an editable shot list, prompts and narration.','Опиши задумку своими словами. Модель текущего чата подготовит редактируемый список сцен, запросы и текст озвучки.')),area,row(ask),p(t('You send the brief yourself. This uses your usual model quota. Open its draft and approve generation separately.','Ты сам отправляешь задание. Оно расходует обычный лимит модели. Генерацию медиа можно подтвердить после просмотра сценария.'))))
- content.append(p(t('You can also start a message with 🎬 Studio · followed by your brief.','Можно начать сообщение с 🎬 Студия · и дальше описать задачу.')))}
-function accounts(){
- content.append(row(grow(head(t('Connections','Сервисы')),p(t('Private keys and browser sign-in stay in the desktop app.','Ключи и вход через браузер обрабатывает приложение.')))))
- let cards=group('info')
- let details={google:t('Video with sound, references and music. Pay per request.','Видео со звуком, опорные кадры и музыка. Оплата за запрос.'),eleven:t('Speech, effects, music and video through an ElevenLabs key.','Озвучка, эффекты, музыка и видео по ключу ElevenLabs.'),runway:t('Seedance and Gen-4.5 with a separate developer balance.','Seedance и Gen-4.5. Отдельный баланс разработчика.'),runway_mcp:t('Video with your Runway account credits. Model availability depends on the account.','Видео за кредиты аккаунта Runway. Набор моделей зависит от тарифа.'),suno:t('Music with your Suno account. Songs also go to your Suno library.','Музыка за кредиты аккаунта Suno. Треки сохраняются и у сервиса.')}
- for(let route of ['google','eleven','runway','runway_mcp','suno']){
- let label=db.routes[route]
- let has=linked.includes(route),oauth=['suno','runway_mcp'].includes(route)
- let controls=row(btn(oauth?(has?t('Sign in again','Войти снова'):t('Sign in','Войти')):(has?t('Replace key','Заменить ключ'):t('Add key','Добавить ключ')),()=>action('connect',{route}),oauth?'links':'add','mini'))
- if(has){if(oauth)controls.append(mini(t('Check','Проверить'),()=>action('check',{route})))
- controls.append(mini(t('Disconnect','Отключить'),()=>action('disconnect',{route})))}
- controls.append(mini(t('Website','Сайт'),()=>post('site',{route})))
- cards.append(group('card',row(grow(strong(label)),has&&node('span','pill',t('Saved','Сохранено'))),p(details[route]),controls))}
- content.append(cards)
- let prefs=group('card',head(t('Default models','Модели по умолчанию')))
- let cells=group('info')
- for(let k of ['video','speech','music','effect'])cells.append(field(kindName(k),select(models(k),defaults[k],v=>{defaults[k]=v})))
- prefs.append(cells,row(btn(t('Save choices','Сохранить выбор'),()=>action('defaults',{defaults}),'save','primary')),small(t('Applies to new tracks and future AI drafts.','Для новых дорожек и следующих сценариев ИИ.')))
- content.append(prefs)}
-const phase=s=>({ready:t('Ready','Готово'),waiting:t('Waiting','В очереди'),queued:t('Queued','В очереди'),generating:t('Generating','Генерация'),sending:t('Sent to provider','Запрос в сервис'),pending:t('At provider','У сервиса'),downloading:t('Saving','Сохранение'),review:t('Check result','Проверить результат'),failed:t('Failed','Ошибка'),stopped:t('Stopped','Остановлено'),library:t('Provider library','У сервиса'),editing:t('Editing','Монтаж')})[s]||s
+  const inputBox=textArea(t('Your idea','Твоя идея'),idea,3200,
+    t('Make a 12-second vertical video. Two scenes, narration and a light beat…','Вертикальный ролик на 12 секунд. Две сцены, голос и ритмичная музыка…'),7,s=>{
+      idea=s;button.disabled=!s.trim()||busy
+    },'brief')
+  const button=btn(t('Add brief to chat','Вставить задание в чат'),()=>action('brief',{text:idea.trim()}),'chat','primary large')
+  button.disabled=!idea.trim()||busy
+  const sample=[
+    [t('Product demo','Обзор продукта'),t('A 20-second product demo with three scenes, concise narration and a gentle beat. Product: ','Обзор продукта на 20 секунд. Три сцены, короткая озвучка и мягкий ритм. Продукт — ')],
+    [t('Short video','Короткий ролик'),t('A vertical 12-second short. Two shots, a short voiceover and one transition sound. About ','Вертикальный ролик на 12 секунд. Два кадра, короткая озвучка и звук перехода. Тема — ')],
+    [t('Music clip','Клип'),t('A 30-second music clip. Three contrasting scenes and an instrumental soundtrack. Style: ','Музыкальный клип на 30 секунд. Три контрастные сцены и инструментальная музыка. Стиль — ')]
+  ]
+  const suggestions=simplePick(sample.map(([label,value])=>[label,()=>{
+    const area=inputBox.querySelector('textarea')
+    area.value=(area.value?area.value+'\n':'')+value;area.value=area.value.slice(0,3200)
+    area.dispatchEvent(new Event('input',{bubbles:true}));area.focus()
+  }]))
+  content.append(group('tools-page',group('intro',pulse(),grow(head(names().director),
+      p(t('Your chat model can turn an idea into editable scenes, music and narration.','Модель чата разложит идею на сцены, музыку и текст для озвучки.')))),
+    suggestions,inputBox,group('between',grow(small(t('You send the brief. Open the storyboard in the reply before ordering media.',
+      'Отправь задание сам. В ответе нажми «Открыть сценарий», чтобы проверить дорожки перед созданием.'))),button)))
+}
+
+
+function trackTime(track){
+  if(track.asset)return Math.min(track.duration||Infinity,currentAsset(track.asset)?.duration||0)
+  if(track.narration)return currentAsset(track.narration)?.duration||0
+  return track.duration || Math.max(2, Math.ceil((track.prompt||'').length/14))
+}
+function totalDuration(plan){
+  const footage=plan.items.filter(x=>x.kind==='video')
+  return footage.length?footage.reduce((n,tr)=>n+trackTime(tr),0)
+     :plan.items.reduce((n,tr)=>Math.max(n,(tr.offset||0)+trackTime(tr)),0)
+}
+function localLevel(tr){
+  return group('controls',
+    tr.asset&&range(t('Trim end · 0 means full clip','Обрезать на · 0 = всё'),tr.duration||0,0,
+      Math.min(tr.kind==='video'?180:300,Math.ceil(currentAsset(tr.asset)?.duration||300)),n=>{tr.duration=n;refreshRail()}),
+    tr.kind!=='video'&&range(t('Start','Начало'),tr.offset,0,300,n=>{tr.offset=n;refreshRail()}),
+    range(t('Volume','Громкость'),tr.level,0,120,n=>{tr.level=n},'%'))
+}
+function rail(){
+  const list=draft.items
+  const length=Math.max(.1,totalDuration(draft)),hasVideo=list.some(x=>x.kind==='video')
+  let board=group('track-rail'),video=group('lane'),start=0
+  board.id='rail'
+  let ruler=group('ruler')
+  for(let i=0;i<=4;i++)ruler.append(node('span','',asTime(length*i/4)))
+  const estimate=list.some(x=>!x.asset && (!x.duration || x.model==='lyria' || x.model==='suno_song')&&!x.narration)
+  board.append(group('between',strong(t('Timeline','Дорожки')),node('span','tag mono',(estimate?'≈ ':'')+asTime(length))),ruler)
+  if(hasVideo)board.append(video)
+  let cropped=false
+  list.forEach((tr,i)=>{
+    const v=tr.kind==='video'
+    const x=v?start:(tr.offset||0)
+    const d=trackTime(tr)
+    if(v)start+=d
+    const width=Math.max(0,Math.min(d,length-x)/length*100)
+    if(x+d>length+.01)cropped=true
+    const title=(i+1)+'  '+(currentAsset(tr.asset)?.name||tr.title||kindName(trackKind(tr)))
+    let b=btn('',()=>focusTrack(i),null,'clip track',title)
+    b.dataset.kind=trackKind(tr);b.dataset.index=i
+    b.style.setProperty('--start',Math.min(98,x/length*100)+'%')
+    b.style.setProperty('--span',width+'%')
+    if(!v && currentAsset(tr.asset)){
+      const image=thumb(currentAsset(tr.asset),'wave')
+      b.append(image)
+    }
+    b.append(icon(trackKind(tr)),node('span','ellipsis',title))
+    if(v)video.append(b);else board.append(group('lane',b))
+  })
+  if(cropped)board.append(small(t('Audio after the last shot will be trimmed.','Звук после последней сцены обрежется при сборке.')))
+  return board
+}
+function refreshRail(){
+  if(page==='edit'&&el('rail'))el('rail').replaceWith(rail())
+}
+function focusTrack(i){
+  const box=el('track'+i)
+  if(!box)return
+  box.scrollIntoView({block:'nearest'})
+  box.querySelector('textarea,input,select,button')?.focus({preventScroll:true})
+  document.querySelectorAll('.clip').forEach(b=>b.classList.toggle('focus',+b.dataset.index===i))
+}
+function preserveEdit(){
+  backup=plans.edit?.items.length?{ratio:plans.edit.ratio,items:plans.edit.items.map(duplicate)}:null
+}
+function undo(text){
+  if(!backup)return
+  say(text,mini(t('Undo','Отменить'),()=>{
+    if(!backup)return
+    plans.edit=backup;backup=null;go('edit')
+  },'reset'))
+}
+function toEditor(track){
+  const project=plans.edit || (plans.edit=fresh('edit'))
+  if(project.items.length>=12){say(t('The project already contains 12 tracks.','В монтаже уже 12 дорожек.'));return}
+  if(!project.items.length&&page==='video')project.ratio=draft.ratio
+  project.items.push(duplicate(track));go('edit');focusTrack(project.items.length-1)
+}
+function chooseTrack(track,i=null){
+  if(i!=null){draft.items[i]=track;paint();focusTrack(i)}
+  else toEditor(track)
+}
+function trackCard(tr,i){
+  const kind=trackKind(tr),asset=currentAsset(tr.asset)
+  const block=group('card track')
+  block.id='track'+i;block.dataset.kind=kind
+  const move=delta=>{
+    const j=i+delta
+    if(j<0||j>=draft.items.length)return
+    ;[draft.items[i],draft.items[j]]=[draft.items[j],tr];paint();focusTrack(j)
+  }
+  let name=node('span','tag track-label',String(i+1).padStart(2,'0')+' · '+kindName(kind))
+  name.prepend(icon(kind))
+  let tools=group('actions',
+    i>0&&mini('',()=>move(-1),'up',t('Move up','Выше')),
+    i+1<draft.items.length&&mini('',()=>move(1),'down',t('Move down','Ниже')),
+    draft.items.length<12&&mini('',()=>{draft.items.splice(i+1,0,duplicate(tr));paint();focusTrack(i+1)},'copy',t('Duplicate track','Дублировать дорожку')),
+    mini('',()=>{preserveEdit();draft.items.splice(i,1);paint();undo(t('Track removed','Дорожка убрана'))},'remove',t('Remove track','Убрать дорожку')))
+  block.append(group('track-head',grow(name),tools))
+  const fields=group('track-set')
+  if(tr.asset)fields.append(fileRow(asset))
+  else {
+    if(kind!=='avatar')fields.append(modelSelect(tr))
+    fields.append(promptForm(tr,true))
+    if(!linked.includes(model[tr.model].route))fields.append(serviceInfo(model[tr.model].route))
+  }
+  fields.append(localLevel(tr))
+  block.append(fields)
+  return block
+}
+function importFile(type='edit'){pendingPick={type};action('pick')}
+function edit(){
+  const size=node('span','badge mono',draft.items.length+' / 12')
+  const intro=group('between',row(head(t('Project','Проект')),size),
+    draft.items.length&&btn(t('New project','Новый проект'),()=>{preserveEdit();plans.edit=fresh('edit');go('edit');undo(t('New project','Новый проект'))},'add','flat mini'))
+  const tools=group('track-tools')
+  for(const k of ['video','avatar','speech','music','effect']){
+    tools.append(btn(kindName(k),()=>chooseTrack(blank(k,k==='avatar'?'gwm_avatar':defaults[k])),k))
+  }
+  const add=btn(t('File…','Файл…'),()=>importFile(),'upload','tinted')
+  tools.prepend(add)
+  tools.append(btn(t('From library','Из библиотеки'),()=>{section='files';go('library')},'library'))
+  if(draft.items.length>=12)for(const b of tools.children)b.disabled=true
+  content.append(intro)
+  if(!draft.items.length){
+    const empty=group('card empty',icon('cut'),head(t('Build a timeline','Собери свой ролик')),
+      p(t('Import clips and audio for a local edit, or add generated tracks below.','Добавь видео и звук с компьютера для локального монтажа или создай дорожки с помощью ИИ.')),
+      group('actions',btn(t('Choose file','Выбрать файл'),()=>importFile(),'upload','primary'),btn(t('My files','Мои файлы'),()=>{section='files';go('library')},'library')))
+    content.append(empty)
+    tools.removeChild(add);tools.lastChild.remove()
+    content.append(stack(strong(t('Generate a track','Создать дорожку')),tools))
+  }else{
+    const project=card(rail(),tools)
+    if(draft.items.some(x=>x.kind==='video'))project.append(aspect())
+    content.append(project)
+    draft.items.forEach((tr,i)=>content.append(trackCard(tr,i)))
+    content.append(small(t('Video clips play in order. Mixed videos export at 720p. Original takes remain in the library.',
+      'Видеосцены идут по порядку. Монтаж экспортируется в 720p, исходники остаются в библиотеке.')))
+  }
+  content.append(row(btn(names().director,()=>go('director'),'star','flat')))
+  updateFooter()
+}
 function openJob(job,redo){
- // Never regenerate a pending or failed sibling when requesting a single retake.
- let items=[],target=-1
- job.plan.items.forEach((tr,i)=>{
- let id=job.steps[i]?.asset||tr.asset
- if(i===redo){target=items.length;items.push({...tr})}
- else if(id)items.push(tr.asset?{...tr}:asFile(tr.kind,id,tr))})
- if(items.length===0)return
- draft={ratio:job.plan.ratio,items};go('edit');if(target!==-1)focusTrack(target)}
+  // A retake never requeues unconfirmed or failed siblings.
+  const items=[];let target=-1
+  job.plan.items.forEach((tr,i)=>{
+    const asset=job.steps[i]?.asset||tr.asset
+    if(i===redo){target=items.length;items.push(copy(tr))}
+    else if(asset)items.push(tr.asset?copy(tr):asFile(tr.kind,asset,tr))
+  })
+  if(!items.length)return
+  preserveEdit()
+  plans.edit={ratio:job.plan.ratio,items};go('edit')
+  if(target!==-1)focusTrack(target)
+  undo(t('Opened in the editor','Открыто в монтаже'))
+}
+const phase=s=>({
+  ready:t('Ready','Готово'),waiting:t('Waiting','В очереди'),queued:t('Queued','В очереди'),
+  generating:t('Generating','Создаю'),sending:t('Submitting','Запрос в сервис'),pending:t('At provider','У сервиса'),
+  downloading:t('Saving','Сохранение'),review:t('Check result','Нужна проверка'),failed:t('Failed','Ошибка'),
+  stopped:t('Stopped','Остановлено'),library:t('Provider library','Библиотека сервиса'),editing:t('Mixing','Монтаж')
+})[s]||s
 function jobCard(job){
- let c=group('card')
- let title=new Date(job.created*1000).toLocaleString(lang==='ru'?'ru-UA':'en-GB',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})
- c.append(row(grow(strong(title+' · '+job.plan.ratio)),node('span',job.status==='ready'?'pill':'orange',phase(job.status))))
- if(job.output)c.append(availableAction({id:job.output}))
- if(job.error)c.append(node('p','orange',job.error))
- if(job.status!=='ready'&&!active)c.append(p(t('Check provider history before another paid take. Checking status never starts a generation.','Проверь историю сервиса перед новым платным дублем. Проверка статуса ничего не перезапускает.')))
- job.steps.forEach((step,i)=>{
- let tr=job.plan.items[i],details=tr.asset?currentAsset(tr.asset)?.name:model[tr.model]?.label
- let r=row(grow(strong((i+1)+' · '+kindName(tr.kind)+' · '+(details||'')),small(phase(step.status)+(step.remote?' · '+step.remote:''))))
- if(step.asset)r.append(mini('',()=>post('play',{id:step.asset}),'play',t('Preview track','Просмотр дорожки')))
- if(!tr.asset)r.append(mini(t('New take','Новый дубль'),()=>openJob(job,i)))
- if(step.library)r.append(mini('Suno',()=>post('site',{route:'suno',link:step.library})))
- c.append(r)})
- let controls=row()
- if(job.steps.some(step=>step.asset))controls.append(mini(t('Edit with saved clips','Монтаж из готовых'),()=>openJob(job,null),'edit'))
- if(!active&&job.status!=='ready'&&(job.steps.some(s=>s.remote&&!s.asset)||job.steps.every(s=>s.asset)))
- controls.append(mini(t('Check & finish','Проверить и собрать'),()=>action('recover',{id:job.id})))
- c.append(controls)
- return c}
+  const when=new Date(job.created*1000).toLocaleString(lang==='ru'?'ru-UA':'en-GB',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})
+  const first=job.plan.items[0]
+  const result=currentAsset(job.output)
+  const name=job.plan.items.length===1?(first.title||kindName(trackKind(first))):names().edit
+  const details=group('job card')
+  const controls=group('actions')
+  details.append(group('between',grow(strong(name),small(when)),node('span','badge '+(job.status==='ready'?'ok':'warn'),phase(job.status))))
+  if(result)details.append(fileRow(result))
+  else if(job.output)details.append(fileActions({id:job.output}))
+  if(job.error)details.append(node('p','warn',job.error))
+  if(job.status!=='ready'&&!active)details.append(p(t('Check the provider library before another paid take. Checking status never starts a generation.',
+    'Перед новым платным дублем проверь библиотеку сервиса. Проверка статуса ничего не перезапускает.')))
+  let parts=node('details'),items=group('details')
+  parts.append(node('summary','',t('Tracks','Дорожки')+' · '+job.steps.length),items)
+  parts.open=job.status!=='ready'||job.steps.length===1
+  job.steps.forEach((step,i)=>{
+    const tr=job.plan.items[i]
+    const label=tr.asset?currentAsset(tr.asset)?.name:model[tr.model]?.label
+    const line=group('item',icon(trackKind(tr)),grow(strong(label||kindName(tr.kind)),small(phase(step.status))))
+    if(step.asset)line.append(mini('',()=>post('play',{id:step.asset}),'play',t('Preview track','Открыть дорожку')))
+    if(!tr.asset)line.append(mini(t('Retake','Новый дубль'),()=>openJob(job,i),'refresh'))
+    if(step.library)line.append(mini('Suno',()=>post('site',{route:'suno',link:step.library}),'arrow'))
+    items.append(line)
+  })
+  details.append(parts)
+  if(job.steps.some(step=>step.asset))controls.append(mini(t('Edit saved clips','Монтаж из готовых'),()=>openJob(job,null),'edit'))
+  if(!active&&job.status!=='ready'&&(job.steps.some(s=>s.remote&&!s.asset&&s.status!=='failed')||job.steps.every(s=>s.asset)))
+    controls.append(mini(t('Check & finish','Проверить и собрать'),()=>action('recover',{id:job.id}),'refresh'))
+  if(controls.childElementCount)details.append(controls)
+  return details
+}
+function assetCard(a){
+  const buttons=group('actions')
+  if(a.kind==='image'){
+    buttons.append(mini(t('Start frame','В видео'),()=>{
+      if(!plans.video)plans.video=fresh('video')
+      let tr=plans.video.items[0]
+      if(!model[tr.model].reference)changeModel(tr,'omni')
+      tr.reference=a.id;go('video')
+    },'picture'))
+  }else{
+    const kinds=a.kind==='audio'?['music','speech','effect']:['video']
+    buttons.append(small(t('Add to edit','В монтаж')))
+    for(let k of kinds)buttons.append(mini(kindName(k),()=>toEditor(asFile(k,a.id)),'add'))
+  }
+  return group('card stack',fileRow(a),buttons)
+}
 function library(){
- content.append(row(grow(head(t('Takes & exports','Дубли и монтаж'))),mini(t('Refresh','Обновить'),()=>action('reload'))))
- for(let job of db.jobs)content.append(jobCard(job))
- if(!db.jobs.length&&!db.assets.length)content.append(group('card visual',strong(t('Start with a scene','Начни со сцены')),p(t('Each conversation has its own studio. Saved files and prior takes appear here.','У каждого чата своя студия. Здесь появятся файлы и предыдущие дубли.')),row(btn(t('New project','Создать проект'),()=>go('edit'),'add'))))
- if(db.assets.length)content.append(head(t('In this chat','Файлы чата')))
- for(let a of db.assets){
- let c=group('card',row(grow(strong(a.name),small(size(a))),availableAction(a)))
- if(a.kind!=='image')c.append(row(...(a.kind==='audio'?['music','speech','effect']:['video']).map(k=>mini(kindName(k),()=>chooseTrack(asFile(k,a.id)),'add'))))
- else c.append(small(t('Available as a video reference.','Доступно как исходный кадр для видео.')))
- content.append(c)}}
-function progressText(){return phase(live?.status||'generating')+(Number.isFinite(live?.percent)?' · '+live.percent+'%':'')}
+  const pick=btn(t('Import','Импорт'),()=>importFile('library'),'upload','tinted mini')
+  const tab=segments([['recent',t('Takes','Дубли')],['files',t('Files','Файлы')]],section,key=>{section=key;paint()})
+  content.append(group('between',tab,group('actions',pick,mini('',()=>action('reload'),'refresh',t('Refresh','Обновить')))))
+  if(!db.jobs.length&&db.assets.length&&section==='recent'){
+    content.append(group('card empty',icon('library'),head(t('No takes yet','Дублей пока нет')),
+      btn(t('View imported files','Импортированные файлы'),()=>{section='files';paint()},'library')))
+  }else if(section==='recent'&&db.jobs.length){
+    db.jobs.forEach(job=>content.append(jobCard(job)))
+  }else if(db.assets.length){
+    db.assets.forEach(a=>content.append(assetCard(a)))
+  }else{
+    content.append(group('card empty',icon('library'),head(t('No files yet','Пока пусто')),
+      p(t('Generated takes, imports and exports from this chat will appear here.','Здесь появятся готовые дубли, импортированные файлы и результаты монтажа этого чата.')),
+      btn(t('Choose file','Выбрать файл'),()=>importFile('library'),'upload','primary')))
+  }
+}
+function accounts(){
+  const info=group('info')
+  const details={
+    google:t('Gemini Omni for video with references, Lyria for music.','Gemini Omni для видео с опорным кадром, Lyria для музыки.'),
+    eleven:t('Speech, sound effects, music and video.','Озвучка, звуковые эффекты, музыка и видео.'),
+    runway:t('Talking avatars, Seedance and Gen-4.5. Developer credits.','Говорящие аватары, Seedance и Gen-4.5. Баланс разработчика.'),
+    runway_mcp:t('Video with account credits. Available models depend on the account.','Видео за кредиты аккаунта. Модели зависят от тарифа.'),
+    suno:t('Vocal or instrumental tracks in your Suno library.','Песни с вокалом и инструментальная музыка. Результаты также появятся в Suno.')
+  }
+  const badges={google:'G',eleven:'Ⅱ',runway:'R',runway_mcp:'R',suno:'S'}
+  const keys=Object.keys(details)
+  if(serviceFocus&&keys.includes(serviceFocus))keys.unshift(...keys.splice(keys.indexOf(serviceFocus),1))
+  content.append(group('between',head(t('Connections','Подключения')),small(t('Keys stay in the desktop app.','Ключи хранятся в приложении.'))))
+  for(const route of keys){
+    const label=db.routes[route],has=linked.includes(route),oauth=['suno','runway_mcp'].includes(route)
+    const controls=group('links',btn(oauth?(has?t('Sign in again','Войти снова'):t('Sign in','Войти')):(has?t('Replace key','Заменить ключ'):t('Add key','Добавить ключ')),()=>action('connect',{route}),oauth?'link':'add','tinted mini'))
+    if(has&&oauth)controls.append(mini(t('Check','Проверить'),()=>action('check',{route})))
+    if(has)controls.append(mini(t('Disconnect','Отключить'),()=>action('disconnect',{route})))
+    controls.append(btn(t('Website','Сайт'),()=>post('site',{route}),'arrow','flat mini'))
+    const item=group('card service',group('head',node('div','monogram',badges[route]),
+      node('span','',label),has&&node('div','tag ok',t('Saved','Сохранено'))),p(details[route]),controls)
+    item.id='route-'+route
+    info.append(item)
+  }
+  content.append(info)
+  const cells=group('controls')
+  for(let kind of kinds){
+    let options=db.models.filter(m=>m.kind===kind&&!m.avatars).map(m=>[m.id,m.label])
+    cells.append(field(kindName(kind),choose(options,defaults[kind],key=>{defaults[kind]=key;dirtyDefaults=true})))
+  }
+  content.append(card(head(t('Default models','Модели по умолчанию')),cells,
+    group('between',grow(small(t('Used for new tracks and AI drafts.','Для новых дорожек и сценариев с ИИ.'))),
+      btn(t('Save choices','Сохранить выбор'),()=>{dirtyDefaults=false;action('defaults',{defaults})},'save','primary'))))
+}
+
+
+function readyTrack(tr){
+  if(tr.asset)return true
+  if(Object.hasOwn(tr,'narration')&&!tr.narration)return false
+  if(!tr.narration&&!tr.prompt?.trim())return false
+  if(Object.hasOwn(tr,'lyrics')&&!tr.lyrics.trim())return false
+  if(tr.kind==='speech'&&!/^[a-z0-9_-]{6,80}$/i.test(tr.voice||''))return false
+  if(trackKind(tr)==='avatar'){
+    const m=model[tr.model],custom=id=>/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id||'')
+    if(!m.avatars.includes(tr.avatar)&&!custom(tr.avatar))return false
+    if(Object.hasOwn(tr,'voice')&&!m.voices.includes(tr.voice)&&!custom(tr.voice))return false
+  }
+  return true
+}
+function updateFooter(){
+  if(!modes.includes(page)){footer.replaceChildren();return}
+  const tracks=draft.items,editing=page==='edit'
+  let dollars=0,credits=0,pay=0
+  const missing=new Set()
+  for(const tr of tracks){
+    if(tr.asset)continue
+    const m=model[tr.model]
+    if(!m)continue
+    if(!linked.includes(m.route))missing.add(m.route)
+    pay++
+    if(m.id==='omni')dollars+=tr.duration*(tr.resolution==='1080p'?8688:5792)*.000012
+    else if(m.id==='lyria')dollars+=.1
+    else if(m.id==='seedance')dollars+=tr.duration*.30
+    else if(m.id==='gen45')dollars+=tr.duration*.12
+    else credits++
+  }
+  let label=[dollars?'≈ $'+dollars.toFixed(2):'',credits?t('Provider credits','Кредиты сервиса'):''].filter(Boolean).join(' + ')||t('On device','Локально')
+  let note=pay?t('Review before spending.','Перед списанием — проверка заказа.'):t('No files are uploaded.','Файлы останутся на устройстве.')
+  let ready=tracks.length>0&&tracks.every(readyTrack)
+  if(page==='avatar')note=t('The service sets duration and cost.','Длительность и стоимость определит Runway.')
+  const controls=group('actions')
+  if(!editing){
+    const add=btn(t('To editor','В монтаж'),()=>toEditor(tracks[0]),'add','flat')
+    add.disabled=busy||!ready
+    controls.append(add)
+  }
+  const captions={
+    avatar:t('Create video','Создать ролик'),video:t('Create video','Создать видео'),
+    speech:t('Generate speech','Озвучить'),effect:t('Create sound','Создать звук'),
+    music:tracks[0]?.instrumental?t('Create track','Создать трек'):t('Create song','Создать песню'),
+    edit:pay?t('Review & create','Проверить и создать'):t('Export mix','Собрать файл')
+  }
+  let button
+  if(missing.size){
+    const route=missing.values().next().value
+    button=btn(t('Connect','Подключить')+' '+db.routes[route].replace(' API','').replace(' · MCP',''),()=>showService(route),'link','primary large')
+    button.dataset.connect=route
+    button.disabled=busy
+    note=t('Connect the service. Your draft stays here.','Черновик сохранится при подключении.')
+  }else{
+    button=btn(captions[page],()=>action('review',{plan:editing?{...draft,mix:true}:draft}),pay?'star':'cut','primary large')
+    button.dataset.action='generate'
+    button.disabled=active||busy||!ready
+  }
+  if(editing&&!tracks.length){footer.replaceChildren();return}
+  controls.append(button)
+  footer.replaceChildren(group('foot-inner',group('foot-meta',node('strong','',label),small(note)),controls))
+}
+function header(){
+  const root=btn(names().home,()=>go('home'),'home','brand',t('Studio home','На главную студии'))
+  const line=group('titlebar',root)
+  if(page!=='home'){
+    const crumb=group('crumb',icon('next'),node('span','ellipsis',names()[page]))
+    line.append(crumb)
+  }
+  line.append(grow())
+  if(owner){
+    const name=group('identity',icon('chat'),node('span','ellipsis',owner))
+    name.title=t('Files of this chat · ','Файлы чата · ')+owner
+    line.append(name)
+  }
+  for(const key of ['library','accounts']){
+    let b=btn(names()[key],()=>{
+      if(page===key)go(previous)
+      else if(key==='accounts')showService()
+      else{section='recent';go('library')}
+    },key,'navlink '+(page===key?'selected':'flat'),names()[key])
+    b.dataset.nav=key
+    line.append(b)
+  }
+  nav.replaceChildren(line)
+}
+function progressText(){
+  return phase(live?.status||'generating')+(Number.isFinite(live?.percent)?' · '+live.percent+'%':'')
+}
+function progress(){
+  if(!active){jobBar.replaceChildren();return}
+  if(!el('jobPhase')){
+    let phaseLabel=strong('');phaseLabel.id='jobPhase'
+    const bar=group('progress',node('i'))
+    jobBar.append(row(grow(phaseLabel),bar,mini(t('Stop','Стоп'),()=>post('stop'),'stop')))
+  }
+  el('jobPhase').textContent=progressText()
+  const fill=jobBar.querySelector('i'),number=live?.percent
+  fill.classList.toggle('running',!Number.isFinite(number))
+  fill.style.width=Number.isFinite(number)?Math.min(100,Math.max(0,number))+'%':''
+}
 function paint(){
- if(!db)return
- let y=main.scrollTop
- nav.replaceChildren();content.replaceChildren();footer.replaceChildren()
- for(let [id,label,ic] of [['edit',t('Project','Проект'),'edit'],['director',t('Ask AI','С ИИ'),'star'],['library',t('Library','Файлы'),'library'],['accounts',t('Services','Сервисы'),'links']]){
- let b=btn(label,()=>go(id),ic,id===page?'selected':'flat');b.disabled=busy;nav.append(b)}
- if(active){
-  let label=strong(progressText());label.id='jobPhase'
-  content.append(group('card visual',row(grow(label),mini(t('Stop','Стоп'),()=>post('stop'))),group('progress',node('i')),small(t('You can close Studio and keep working.','Можно закрыть студию и продолжать работу.'))))
- }
- if(page==='accounts')accounts();else if(page==='library')library();else if(page==='director')director();else edit()
- if(busy)for(let e of [...content.querySelectorAll('button,input,select,textarea'),...footer.querySelectorAll('button')])e.disabled=true
- main.scrollTop=y;remember()}
+  if(!db)return
+  const y=main.scrollTop
+  pictures.disconnect();wantPreview.clear()
+  header();progress();content.replaceChildren();footer.replaceChildren()
+  content.dataset.page=page
+  if(['accounts','library','director'].includes(page)&&modes.includes(previous)){
+    const back=btn(t('Back to ','Вернуться · ')+names()[previous],()=>go(previous),'back','mini flat')
+    content.append(row(back))
+  }
+  if(page==='home')home()
+  else if(page==='accounts')accounts()
+  else if(page==='library')library()
+  else if(page==='director')director()
+  else if(page==='edit')edit()
+  else studioTool()
+  if(busy)for(const e of [...nav.querySelectorAll('button'),...content.querySelectorAll('button,input,select,textarea'),...footer.querySelectorAll('button')])e.disabled=true
+  main.scrollTop=y;remember()
+}
+function appearance(e){
+  if(e.lang)lang=e.lang
+  const root=document.documentElement
+  root.lang=lang;root.classList.toggle('light',e.light===true)
+  if(Number.isFinite(e.hue)&&e.hue>=0){
+    root.style.setProperty('--accent','hsl('+e.hue+' 70% '+(e.light?'32':'73')+'%)')
+    root.style.setProperty('--ink',e.light?'#fff':'#0d1521')
+  }else{root.style.removeProperty('--accent');root.style.removeProperty('--ink')}
+}
+function importAsset(a,request){
+  if(request?.type==='library'){page='library';section='files';return}
+  if(request?.type==='image'||request?.type==='audio'){
+    const tr=request.track
+    if(request.type==='image'&&a.kind==='image'&&model[tr.model]?.reference)tr.reference=a.id
+    else if(request.type==='audio'&&a.kind==='audio'&&['wav','mp3','m4a'].includes(a.ext)&&a.size<=3932142&&a.duration<=180)tr.narration=a.id
+    else say(t('File saved to the library. Choose a compatible input.','Файл добавлен в библиотеку. Для этой задачи нужен другой формат или меньший размер.'))
+    return
+  }
+  if(a.kind==='image'){
+    const track=blank('video','omni');track.reference=a.id;toEditor(track)
+  }else toEditor(asFile(a.kind==='video'?'video':'music',a.id))
+}
+function restore(book){
+  if(book?.version!==1||!book.plans)return
+  for(let k of modes){
+    const plan=book.plans[k]
+    if(!plan||!Array.isArray(plan.items)||plan.items.length>12||
+       !plan.items.every(tr=>tr && (tr.asset||model[tr.model]))||
+       (k!=='edit'&&(plan.items.length!==1||trackKind(plan.items[0])!==k)))continue
+    plans[k]=plan
+    plan.items.forEach((tr,i)=>{
+      const alt=book.alternatives?.[k]?.[i]
+      if(alt&&typeof alt==='object')alternate.set(tr,alt)
+    })
+  }
+  idea=book.idea||''
+  previous=modes.includes(book.previous)?book.previous:'home'
+  if(book.section==='files')section='files'
+}
+// Changes from a sibling tab must not cancel a review, replace this draft or steal focus.
+function shared(event){
+  if(!loaded)return
+  if(event.linked){
+    linked=event.linked
+    if(event.route==='eleven')voices=[]
+  }
+  if(event.asset)db.assets=[event.asset,...db.assets.filter(a=>a.id!==event.asset.id)].slice(0,120)
+  if(event.defaults&&!dirtyDefaults)defaults={...event.defaults}
+  if(busy||page==='home'||page==='director')return
+  const field=document.activeElement,selector='textarea,input[type=text]'
+  const index=Array.from(content.querySelectorAll(selector)).indexOf(field)
+  const caret=index>=0?[field.selectionStart,field.selectionEnd,field.scrollTop]:null
+  paint()
+  if(caret){
+    const target=content.querySelectorAll(selector)[index]
+    if(target&&target.value===field.value){
+      target.focus({preventScroll:true});target.setSelectionRange(caret[0],caret[1]);target.scrollTop=caret[2]
+    }
+  }
+}
 window.studioEvent=function(event){
- let data=event.value||{}
- if(event.type==='live'){
-  live=data.job||{status:'editing',percent:data.progress}
-  if(active&&el('jobPhase')){el('jobPhase').textContent=progressText();return}
-  active=true;busy=false;paint();return
- }
- busy=false
- if(event.type==='error'){banner.textContent=event.message;pendingRef=null;paint();return}
- if(event.type==='cancel'){pendingRef=null;paint();return}
- if(event.type==='voices'){voices=data.voices;paint();return}
- if(event.type!=='state')return
- lang=event.lang||'en';document.documentElement.lang=lang;document.documentElement.classList.toggle('light',event.light===true)
- active=!!event.active;linked=event.linked||[];db=data;model=Object.fromEntries(data.models.map(m=>[m.id,m]));defaults={...data.defaults}
- if(!loaded){page=event.page||'edit';draft=data.draft||{ratio:'16:9',items:[blank()]};loaded=true}
- if(event.done){active=false;live=null;page='library'}
- if(event.message)banner.textContent=event.message;else banner.textContent=''
- let a=event.imported
- if(a){let ref=pendingRef;pendingRef=null
-  if(a.kind==='image'){let tr=draft.items[ref??0]
-   if(!tr||!model[tr.model]?.reference){tr=blank('video','omni');chooseTrack(tr)}
-   tr.reference=a.id;page='edit'}
-  else chooseTrack(asFile(a.kind==='video'?'video':'music',a.id))}
- paint()}
-</script></body></html>
+  if(event.type==='shared'){shared(event);return}
+  const data=event.value||{}
+  if(event.type==='previews'){
+    for(const id of event.ids||previewRequests){
+      previews.set(id,data[id]||{})
+      for(const box of document.querySelectorAll('[data-preview]'))if(box.dataset.preview===id)drawPreview(box)
+    }
+    previewRequests=[];previewBusy=false;nextPreview();return
+  }
+  if(event.type==='appearance'){
+    const old=lang;appearance(event)
+    if(lang!==old)paint()
+    return
+  }
+  if(event.type==='live'){
+    live=data.job||{status:'editing',percent:data.progress}
+    active=true
+    if(busy && reviewing){busy=false;paint()}
+    else {progress();updateFooter()}
+    return
+  }
+  busy=false
+  if(event.type==='error'||event.type==='cancel'){
+    if(typeof event.active==='boolean')active=event.active
+    reviewing=null;pendingPick=null;say(event.message||'');paint();return
+  }
+  if(event.type==='briefed'){paint();say(t('Brief placed in chat','Задание добавлено в чат'));return}
+  if(event.type==='voices'){voices=data.voices||[];paint();if(!voices.length)say(t('No voices found','Список голосов пуст'));return}
+  if(event.type!=='state')return
+  appearance(event)
+  active=!!event.active;linked=event.linked||[];owner=event.chat||'';db=data
+  model=Object.fromEntries(data.models.map(m=>[m.id,m]))
+  if(!dirtyDefaults)defaults={...data.defaults}
+  if(!loaded){
+    restore(event.book)
+    if(!event.book&&data.draft&&!event.storyboard)plans.edit=data.draft
+    const original=event.page||'home'
+    activate(original==='home'&&hasWork(event.book?.page)?event.book.page:original)
+    loaded=true
+  }
+  if(event.open)activate(event.open)
+  if(event.storyboard&&data.draft){
+    preserveEdit();plans.edit=data.draft;activate('edit')
+  }
+  say(event.message||'')
+  if(event.storyboard&&backup)undo(t('Storyboard opened','Сценарий открыт'))
+  if(event.done){
+    active=false;live=null
+    if(reviewing && page===reviewing.page && JSON.stringify(draft)===reviewing.snapshot){
+      page='library';section='recent';main.scrollTop=0
+    }else if(page!=='library'&&!event.message){
+      say(t('Studio update','Студия завершила работу'),mini(t('See result','К результату'),()=>{section='recent';go('library')},'library'))
+    }
+    reviewing=null
+  }
+  if(event.imported){let pick=pendingPick;pendingPick=null;importAsset(event.imported,pick)}
+  paint()
+}
+</script>
+</body>
+</html>

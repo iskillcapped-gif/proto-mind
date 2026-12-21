@@ -67,6 +67,7 @@ class VoicePanel(QDialog):
         self.lang = selected_language(self.store)
         self.pack = PACKS[self.lang]
         self.local = self.store.get("voice.mode", "local") != "live"
+        self.replies_muted = not self.local and bool(getattr(host, "quiet_next_live", False))
         self.command_model = selected_command_model(self.store) if not self.local else None
         self.setWindowTitle(t("Proto-Mind voice", "Голос Proto-Mind"))
         self.setAttribute(Qt.WA_TranslucentBackground)
@@ -89,7 +90,9 @@ class VoicePanel(QDialog):
             if self.local
             else live_name(self.store.get("voice.live", "marin"))
         )
-        title.addWidget(Elide(name, size=13, color=SOFT), 1)
+        self.speaker_name = name
+        self.speaker_label = Elide(name, size=13, color=SOFT)
+        title.addWidget(self.speaker_label, 1)
         items.addLayout(title)
         chat = self.store.chat(key)
         target = chat.title or t("New chat", "Новый чат")
@@ -102,6 +105,10 @@ class VoicePanel(QDialog):
         self.timer.timeout.connect(self.tick)
         self.clock = text("00:00", 13, TEXT, True)
         bar.addWidget(self.clock)
+        if hasattr(host, "duck"):
+            self.walk_button = round_control("duck", t("Let Duck roam", "Отпустить Уточку гулять"),
+                                             lambda: host.duck.set_walking(not host.duck.walking), 32)
+            bar.addWidget(self.walk_button)
         bar.addWidget(round_control("settings", t("Voice settings", "Настройки голоса"), self.settings, 32))
         self.shrink = round_control("shrink", t("Fold into the cube", "Свернуть в куб"), self.collapse, 32)
         bar.addWidget(self.shrink)
@@ -153,7 +160,7 @@ class VoicePanel(QDialog):
         actions.addWidget(self.send)
         actions.addStretch()
         self.main.addWidget(self.tools)
-        self.controls = box(row=True, gap=23)
+        self.controls = box(row=True, gap=23 if self.local else 16)
         self.mic = round_control("mic", t("Mute microphone", "Выключить микрофон"), self.mute)
         self.end = round_control("hangup", t("End conversation", "Завершить разговор"), self.close, 60, True)
         self.log = round_control(
@@ -166,8 +173,14 @@ class VoicePanel(QDialog):
             self.eye.setEnabled(False)
             self.controls.addWidget(self.eye)
             self.screen_card.changed.connect(self.sharing_changed)
-        for b in (self.mic, self.end, self.log):
-            self.controls.addWidget(b)
+        self.controls.addWidget(self.mic)
+        self.controls.addWidget(self.end)
+        self.reply_button = None
+        if not self.local:
+            self.reply_button = round_control("replySpeaker", self.reply_action(), self.toggle_replies)
+            self.controls.addWidget(self.reply_button)
+            self.refresh_reply_button()
+        self.controls.addWidget(self.log)
         self.controls.addStretch()
         self.main.addLayout(self.controls)
         self.footer = text(
@@ -195,6 +208,7 @@ class VoicePanel(QDialog):
                 self.channel.draft.connect(self.draft)
             else:
                 self.channel = Live(self.host, self.key, self)
+                self.channel.set_replies_muted(self.replies_muted)
                 if self.screen_card:
                     self.channel.video.connect(self.screen_card.feedback)
                 self.channel.ended.connect(lambda: self.show_phase("ended"))
@@ -223,6 +237,12 @@ class VoicePanel(QDialog):
         p.end()
 
     def sync_character(self):
+        walking = self.host.duck.walking
+        self.walk_button.setVisible(self.host.duck.visitor is None)
+        walk_hint = t("End Duck’s walk", "Завершить прогулку") if walking else t("Let Duck roam", "Отпустить Уточку гулять")
+        self.walk_button.setToolTip(walk_hint)
+        self.walk_button.setAccessibleName(walk_hint)
+        self.walk_button.setIcon(icon("duck", GOLD if walking else TEXT, 16))
         # Retain the voice meter even when the visible performer is Duck.
         show = self.host.duck.on_desktop and not self.host.cube.enabled_mode
         if show and self.duck_picture is None:
@@ -266,6 +286,8 @@ class VoicePanel(QDialog):
         self.title.setText(titles.get(phase, ""))
         self.mic.setEnabled(phase not in ("connecting", "ended", "error"))
         self.shrink.setEnabled(phase not in ("ended", "error"))
+        if self.reply_button is not None:
+            self.reply_button.setEnabled(phase not in ("ended", "error"))
         if self.screen_card:
             self.eye.setEnabled(self.screen_card.allowed())
         self.render()
@@ -341,8 +363,9 @@ class VoicePanel(QDialog):
         elif self.local:
             value = t("Starting offline recognition…", "Включаю распознавание…")
         else:
-            value = self.latest or t(
-                "Talk naturally. You can interrupt.", "Говорите как обычно. Можно перебивать."
+            value = self.latest or (
+                t("Speak as usual. Replies stay in the transcript.", "Говорите как обычно. Ответы видны в расшифровке.")
+                if self.replies_muted else t("Talk naturally. You can interrupt.", "Говорите как обычно. Можно перебивать.")
             )
         card = self.screen_card
         if card and self.phase not in ("error", "ended"):
@@ -362,7 +385,7 @@ class VoicePanel(QDialog):
         self.detail.setText(
             short
             if len(short) <= maximum
-            else ("…" + short[-maximum:] if self.pending else short[:maximum] + "…")
+            else ("…" + short[-maximum:] if self.pending or self.replies_muted else short[:maximum] + "…")
         )
 
     def failure(self, value):
@@ -370,6 +393,35 @@ class VoicePanel(QDialog):
             self.channel.close()
         self.message = str(value)
         self.show_phase("error")
+
+    def reply_action(self):
+        return (
+            t("Unmute replies", "Включить звук ответов")
+            if self.replies_muted else t("Mute replies", "Выключить звук ответов")
+        )
+
+    def refresh_reply_button(self):
+        if self.reply_button is None:
+            return
+        hint = self.reply_action()
+        self.reply_button.setIcon(icon("replySilent" if self.replies_muted else "replySpeaker",
+                                       GOLD if self.replies_muted else TEXT, 22))
+        self.reply_button.setAccessibleName(hint)
+        self.reply_button.setToolTip(hint)
+        self.speaker_label.setText(t("Replies muted", "Без звука") if self.replies_muted else self.speaker_name)
+
+    def toggle_replies(self):
+        if self.local or self.closed or self.phase in ("error", "ended"):
+            return
+        quiet = not self.replies_muted
+        if self.channel and not self.channel.set_replies_muted(quiet):
+            self.host.toast(t("Could not enable the speaker. The call is still muted.",
+                              "Не удалось включить динамик. Ответы остаются без звука."), self)
+            return
+        self.replies_muted = quiet
+        self.refresh_reply_button()
+        self.render()
+        self.host.cube.sync_controls()
 
     def mute(self):
         if not self.channel:
@@ -480,10 +532,31 @@ class VoicePanel(QDialog):
 
 class Voices:
     def install_voice(self):
+        self.quiet_next_live = False
         self.dictation = None
         self.reader = None
         self.voice_samples = {}
         self.sample_owner = None
+
+    def set_quiet_next_live(self, value):
+        if self.voice_active():
+            return
+        self.quiet_next_live = bool(value)
+        self.sidebar.voice_indicator(self.quiet_next_live)
+        self.cube.sync_controls()
+
+    def reply_sound_action(self, menu):
+        from windows.design import action
+
+        if self.voice_active():
+            call = self.voice
+            if not call.local:
+                action(menu, "replySpeaker" if call.replies_muted else "replySilent",
+                       call.reply_action(), call.toggle_replies)
+        elif self.store.get("voice.mode", "local") == "live":
+            action(menu, "replySilent", t("Mute replies for the next call", "Следующий звонок без звука"),
+                   lambda: self.set_quiet_next_live(not self.quiet_next_live),
+                   checked=self.quiet_next_live)
 
     def stop_samples(self):
         owner, self.sample_owner = self.sample_owner, None
@@ -523,6 +596,9 @@ class Voices:
                 self.cube.hold()
                 return
         self.voice = VoicePanel(self, key)
+        if live and self.quiet_next_live:
+            self.quiet_next_live = False
+            self.sidebar.voice_indicator(False)
         self.voice.show()
         self.voice.raise_()
         QTimer.singleShot(0, self.voice, self.voice.begin)

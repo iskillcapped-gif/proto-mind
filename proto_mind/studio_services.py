@@ -12,7 +12,15 @@ import threading
 from contextlib import contextmanager
 from urllib.parse import quote
 
-from proto_mind.studio_catalog import MODELS
+from proto_mind.studio_catalog import (
+    AVATAR_AUDIO,
+    AVATAR_MODEL,
+    AVATAR_VOICES,
+    AVATARS,
+    MAX_AVATAR_WIRE,
+    MODELS,
+    music_prompt,
+)
 from proto_mind.studio_login import OAUTH, access
 
 MAX_AUDIO = 48 * 1024 * 1024
@@ -213,7 +221,43 @@ def create(item, ratio, credential, reference=None, *, stop=None):
     model = MODELS[item["model"]]
     route, kind, name = model["route"], model["kind"], model["model"]
     key = access(route, credential)
-    prompt, seconds = item["prompt"], item["duration"]
+    if item["model"] == AVATAR_MODEL:
+        avatar = item["avatar"]
+        face = (
+            {"type": "runway-preset", "presetId": avatar}
+            if avatar in AVATARS
+            else {"type": "custom", "avatarId": avatar}
+        )
+        if "narration" in item:
+            if not reference or reference[0] not in AVATAR_AUDIO.values():
+                raise Refused("Choose a local MP3, WAV or M4A.")
+            uri = (
+                f"data:{reference[0]};base64," + base64.b64encode(reference[1]).decode()
+            )
+            if len(uri) > MAX_AVATAR_WIRE:
+                raise Refused("Choose a shorter recording.")
+            speech = {"type": "audio", "audio": uri}
+        else:
+            if reference is not None:
+                raise Refused("Unexpected media for a text avatar.")
+            speech = {"type": "text", "text": item["prompt"]}
+            if voice := item.get("voice"):
+                speech["voice"] = (
+                    {"type": "preset", "presetId": voice}
+                    if voice in AVATAR_VOICES
+                    else {"type": "custom", "id": voice}
+                )
+        return _runway(
+            _request(
+                route,
+                key,
+                "/v1/avatar_videos",
+                {"model": name, "avatar": face, "speech": speech},
+                stop=stop,
+            )
+        )
+    prompt = music_prompt(item) if kind == "music" else item["prompt"]
+    seconds = item["duration"]
     if bool(reference) != bool(item.get("reference")) or (
         reference and not model["reference"]
     ):

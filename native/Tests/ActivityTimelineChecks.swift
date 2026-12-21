@@ -56,6 +56,10 @@ extension NativeChecks {
         let plan: JSONValue = .object(["kind": .string("plan"), "steps": .array([
             .object(["step": .string("Done"), "status": .string("completed")]),
             .object(["step": .string("Check the toolbar"), "status": .string("inProgress")])])])
+        let pause: JSONValue = .object(["id":.string("pause:one"), "kind":.string("pause"),
+                                        "status":.string("inProgress"), "duration_ms":.number(18_000)])
+        try check(WorkTimelinePresentation.latestStatus(log([pause]), items: [])?.contains("18") == true,
+                  "An interruptible Codex pause displays the requested duration")
         try check(WorkTimelinePresentation.latestStatus(log([plan]), items: []) == "Check the toolbar",
                   "Show the active public plan step when available")
         let tasks: [JSONValue] = [

@@ -98,9 +98,11 @@ def instruction_contract_hash(mode: str, developer_instructions: str) -> str:
     return hashlib.sha256(material).hexdigest()
 
 
-def home_instructions(mode: str) -> str:
+def home_instructions(mode: str, control: bool | str = True) -> str:
     from proto_mind.native_agent import AGENT_INSTRUCTIONS
-    from proto_mind.native_workspace_tools import GUIDANCE, HOME_ONLY, HOME_GUIDANCE
+    from proto_mind.native_workspace_tools import GUIDANCE, HOME_ONLY, HOME_GUIDANCE, PAIRED_GUIDANCE, PAIRED_MESSENGERS
+    if mode == "full_access" and control == PAIRED_MESSENGERS:
+        return AGENT_INSTRUCTIONS + GUIDANCE + PAIRED_GUIDANCE
     if mode == "full_access":
         return AGENT_INSTRUCTIONS + GUIDANCE + HOME_GUIDANCE
     if mode != "chat":
@@ -108,14 +110,14 @@ def home_instructions(mode: str) -> str:
     return HOME_ONLY
 
 
-def current_instruction_contracts(*, workspace_tools: bool = False, control: bool = False) -> dict[str, str]:
+def current_instruction_contracts(*, workspace_tools: bool = False, control: bool | str = False) -> dict[str, str]:
     from proto_mind.native_agent import AGENT_INSTRUCTIONS
     from proto_mind.native_workspace_tools import GUIDANCE
 
     return {
         "chat": instruction_contract_hash("chat", home_instructions("chat") if control else CHAT_DEVELOPER_INSTRUCTIONS),
         "project": instruction_contract_hash("project", PROJECT_INSTRUCTIONS),
-        "full_access": instruction_contract_hash("full_access", home_instructions("full_access") if control else AGENT_INSTRUCTIONS + (GUIDANCE if workspace_tools else "")),
+        "full_access": instruction_contract_hash("full_access", home_instructions("full_access", control) if control else AGENT_INSTRUCTIONS + (GUIDANCE if workspace_tools else "")),
     }
 
 
@@ -721,7 +723,7 @@ class CodexSubscription:
             self.on_main_turn(value, self.rpc)
         self.active_turn = value
 
-    def thread_status(self, conversation: object, workspace: object, *, mode: str | None = None, workspace_tools: bool = False, control: bool = False) -> dict:
+    def thread_status(self, conversation: object, workspace: object, *, mode: str | None = None, workspace_tools: bool = False, control: bool | str = False) -> dict:
         try:
             return self.threads.status(
                 conversation, workspace, mode=mode,
@@ -782,7 +784,7 @@ class CodexSubscription:
         if enabled:
             from proto_mind.native_workspace_tools import GUIDANCE
             if control:
-                developer_instructions = home_instructions(mode)
+                developer_instructions = home_instructions(mode, control)
             else:
                 developer_instructions += GUIDANCE
             if os.name == "nt":
@@ -1123,14 +1125,14 @@ class CodexSubscription:
                 if self.controls:
                     self.controls.observe(method, params)
                 if method in {"item/started", "item/completed"}:
+                    if progress.observe_pause(method, params, self.active_turn[1]):
+                        continue
                     item = params.get("item") or {}
                     if (channel is not None and item.get("type") == "dynamicToolCall"
                             and item.get("tool") in channel.catalog):
                         progress.tool(item)
                         continue
-                    if (channel is not None and item.get("type") == "functionCallOutput"
-                            and item.get("namespace") is None and item.get("name") in channel.catalog
-                            and channel.codex_calls.get((self.active_turn, item.get("id"))) == item.get("name")):
+                    if item.get("type") == "functionCallOutput" and channel is not None and channel.owns_codex_output(self.active_turn, item):
                         continue
                     if self.controls and self.controls.external and item.get("type") == "functionCallOutput":
                         continue
@@ -1199,6 +1201,7 @@ class CodexSubscription:
                     version=contract_version,
                     media_tools=tuple(tool["name"] for tool in getattr(self.workspace_tools, "media_tools", ())),
                     windows_tools=windows_tools,
+                    home_tools=getattr(self.workspace_tools, "home_tools", ()),
                 ))
             run.publish()
             self.close()
@@ -1305,8 +1308,9 @@ class SubscriptionReasoner(BaseReasoner):
             developer_instructions = AGENT_INSTRUCTIONS
         else:
             developer_instructions = CHAT_DEVELOPER_INSTRUCTIONS
-        if getattr(getattr(self.subscription, "workspace_tools", None), "control", False):
-            developer_instructions = home_instructions(mode)
+        control = getattr(getattr(self.subscription, "workspace_tools", None), "control", False)
+        if control:
+            developer_instructions = home_instructions(mode, control)
         self.last_instruction_receipt = build_instruction_receipt(
             provider="codex",
             mode=mode,

@@ -37,13 +37,17 @@ extension AppModel {
 
     func stopWorkspaceTools(for state: ConversationExecution) {
         state.preview.clear()
+        state.messengerTurn = MessengerToolTurn()
         state.showMeTurn?.closeTools()
         state.workspaceToolsAllowed = false
-        state.homeToolsActive = false; state.homeOnly = false
+        state.homeToolsActive = false; state.homeOnly = false; state.remoteMessengerAccess = nil
         state.pendingHomeAssignments.removeAll()
         for task in state.inputCalls.values { task.cancel() }
         state.inputCalls.removeAll()
-        if let request = state.requestID { computerUse.stop(request: request) }
+        if let request = state.requestID {
+            duck.walk?.release(request)
+            computerUse.stop(request: request)
+        }
         state.computerCapture = nil
         state.workspaceWorker?.shutdown(); state.workspaceWorker = nil
         workspaceServices.cancel(owner: state.conversationID)
@@ -89,6 +93,7 @@ extension AppModel {
               UUID(uuidString: event["conversation_id"].text) == state.conversationID,
               UUID(uuidString: call) != nil, state.workspaceToolCalls.insert(call).inserted else { return }
         let usesInput = ["pm_screen_capture", "pm_screen_zoom", "pm_computer_action", "pm_computer_batch"].contains(event["name"].text)
+            || MessengerToolTurn.tools.contains(event["name"].text)
         let timeout: Double
         if case .number(let expires) = event["expires_at"] { timeout = min(85, expires - Date().timeIntervalSince1970 - 2) }
         else { timeout = 85 }
@@ -103,7 +108,10 @@ extension AppModel {
             defer { timer?.cancel() }
             var result: JSONValue = .null
             var failure = ""
-            do { result = try await self.executeWorkspaceTool(event["name"].text, args: event["arguments"], state: state, request: request, deadline: deadline) }
+            do {
+                guard deadline > .now else { throw CancellationError() }
+                result = try await self.executeWorkspaceTool(event["name"].text, args: event["arguments"], state: state, request: request, deadline: deadline)
+            }
             catch { failure = String(error.localizedDescription.prefix(600)) }
             guard state.running, state.requestID == request, state.client.connectionGeneration == generation, state.workspaceToolsAllowed else { return }
             do {
@@ -125,6 +133,7 @@ extension AppModel {
         }
         guard workspaceToolBinding(source) == state.workspaceToolBinding,
               (!state.homeToolsActive || homeControlsAvailable(source)),
+              state.remoteMessengerAccess?() != false,
               (state.homeToolsActive && state.homeOnly)
             || (source.provider == "api" && apiWorkspaceToolsAllowed(source))
             || (["codex", "claude"].contains(source.provider) && agentGrants[source.id]?.workspace == source.workspacePath && agentGrants[source.id] != nil) else {
@@ -187,7 +196,13 @@ extension AppModel {
         let source = try requireWorkspaceTurn(state, request)
         guard case .object = args else { throw NativeError.message("Invalid workspace arguments.") }
         if state.homeToolsActive {
+            if MessengerToolTurn.tools.contains(name) {
+                return try await executeMessengerTool(name, args: args, state: state, request: request, deadline: deadline)
+            }
             if Self.coordinatorTools.contains(name) {
+                guard state.remoteMessengerAccess == nil else {
+                    throw NativeError.message("Only messenger controls were added to this PM Remote turn.")
+                }
                 return try await executeHomeTool(name, args: args, source: source, state: state, request: request)
             }
             if state.homeOnly && !Self.homeBaseTools.contains(name) { throw NativeError.message("Only PM controls are enabled.") }
@@ -263,7 +278,10 @@ extension AppModel {
             guard !state.needsFreshCapture || name == "pm_screen_capture" else {
                 throw NativeError.message("Another task used the Mac. Capture the screen again before acting.")
             }
-            computerUse.claim(ticket, validate: validate)
+            computerUse.claim(ticket, attention: { [weak self, weak state] point in
+                guard let self, let state, state.running, state.workspaceToolsAllowed, state.requestID == request else { return }
+                self.duck.walk?.computer(point, mapping: state.computerCapture, request: request)
+            }, validate: validate)
             for other in executions.values where other !== state && other.running && other.computerCapture != nil {
                 other.computerCapture = nil
                 other.needsFreshCapture = true
@@ -408,7 +426,13 @@ extension AppModel {
             guard let question = state.workspaceQuestions.first(where: { $0.id == id && $0.requestID == request }) else { throw NativeError.message("Question expired.") }
             return .object(["status": .string(question.answer == nil ? "pending" : "answered"), "answer": question.answer.map(JSONValue.string) ?? .null])
         case "pm_list_browser_pages":
-            return .object(["pages": .array(browserPages.map { .object(["browser_id": .string($0.browser.id.uuidString), "url": .string($0.browser.currentURL?.absoluteString ?? ""), "title": .string($0.browser.title)]) })])
+            return .object(["pages": .array(browserPages.map { entry in
+                let browser = entry.browser
+                // A tab inventory must not leak a contact name, chat preview or deep link.
+                return .object(["browser_id": .string(browser.id.uuidString),
+                                "url": .string((browser.messenger?.url ?? browser.currentURL)?.absoluteString ?? ""),
+                                "title": .string(browser.messenger?.title ?? browser.title)])
+            })])
         case "pm_browser_open":
             let url = try NativeBrowserURL.parse(args["url"].text)
             let browser = try panel.openAgentBrowser(url, owner: state.conversationID)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -18,11 +19,13 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QSlider,
+    QSizePolicy,
+    QWidget,
 )
 from shiboken6 import isValid
 
 from proto_mind.studio_catalog import PROVIDERS, draft_from_text, exact_id
-from windows import language
+from windows import appearance, language
 from windows.bridge import ROOT, Bridge
 from windows.design import MINT, SOFT, Background, ask, box, button, panel, text, warn
 from windows.language import t
@@ -157,28 +160,72 @@ class MediaStudio(QObject):
         self.clients = set()
         self.running = {}
         self.notices = {}
-        self.editors = {}
+        self.editors = {}  # most recently selected tab per chat
+        self.tabs = {}  # one independent desk per (chat, side window)
+        self.desks = {}
         self.drafts = {}
         self.credentials_busy = set()
         self.closing = False
 
-    def open(self, parent, key, *, page="edit", assistant=""):
-        existing = self.editors.get(key)
-        if existing:
-            existing.raise_()
-            existing.activateWindow()
+    def screens(self, key):
+        return [
+            tab for (chat, _), tab in self.tabs.items() if key == chat and tab.alive()
+        ]
+
+    def open(self, parent, key, *, page="home", assistant="", pane=None):
+        if self.closing or not key or self.host.store.chat(key).archived:
             return
-        try:
-            sheet = StudioDialog(self, parent, key, page, assistant)
-        except Exception:
-            warn(
-                parent,
-                t("Media Studio could not load.", "Не удалось открыть медиастудию."),
+        if pane is None:
+            origin = next((p for p in self.host.panes[1:] if p.chat is parent), None)
+            recent = self.editors.get(key)
+            free = next(
+                (
+                    p
+                    for p in self.host.panes[1:]
+                    if p.shown and p.current is p.pages.get("home")
+                ),
+                None,
             )
-            return
-        self.editors[key] = sheet
-        sheet.finished.connect(lambda *_: self.editors.pop(key, None))
-        sheet.show()
+            pane = (
+                origin
+                or (recent.pane if recent and recent.alive() else None)
+                or free
+                or self.host.panes[1]
+            )
+        pane = self.host.target(pane.index)
+        address = (key, pane.index)
+        existing = self.tabs.get(address)
+        if assistant:
+            page = "edit"
+        if existing and existing.alive():
+            tab = existing
+            pane.show_page(tab)
+            if page != "home" or assistant:
+                tab.navigate(page, assistant)
+        else:
+            try:
+                tab = StudioTab(self, pane, key, page, assistant)
+            except (OSError, RuntimeError, ImportError, ValueError):
+                warn(
+                    parent,
+                    t(
+                        "Media Studio could not load.",
+                        "Не удалось открыть медиастудию.",
+                    ),
+                )
+                return
+            self.tabs[address] = tab
+            pane.add(tab, "studio")
+        self.editors[key] = tab
+        self.host.reveal()
+        if not pane.full:
+            self.host.expand(pane)
+        if pane.detached:
+            if pane.isMinimized():
+                pane.showNormal()
+            pane.raise_()
+            pane.activateWindow()
+        return tab
 
     def rpc(self, key, op, success, *, fail=None, **fields):
         pipe = Bridge(self.host.store.profile, parent=self)
@@ -224,8 +271,19 @@ class MediaStudio(QObject):
         self.changed.emit(key)
 
     def notify(self, key, kind, **fields):
-        if sheet := self.editors.get(key):
+        for sheet in self.screens(key):
             sheet.push({"type": kind, **fields})
+
+    def shared(self, *, chat=None, **fields):
+        # Imported media stays within its chat. Only provider availability and
+        # model defaults are common to other editors, never a key or a draft.
+        for (key, _), tab in list(self.tabs.items()):
+            if (chat is None or chat == key) and tab.alive() and tab.ready:
+                tab.push({"type": "shared", **fields})
+
+    def connections_changed(self, route):
+        linked = [r for r in PROVIDERS if self.vault.has("studio." + r)]
+        self.shared(linked=linked, route=route)
 
     def progress(self, key, event):
         if self.closing:
@@ -244,8 +302,8 @@ class MediaStudio(QObject):
             "pending",
         ):
             self.update(key, {"status": "review"})
-        if sheet := self.editors.get(key):
-            sheet.push({"type": "error", "message": message[:500]})
+        if self.screens(key):
+            self.notify(key, "error", message=message[:500], active=key in self.running)
         else:
             self.host.toast(message[:300])
 
@@ -267,7 +325,7 @@ class MediaStudio(QObject):
             if isinstance(order, _Preparing):
                 self.running.pop(key)
                 self.update(key, {"status": "stopped"})
-                if sheet := self.editors.get(key):
+                for sheet in self.screens(key):
                     sheet.reload()
             else:
                 order.close()
@@ -342,7 +400,7 @@ class MediaStudio(QObject):
             if current():
                 self.running.pop(key)
                 self.error(key, message)
-                if sheet := self.editors.get(key):
+                for sheet in self.screens(key):
                     sheet.reload(message=message)
 
         def ready(secrets):
@@ -373,10 +431,18 @@ class MediaStudio(QObject):
     def complete(self, key, result):
         self.update(key, result)
         duck = getattr(self.host, "duck", None)
-        if duck and duck.present and result.get("status") in ("ready", "failed", "review"):
-            duck.action("happy" if result.get("output") else "error", audible=duck.sound=="chirp")
-        if sheet := self.editors.get(key):
-            sheet.reload(done=True)
+        if (
+            duck
+            and duck.present
+            and result.get("status") in ("ready", "failed", "review")
+        ):
+            duck.action(
+                "happy" if result.get("output") else "error",
+                audible=duck.sound == "chirp",
+            )
+        if self.screens(key):
+            for sheet in self.screens(key):
+                sheet.reload(done=True)
         else:
             self.host.toast(
                 t("Studio · file ready", "Студия · файл готов")
@@ -428,7 +494,9 @@ class EditorPort(QObject):
         self.parent().receive(raw)
 
 
-class StudioDialog(QDialog):
+class StudioTab(QWidget):
+    kind = "studio"
+
     def __init__(self, service, parent, key, page, assistant):
         from PySide6.QtWebChannel import QWebChannel
 
@@ -439,18 +507,29 @@ class StudioDialog(QDialog):
         self.key = exact_id(key)
         self.initial = page
         self.assistant = assistant
+        self.pane = parent
+        self.desk = (self.key, parent.index)
+        self.jump = None
+        self.ready = False
         self.jobs = {}
         self.loading = 0
-        self.setAttribute(Qt.WA_DeleteOnClose)
-        self.setWindowModality(Qt.WindowModal)
-        self.setWindowTitle(t("Media Studio", "Медиастудия"))
-        screen = parent.screen().availableGeometry().size()
-        self.resize(QSize(846, 765).boundedTo(screen - QSize(32, 70)))
-        container = box(self)
+        self.setObjectName("mediaStudioTab")
+        title = self.service.host.store.chat(self.key).title[:60]
+        self.setWindowTitle(t("Studio", "Студия") + (" · " + title if title else ""))
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        container = box(self, margin=0, gap=0)
         script = QFile(":/qtwebchannel/qwebchannel.js")
         if not script.open(QFile.ReadOnly):
             raise ValueError("Missing WebChannel")
         html = (ROOT / "proto_mind" / "media_studio.html").read_text("utf-8")
+        for marker, name in (
+            ("__PM_STUDIO_ART__", "studio-atlas.jpg"),
+            ("__PM_STUDIO_PULSE__", "studio-pulse.png"),
+        ):
+            html = html.replace(
+                marker,
+                base64.b64encode((ROOT / "assets" / name).read_bytes()).decode("ascii"),
+            )
         bootstrap = bytes(script.readAll()).decode()
         self.surface = PreviewSurface(
             html.replace("/*PM_QT_BOOTSTRAP*/", bootstrap), self
@@ -462,15 +541,55 @@ class StudioDialog(QDialog):
         container.addWidget(self.surface)
         self.surface.page.loadFinished.connect(self.loaded)
 
+    def shutdown(self):
+        if self.service.tabs.get(self.desk) is not self:
+            return
+        self.service.tabs.pop(self.desk, None)
+        if self.service.editors.get(self.key) is self:
+            self.service.editors.pop(self.key, None)
+            other = self.service.screens(self.key)
+            if other:
+                self.service.editors[self.key] = other[-1]
+        self.channel.deregisterObject(self.port)
+        self.surface.view.stop()
+
+    def closeEvent(self, event):
+        if self.alive():
+            self.pane.remove_page(self)
+        event.accept()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.alive():
+            self.service.editors[self.key] = self
+            if self.ready:
+                self.push(
+                    dict(
+                        type="appearance", lang=language.current, hue=appearance.CURRENT
+                    )
+                )
+
+    def navigate(self, page, assistant):
+        self.initial, self.assistant, self.jump = page, assistant, page
+        if self.ready:
+            self.reload()
+
     def loaded(self, success):
+        if not self.alive():
+            return
         if success:
+            self.ready = True
             self.reload()
         else:
             warn(self, t("Reopen Studio to try again.", "Откройте студию ещё раз."))
             self.close()
 
     def alive(self):
-        return isValid(self) and self.service.editors.get(self.key) is self
+        return (
+            isValid(self)
+            and not self.service.closing
+            and self.service.tabs.get(self.desk) is self
+        )
 
     def push(self, data):
         if self.alive():
@@ -488,16 +607,20 @@ class StudioDialog(QDialog):
         def done(state):
             if not self.alive() or serial != self.loading:
                 return
-            if self.assistant:
-                self.assistant = ""
-            elif key in service.drafts:
-                state["draft"] = service.drafts[key]
+            storyboard = bool(self.assistant)
+            self.assistant = ""
+            jump, self.jump = self.jump, None
             self.jobs = {j["id"]: j for j in state["jobs"]}
             self.push(
                 dict(
                     type="state",
                     value=state,
                     page=self.initial,
+                    open=jump,
+                    storyboard=storyboard,
+                    book=service.desks.get(self.desk),
+                    chat=service.host.store.chat(key).title,
+                    hue=appearance.CURRENT,
                     lang=language.current,
                     linked=[r for r in PROVIDERS if service.vault.has("studio." + r)],
                     active=key in service.running,
@@ -516,7 +639,13 @@ class StudioDialog(QDialog):
 
     def imported(self, asset):
         self.service.keep(self.key)
-        self.reload(imported=asset)
+        self.service.shared(chat=self.key, asset=asset)
+        if self.alive():
+            self.reload(imported=asset)
+
+    def defaults_saved(self, result):
+        self.service.shared(defaults=result["defaults"])
+        self.reload(message=t("Saved", "Сохранено"))
 
     def review(self, quote):
         if not self.alive():
@@ -528,9 +657,9 @@ class StudioDialog(QDialog):
             quote["review"]
             + "\n\n"
             + t(
-                "Only each prompt and its selected reference go to the indicated service. "
+                "Each service receives only its own prompts and the selected images or audio. "
                 "Estimates are approximate. Provider charges may differ.",
-                "Сервис получит текст своей дорожки и выбранный для неё кадр. "
+                "Сервис получит текст своей дорожки и выбранное для неё изображение или аудио. "
                 "Стоимость ориентировочная, итоговое списание зависит от сервиса.",
             ),
             t("Confirm generation", "Подтвердить генерацию"),
@@ -556,6 +685,7 @@ class StudioDialog(QDialog):
                 t("Disconnect", "Отключить"),
             ):
                 service.vault.delete(name)
+                service.connections_changed(route)
             self.reload()
         elif op == "check" and route in ACCOUNTS:
             service.with_keys(
@@ -575,6 +705,7 @@ class StudioDialog(QDialog):
             def save(result):
                 service.credentials_busy.discard(route)
                 service.vault.put(name, result["credential"])
+                service.connections_changed(route)
                 self.reload()
 
             def failed(message):
@@ -596,12 +727,13 @@ class StudioDialog(QDialog):
                 from proto_mind.studio_login import access
 
                 service.vault.put(name, access(route, value.strip()))
+                service.connections_changed(route)
             self.reload()
         else:
             self.push({"type": "cancel"})
 
     def receive(self, raw):
-        if not self.alive() or len(raw) > 120000:
+        if not self.alive() or len(raw.encode("utf-8")) > 820000:
             return
         service, key = self.service, self.key
         try:
@@ -610,10 +742,25 @@ class StudioDialog(QDialog):
                 return
             op = request["op"]
             if op == "stash":
-                service.drafts[key] = request["plan"]
+                if len(request["plan"]["items"]) <= 12:
+                    service.drafts[key] = request["plan"]
+                    if request.get("book", {}).get("version") == 1:
+                        service.desks[self.desk] = request["book"]
+            elif op == "previews":
+                ids = [exact_id(value) for value in request["ids"]]
+                if 1 <= len(ids) <= 4:
+
+                    def finish(value):
+                        self.push(dict(type="previews", value=value, ids=ids))
+
+                    service.rpc(
+                        key, "previews", finish, fail=lambda _: finish({}), ids=ids
+                    )
             elif op == "reload":
                 self.reload()
-            elif op == "review" and key not in service.running:
+            elif op in ("review", "recover") and key in service.running:
+                self.push({"type": "cancel", "active": True})
+            elif op == "review":
                 service.rpc(
                     key,
                     "quote",
@@ -621,7 +768,7 @@ class StudioDialog(QDialog):
                     plan=request["plan"],
                     ru=language.current == "ru",
                 )
-            elif op == "recover" and key not in service.running:
+            elif op == "recover":
                 identifier = exact_id(request["id"])
                 job = self.jobs[identifier]
                 service.start(
@@ -633,6 +780,8 @@ class StudioDialog(QDialog):
                 formats = (
                     "*.png *.jpg *.jpeg"
                     if request.get("picture")
+                    else "*.wav *.mp3 *.m4a"
+                    if request.get("audio")
                     else "*.mp4 *.mov *.webm *.wav *.mp3 *.m4a *.jpg *.jpeg *.png"
                 )
                 selected, _ = QFileDialog.getOpenFileName(
@@ -651,7 +800,7 @@ class StudioDialog(QDialog):
                 service.rpc(
                     key,
                     "defaults",
-                    lambda _: self.reload(message=t("Saved", "Сохранено")),
+                    self.defaults_saved,
                     defaults=request["defaults"],
                 )
             elif op == "voices":
@@ -691,7 +840,13 @@ class StudioDialog(QDialog):
                     key, draft=t("🎬 Studio · ", "🎬 Студия · ") + brief
                 )
                 service.host.chat_changed(key)
-                self.accept()
+                self.push({"type": "briefed"})
+                if self.pane.full:
+                    service.host.expand(self.pane)
+                if self.pane.chat.key == key and service.host.panes[0].chat.key != key:
+                    service.host.open_chat(key, self.pane.index)
+                else:
+                    service.host.open_chat(key, 0)
             else:
                 self.push({"type": "cancel"})
         except (

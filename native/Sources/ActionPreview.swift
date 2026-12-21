@@ -225,6 +225,10 @@ extension AppModel {
         guard UUID(uuidString: event["conversation_id"].text) == state.conversationID,
               executions[state.conversationID] === state,
               let source = try? requireWorkspaceTurn(state, request), source.provider == "codex" else { return }
+        let previous = state.preview.item?.id
         state.preview.codex(event)
+        guard let walk = duck.walk, let item = state.preview.item, item.id != previous else { return }
+        if item.failed { walk.release(request) }
+        else if event["phase"].text == "start" { walk.codex(item, request: request) }
     }
 }

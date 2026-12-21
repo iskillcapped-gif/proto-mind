@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 from windows import appearance
 from windows.design import (
     GHOST,
+    GOLD,
     INK,
     MINT,
     SOFT,
@@ -423,17 +424,13 @@ class Sidebar(QFrame):
             "menu", t("Menu", "Меню"), self.menu, label=t("   Menu", "   Меню"), style="nav", size=37
         )
         footer.addWidget(self.menuButton, 1)
-        footer.addWidget(
-            button(
-                "audio",
-                t("Voice conversation · Ctrl+Shift+V", "Голосовой разговор · Ctrl+Shift+V"),
-                lambda: host.voice_for(host.active_chat(), host.active_view()),
-                color=MINT,
-                style="neutral",
-                size=37,
-                pixels=19,
-            )
+        self.voice_button = button(
+            "audio", t("Voice conversation · Ctrl+Shift+V", "Голосовой разговор · Ctrl+Shift+V"),
+            lambda: host.voice_for(host.active_chat(), host.active_view()), color=MINT, style="neutral", size=37, pixels=19,
         )
+        self.voice_button.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.voice_button.customContextMenuRequested.connect(self.voice_menu)
+        footer.addWidget(self.voice_button)
         l.addLayout(footer)
         self.quota = Elide(size=12, color=SOFT)
         self.quota.hide()
@@ -532,6 +529,24 @@ class Sidebar(QFrame):
         hint = quota_hint(self.host.usage.get(source(model), {}), model.provider)
         self.quota.setText("   " + hint)
         self.quota.setVisible(bool(hint))
+
+    def voice_menu(self, _position):
+        menu = QMenu(self)
+        self.host.reply_sound_action(menu)
+        if menu.isEmpty():
+            menu.deleteLater()
+        else:
+            pop(self.voice_button, menu, align_right=True)
+
+    def voice_indicator(self, quiet):
+        from windows.hints import describe
+
+        self.voice_button.setIcon(icon("replySilent" if quiet else "audio", GOLD if quiet else MINT, 19))
+        describe(
+            self.voice_button,
+            t("Mute replies for the next call", "Следующий звонок без звука") if quiet
+            else t("Voice conversation · Ctrl+Shift+V", "Голосовой разговор · Ctrl+Shift+V"),
+        )
 
     def menu(self):
         m = QMenu(self)

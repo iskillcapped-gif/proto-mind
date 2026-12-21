@@ -428,16 +428,26 @@ the bundled editor. Inline chat previews have a different bridge. A `pm-media` a
 untrusted draft data. Validate model output with `studio_catalog.draft_from_text` before
 presenting it. Only a user-selected file can introduce a local asset reference.
 
-- Mac entry points are `StudioViews`, `StudioPageModel` and `MediaStudio`. On Windows use
-  [studio.py](../windows/studio.py). Keep service credentials on the native side. A running
-  job belongs to its original chat even if the editor closes. Progress and completion use
-  the dedicated job bridge.
+- On macOS, `AppModel.openStudioTab` creates a `WorkspacePanelTab.Content.studio` tab with
+  `StudioPageModel`. On Windows, `MediaStudio.open` embeds `StudioTab` in the chosen
+  [pane](../windows/panes.py). The chat shortcut selects the existing tab. Unsaved workspaces
+  are in memory per chat and pane. The inactive script or lyrics of each track stay outside
+  the plan sent for review. The local library and running job belong to the original chat
+  even after closing a tab. Progress and completion use the dedicated job bridge.
+- Both shells inline `assets/studio-atlas.jpg` and `assets/studio-pulse.png` into the local page.
+  The first is illustrative [Studio artwork](../assets/studio-atlas.prompt.md). The second
+  is a small copy of the existing Pulse icon. The preview bridge accepts up to four asset
+  identifiers per batch, revalidates the files in their owning chat and returns local JPEG
+  thumbnails or waveform samples. File paths and service credentials stay on the native side.
 - [native_studio.py](../proto_mind/native_studio.py) revalidates the reviewed plan and inputs,
   records the job before dispatch and retains the receipt when delivery is uncertain.
   Recovery can check a known ID and assemble saved clips. Only a new reviewed job may
   submit another billable request. [studio_services.py](../proto_mind/studio_services.py)
   implements provider requests, `studio_login` and `studio_mcp` handle creator accounts,
   and `studio_render` combines verified local assets with the packaged PyAV runtime.
+  The Runway avatar order binds either a script and optional voice or one verified recording.
+  An avatar response must have readable audio. A single result keeps its original format
+  outside the timeline. The editor sets `mix` so even a single ordered track respects its mix.
 - [native_public_web.py](../proto_mind/native_public_web.py) supplies the optional API tools
   for public text. It resolves and pins public destinations at every hop. Search and
   workspace tool permissions are independent. API image bytes are validated by
@@ -590,6 +600,20 @@ chat-only Codex or Claude coordinator work with PM tasks without enabling comput
 delegated input. Any change to tools must also update instruction contracts, durable thread
 reuse and each provider's actual tool list.
 
+The v3 full-access Codex activity contract freezes the coordinator-only tool
+names issued on that channel under `tools.workspace.home`. Ordinary and older
+contracts omit the field. Check the observed tool name against that frozen
+scope. Completion echoes must match the original call ID, name and active turn.
+Never store arguments or message text in activity labels.
+
+A direct PM Remote send to the shared full-access home chat keeps the desktop
+draft untouched. Mark only that authorized path with `pm_paired_messengers`.
+It adds the four messenger tools to the existing full-access catalog, with
+its own provider instructions. Revalidate the device and shared chat on every
+action. Voice, Telegram bot, delegated, automation and background messages
+cannot select this route. Codex `sleep` events are display-only pauses with
+a requested maximum duration. The desktop never sleeps inside its event loop.
+
 `AutomationCenter.swift` and `windows/automations.py` drive the same bridge protocol in
 `proto_mind/automations.py`. Calendar math is in `automation_schedule.py`, local RU/EN intent
 recognition in `automation_intent.py` and pure state changes in `automation_jobs.py`. Persist
@@ -686,7 +710,16 @@ Keep keystrokes, paths and URL parameters out of history and suggestion requests
 Revalidate navigation and preserve the URL, partial marker and untrusted-source boundary through
 user messages and steering. Draft handoff preserves text and attachments. Voice captures the exact
 browser and conversation IDs. `WorkspaceAgentBrowser` uses observed elements in the isolated world,
-consumes snapshots on action and rejects stale targets. Messenger automation is selection-only.
+consumes snapshots on action and rejects stale targets. Manual messenger excerpts require a selection.
+
+Home messenger tools use `MessengerTools.swift`, `windows/messenger_tools.py`
+and the same bundled `proto_mind/messenger.js` in isolated content worlds.
+They use a fresh handle for the requested side tab. Recheck the active turn,
+selected tab, service origin and current chat before changing a draft or sending.
+A dialog token is consumed once. A visible outgoing bubble is weaker evidence than
+delivery. After uncertain dispatch, keep the operator in charge of any retry.
+The test page in `windows/tests/messenger_fixture.html` uses no network and fakes
+the outbound message locally in both engines.
 
 `MessengerConnections` gives Telegram and WhatsApp distinct persistent WebKit stores per
 profile/service. Ordinary browser tabs are ephemeral. A reset closes matching tabs before clearing
@@ -736,6 +769,13 @@ The two modes share `FloatingVoiceView`, `VoiceControls` and `VoiceOrb`. Meter u
 `LiveVoiceProtocol` validates completed Responses function items. `LiveVoiceTools` routes commands
 through captured executions and preserves editor drafts and attachments. Hanging up closes audio
 while accepted tasks continue. `LiveVoiceKeychain` owns credentials outside state and backups.
+
+Live reply mute is a one-call playback choice. Both transports converge on
+`session.output_audio.delta`. Drop muted deltas before decoding, flush the local
+player and clear speaking indicators, including Duck on PM Remote. Keep input
+mute, transcript, video and delegation independent. Skipping the greeting is
+local to the opening sequence. Never restart a paid session to change playback.
+The offline render test uses opposite tone polarities to detect stale samples.
 
 ### Workspace color and Pulse
 
@@ -801,6 +841,14 @@ and device checks, see [PM Remote for iPhone](../ios/README.md).
 
 ### Duck and PM Remote
 
+`DuckState.swift` and `windows/duck.py` mirror the same cues. The first six use
+`gesture` on the wire. New cues travel in `extraGesture` so 0.3.3 clients can
+ignore them without terminating the stream. The hat is a device preference.
+Inline art, rotation, the animation clock and the board remain on each surface.
+Only normalized stride and ride values go to the walker's own local web view.
+`DuckTrail` and `windows/duck_walk.py` interrupt a performance for a task and
+suppress ambient rides and arrival gestures when motion is reduced.
+
 The [Duck guide](DUCK.md) covers the desktop and tablet surfaces. The renderer
 [`duck.html`](../proto_mind/duck.html) is a local, silent Canvas app with a
 one-way, typed input. It supports a transparent compact surface and a full scene.
@@ -814,6 +862,21 @@ A parked renderer needs one unconditional frame on resume to seed its clock.
 Check actual eye pixels after waking as well as the native parked flag.
 Desktop and tablet audio preferences are independent. Animation and camera,
 microphone, screen, conversation, and model permissions are separate.
+
+[DuckWalk.swift](Sources/DuckWalk.swift) and [windows/duck_walk.py](../windows/duck_walk.py)
+place a nonactivating, input-transparent surface beside the existing core. Keep
+the per-profile walk switch independent of the core style. A PM Remote lease,
+screen lock or shutdown tears down the surface and its timer. Never put gait
+fields or target geometry in DuckFrame or the remote stream. The local artwork
+receives phase, effort, wing lift and heading only. Walking cannot grant tools.
+
+Use a monotonic clock and a single expiring target owned by its request. Only
+validated tool events can replace it. Keep the signed Codex preview relative
+to its own matching window. Claude supplies Quartz points, and the Windows
+driver supplies physical pixels. Convert only a visible browser viewport with
+a current target. Avoid desktop-wide screenshot or accessibility polling.
+The motion tests use paired route fixtures with mirrored vertical axes,
+WebKit foot contact pixels and native Windows focus and hit testing.
 
 `GET /v1/duck?seat=below` (also left, right or above) uses the existing private
 endpoint and paired bearer credential. Streaming requires per-device Duck

@@ -252,6 +252,7 @@ class Live(QObject):
         self.running = False
         self.closed = False
         self.muted = False
+        self.replies_muted = False
         self.started = False
         self.rtc = None
         self.request = None
@@ -294,7 +295,8 @@ class Live(QObject):
         self.command_model = command_model
         self.language = lang
         self.phase.emit("connecting")
-        self.audio.start()
+        if not self.replies_muted:
+            self.audio.start()
         self.mic.start()
         # A successful open is not proof the device is delivering audio. Wait
         # for the first local frame before connecting a billable session.
@@ -355,6 +357,29 @@ class Live(QObject):
             self.send(dict(type="session.input_audio." + ("mute" if value else "unmute")))
         self.phase.emit("paused" if value else ("listening" if self.running else "connecting"))
 
+    def set_replies_muted(self, muted):
+        """Only the local sink changes. Never stop the mic or the paid session."""
+        if self.closed:
+            return False
+        if muted == self.replies_muted:
+            return True
+        if muted:
+            self.replies_muted = True
+            # Playback.stop resets the audio device and empties the PCM queue.
+            self.audio.stop()
+            if self.running:
+                self.meter.emit(0.0)
+                self.phase.emit("paused" if self.muted else "listening")
+        else:
+            if self.command_model is not None:
+                try:
+                    self.audio.start()
+                except (ValueError, OSError, RuntimeError):
+                    self.audio.stop()
+                    return False
+            self.replies_muted = False
+        return True
+
     def share(self, token):
         if self.rtc is not None and self.running and not self.closed and (not token or self.store.get("consent")):
             self.rtc.authorize(token)
@@ -367,7 +392,7 @@ class Live(QObject):
                 self.disconnected()
 
     def playing(self, amount):
-        if not self.running:
+        if not self.running or self.replies_muted:
             return
         self.phase.emit("speaking" if amount >= 0 else ("paused" if self.muted else "listening"))
         if amount >= 0:
@@ -395,6 +420,8 @@ class Live(QObject):
                 self.phase.emit("paused" if self.muted else "listening")
                 if self.muted:
                     self.mute(True)
+                if self.replies_muted:
+                    return
                 message = {
                     "ru": "Кратко поздоровайся по-русски и спроси, чем займёмся, если разговор ещё не начался.",
                     "uk": "Коротко привітайся українською, якщо розмова ще не почалася.",
@@ -422,10 +449,11 @@ class Live(QObject):
                 and packet.get("client_event_id") == self.opening
             ):
                 self.opening = ""
-                if not self.heard:
+                if not self.heard and not self.replies_muted:
                     self.send(append("commentary", "Begin with the greeting now."))
             elif kind == "session.output_audio.delta":
-                self.audio.push(base64.b64decode(packet["delta"], validate=True))
+                if not self.replies_muted:
+                    self.audio.push(base64.b64decode(packet["delta"], validate=True))
             elif kind in ("session.input_transcript.delta", "session.output_transcript.delta"):
                 role = "me" if ".input_" in kind else "pm"
                 delta = packet["delta"][:4000]

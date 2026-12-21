@@ -47,7 +47,8 @@ extension AppModel {
               let chat = conversations.first(where: { $0.id == id }) else { return }
         let panels = [workspacePanels.upper, workspacePanels.lower] + desktop.companions.surfaces.map(\.panel)
         guard !panels.contains(where: { panel in
-            panel.tabs.contains { if case .conversation(let other) = $0.content { return other == id }; return false }
+            panel.studioTab(for: id) != nil ||
+                panel.tabs.contains { if case .conversation(let other) = $0.content { return other == id }; return false }
         }) else { return }
         dictation.stop(for: id)
         provisionalPanelConversations.remove(id)

@@ -1,6 +1,6 @@
 # Pulse, automations and external agents
 
-For the 0.85.0 desktop development builds on macOS and Windows. [Русский](AUTOMATIONS_RU.md)
+For Proto-Mind desktop on macOS and Windows. [Русский](AUTOMATIONS_RU.md)
 
 ## Start with a local reminder
 
@@ -22,6 +22,18 @@ With control enabled, the home model can request task names, replies and schedul
 - Check the recipient and text if a review appears. Windows asks before each handoff. Mac asks before sending to an API, an external program, a recipient with independent project or computer access, or another ChatGPT account. Existing access on a recipient still matters. Stop cannot undo previous changes.
 - PM control alone grants no keyboard, mouse or screen access. Connecting API tools also enables that connection’s PM tools, such as the in-app browser. Tasks created from the home chat do not inherit home control.
 - External and local models can receive text work. If you use one as the home model, the buttons still work but the model cannot operate PM. You can turn controls off and keep the conversation.
+
+## WhatsApp and Telegram in the home chat
+
+Starting in 0.90.6, enable **Control PM** in the home chat’s **…** menu. Use ChatGPT, Claude or an API model with PM tools enabled. Sign in to the messenger inside PM yourself. Keep login codes out of the chat. This uses the web tabs and requires no bot.
+
+- “Open WhatsApp in the first side window.” PM selects the existing tab there or creates one. Opening a tab alone returns no chat content.
+- “Find Alex in Telegram and summarize the last three messages.” Your chosen model receives requested text from the messages currently loaded, up to 50 per observation. Opening a conversation may mark messages as read.
+- “Tell Alex on Telegram I’m on my way.” The home chat can send text without an extra confirmation click. Ask for a draft in PM if you only want suggested wording.
+
+For duplicate names, select the conversation yourself and specify “the open chat”. PM leaves existing drafts alone. If the recipient changes or the connection drops, check the conversation before sending again. Seeing an outgoing message does not establish delivery or a read receipt.
+
+These home commands depend on the web clients. Other chats do not inherit the commands. Computer access is configured separately.
 
 ## Design a schedule
 

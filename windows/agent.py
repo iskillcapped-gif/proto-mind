@@ -19,6 +19,7 @@ from proto_mind.native_workspace_tools import (
     CATALOG,
     HOME_BASE,
     HOME_CATALOG,
+    MESSENGER_NAMES,
     CLIP_FRAME,
     COMPUTER_CATALOG,
     RECORD_REPLAY,
@@ -160,6 +161,7 @@ class Invocation:
             and self.host.tasks.running.get(self.key) is self.run
             and not self.run.stopping
             and not self.run.done
+            and (self.run.remote_messenger_access is None or self.run.remote_messenger_access())
             and (not self.run.control or self.host.store.home_id() == self.key
                  and self.host.store.get("home.control", True) is True
                  and self.host.store.get("consent", False) is True
@@ -291,6 +293,9 @@ class Workspace(QObject):
             self.ticker.stop()
 
     def end(self, key, turn, status):
+        walk = getattr(getattr(self.host, "duck", None), "walk", None)
+        if walk:
+            walk.trail.release(turn)
         for call in list(self.calls.values()):
             if call.run.turn == turn:
                 call.finish(error="Turn finished.")
@@ -326,7 +331,10 @@ class Workspace(QObject):
         name = c.event["name"]
         catalog = CATALOGUE
         if c.run.control:
-            catalog = HOME_CATALOG if c.run.restricted else {**CATALOGUE, **HOME_CATALOG}
+            if c.run.remote_messenger_access is not None:
+                catalog = {**CATALOGUE, **{k: HOME_CATALOG[k] for k in MESSENGER_NAMES}}
+            else:
+                catalog = HOME_CATALOG if c.run.restricted else {**CATALOGUE, **HOME_CATALOG}
         args = validate_arguments(name, c.event["arguments"], catalog)
         chat = c.chat
         if not (

@@ -222,6 +222,9 @@ class ScreenController(QObject):
     def shutdown(self, message="Screen sharing has ended."):
         self.guard.stop()
         self.next.stop()
+        walk = getattr(getattr(self.host, "duck", None), "walk", None)
+        if self.owner and walk:
+            walk.trail.release(self.owner.turn)
         if self.owner and self.owner.preview and self.owner.preview.source == "screen":
             self.host.tasks.show_preview(self.owner, None)
         self.driver.reset()
@@ -252,11 +255,16 @@ class ScreenController(QObject):
         self.until = time.monotonic() + (5 if self.driver.button else 45)
         call.finish(data)
 
+    def attend(self, point):
+        walk = getattr(getattr(self.host, "duck", None), "walk", None)
+        if walk and self.valid():
+            walk.screen_action(point, self.owner.turn, self.driver.frame, self.bar)
+
     def execute(self, items, capture):
         for item in items:
             result = {"action": item[0]}
             self.results.append(result)
-            point = yield from self.driver.perform(item, result)
+            point = yield from self.driver.perform(item, result, attention=self.attend)
             if self.valid() and self.owner.preview and self.owner.preview.source == "screen":
                 self.host.tasks.show_preview(self.owner, self.owner.preview.stepped(item[0], point))
         if capture:

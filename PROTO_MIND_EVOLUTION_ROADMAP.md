@@ -1,5 +1,12 @@
 # Proto-Mind: Current Direction
 
+## Studio in either window — December 21
+
+**0.91.1** separates [Studio](native/MEDIA_STUDIO.md) into six workspaces and
+adds a talking-avatar workflow. [Duck](native/DUCK.md) can roam independently
+of the cube on macOS and Windows. PM Remote 0.3.4 includes the same 15 gestures.
+A paired device can issue direct messenger requests in an authorized home chat.
+
 ## Duck antics and optional personal memory — December 20
 
 **0.90.3** adds six idle gestures to [Duck](native/DUCK.md) on both desktops

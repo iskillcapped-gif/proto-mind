@@ -129,6 +129,7 @@ struct NativeChecks {
            let fixture = LaunchConfiguration.argument("--fixture"), let python = LaunchConfiguration.argument("--python"),
            let service = LaunchConfiguration.argument("--steering-service") {
             try await messengerConnections(root: root)
+            try await messengerTools(root: root)
             try await telegramRemote(fixture: URL(fileURLWithPath: fixture), service: URL(fileURLWithPath: service), python: URL(fileURLWithPath: python), root: root)
             print("Native messenger checks: \(passed) OK")
             return
@@ -326,6 +327,7 @@ struct NativeChecks {
         }
         try preferencesAndLegacyHistory(root: root)
         try await messengerConnections(root: root)
+        try await messengerTools(root: root)
         try liveVoiceContracts(root: root)
         try await liveScreenChecks(root: root, python: URL(fileURLWithPath: LaunchConfiguration.argument("--python") ?? "/usr/bin/python3"))
         try await liveVoiceAudioConversion()

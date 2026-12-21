@@ -48,6 +48,10 @@ struct VoiceSettings: View {
             Section {
                 LiveSpeakerSettings(app: model, voice: voice, dictation: dictation, preview: model.responseReader.livePreview)
                     .disabled(voice.inCall)
+                LiveSoundOption(voice: voice)
+                Text(L10n.pick("Только на один звонок. Микрофон и команды работают, ответы остаются в расшифровке. Оплата Live не меняется.",
+                               "For one call only. The mic and commands still work. Replies stay in the transcript. Live charges still apply."))
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Toggle(L10n.pick("Только звук", "Audio only"),
                        isOn: Binding(get: { voice.audioOnly }, set: voice.setAudioOnly))
                     .disabled(voice.inCall).accessibilityIdentifier("voice.audioOnly")

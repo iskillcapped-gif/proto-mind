@@ -182,14 +182,18 @@ struct TabletDuckView: View {
         .task(id: owner) {
             if scene == .active { await duck.follow(model: model, seat: seat) }
         }
-        .task(id: nightID) {
+        .task(id: night ? nightID : nil) {
             guard night else { return }
+            let sceneID = nightID
             do {
                 try await Task.sleep(for: .milliseconds(2910))
-                guard night else { return }
+                guard night, nightID == sceneID, !Task.isCancelled else { return }
                 nightLine = true
                 try await Task.sleep(for: .milliseconds(7140))
             } catch { return }
+            // Dismissing the scene early hands control back to the user.
+            // An old timer must never reveal controls they have since hidden.
+            guard night, nightID == sceneID, !Task.isCancelled else { return }
             nightLine = false; night = false; controls = true
         }
     }
@@ -252,6 +256,8 @@ struct TabletDuckView: View {
                 Toggle(R("Оставлять экран включённым", "Keep display awake"), isOn: $keepAwake)
                 Button { duck.action(.happy) } label: { Label(R("Погладить", "Pet Duck"), systemImage: "heart") }
                 Menu {
+                    Toggle(R("Новогодняя шапка", "Holiday hat"), isOn: $duck.holidayHat)
+                    Divider()
                     ForEach(DuckGesture.allCases, id: \.self) { trick in
                         Button(trick.title(russian: duck.russian)) { duck.play(trick) }
                     }

@@ -53,6 +53,10 @@ extension AppModel {
         if page.agentPreview !== preview { page.endAgentPreview() }
         page.agentPreview = preview
         let id = preview.page(page, action: action, target: target)
+        if let walk = duck.walk, target != nil, let hit = preview.item?.browserHit,
+           let point = DuckWalk.point(in: page.webView, marker: hit.marker) {
+            walk.attend(point, request: request)
+        }
         preview.refresh(id) { [weak self, weak page, weak state] in
             // Wait for the next layout, including a navigation initiated by a
             // successful click. Stop after this page, not on future human input.

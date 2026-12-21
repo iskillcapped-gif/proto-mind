@@ -14,6 +14,14 @@ enum DuckSound: String, Codable, CaseIterable {
 /// Send a gesture, never the idle timer, input source or screen contents.
 enum DuckGesture: String, Codable, CaseIterable {
     case look, glasses, stretch, shrimp, yawn, nod
+    case wave, ruffle, heart, bubble, firefly, dance, skate, tracks, tail
+
+    var classic: Bool {
+        switch self {
+        case .look, .glasses, .stretch, .shrimp, .yawn, .nod: true
+        default: false
+        }
+    }
 
     var mood: DuckMood { self == .yawn || self == .nod ? .sleepy : .idle }
     func title(russian: Bool) -> String {
@@ -24,6 +32,15 @@ enum DuckGesture: String, Codable, CaseIterable {
         case .shrimp: return russian ? "Поймать креветку" : "Catch a shrimp"
         case .yawn: return russian ? "Зевнуть" : "Yawn"
         case .nod: return russian ? "Клевать носом" : "Nod off"
+        case .wave: return russian ? "Помахать крылышком" : "Wave hello"
+        case .ruffle: return russian ? "Распушить пёрышки" : "Fluff up"
+        case .heart: return russian ? "Послать сердечко" : "Send a heart"
+        case .bubble: return russian ? "Надуть пузырь" : "Blow a bubble"
+        case .firefly: return russian ? "Поймать светлячка" : "Catch a firefly"
+        case .dance: return russian ? "Танец в наушниках" : "Headphone dance"
+        case .skate: return russian ? "Прокатиться на скейте" : "Go skateboarding"
+        case .tracks: return russian ? "Чьи тут следы?" : "Follow the footprints"
+        case .tail: return russian ? "Показать хвостик" : "Show off the tail"
         }
     }
 }
@@ -37,11 +54,16 @@ enum DuckRhythm {
     static let asleep: Double = 600
     static let duration: Double = 6
     static let beats: [(Double,DuckGesture)] = [
-        (curious,.look), (149,.glasses), (182,.stretch), (214,.shrimp),
-        (249,.look), (278,.glasses), (drowsy,.yawn), (323,.nod),
+        (curious,.look), (135,.wave), (149,.glasses), (166,.bubble), (182,.stretch),
+        (198,.ruffle), (214,.shrimp), (232,.dance), (249,.heart), (266,.skate),
+        (283,.firefly), (drowsy,.yawn), (323,.nod),
         (357,.nod), (391,.yawn), (431,.nod), (473,.nod),
         (514,.yawn), (549,.nod), (576,.nod), (587,.nod)
     ]
+    static func hatSeason(on date: Date = Date()) -> Bool {
+        let parts = Calendar(identifier: .gregorian).dateComponents([.month,.day], from: date)
+        return (parts.month == 12 && (parts.day ?? 0) >= 15) || (parts.month == 1 && (parts.day ?? 31) <= 7)
+    }
     static func isNight(_ hour: Int) -> Bool { (0..<5).contains(hour) }
 }
 
@@ -69,9 +91,23 @@ struct DuckFrame: Codable, Equatable {
     var jobs = 0
     var event = 0
     var gesture: DuckGesture? = nil
+    var hat: Bool? = nil  // local appearance, never required by the remote protocol
+    // Older companions decode 'gesture' as a closed enum. They can ignore a
+    // new optional key and keep the same live stream, gaze and voice state.
+    var extraGesture: DuckGesture? = nil
+
+    func wireData() throws -> Data {
+        var packet = self
+        packet.hat = nil
+        if let gesture, !gesture.classic {
+            packet.gesture = nil
+            packet.extraGesture = gesture
+        }
+        return try JSONEncoder().encode(packet)
+    }
 
     var valid: Bool {
-        version == 1 && x.isFinite && y.isFinite && level.isFinite &&
+        version == 1 && extraGesture == nil && x.isFinite && y.isFinite && level.isFinite &&
         (-1...1).contains(x) && (-1...1).contains(y) && (0...1).contains(level) &&
         (0...9).contains(jobs) && (0...2_147_483_647).contains(event) &&
         (gesture == nil || (gesture?.mood == mood && jobs == 0 && level == 0))
@@ -84,7 +120,13 @@ struct DuckFrame: Codable, Equatable {
 
     static func decodeLine(_ bytes: Data) throws -> DuckFrame {
         guard bytes.count <= 512, bytes.starts(with: Data("data: ".utf8)) else { throw MobileClientError.disconnected }
-        let value = try JSONDecoder().decode(Self.self, from: bytes.dropFirst(6))
+        var value = try JSONDecoder().decode(Self.self, from: bytes.dropFirst(6))
+        value.hat = nil
+        if let cue = value.extraGesture {
+            guard !cue.classic, value.gesture == nil else { throw MobileClientError.disconnected }
+            value.extraGesture = nil
+            value.gesture = cue
+        }
         guard value.valid else { throw MobileClientError.disconnected }
         return value
     }

@@ -13,11 +13,12 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtCore import QEventLoop, QPoint, QPointF, Qt
+from PySide6.QtCore import QEventLoop, QPoint, QPointF, QRectF, Qt
 from PySide6.QtGui import QWheelEvent
 from PySide6.QtWidgets import QApplication
 
 from windows.duck import GESTURES, Behavior, DuckOptions, screen_gaze
+from windows.duck_walk import Display, Trail, distance, footprint, logical_point
 from windows.private_http import Refused
 from windows.shell import Desktop
 from windows.storage import Profile, Store, encode
@@ -25,6 +26,128 @@ from windows.tests.qt_lifetime import dispose
 
 
 class DuckMoods(unittest.TestCase):
+    def test_skate_then_wave_and_yield_to_a_task(self):
+        screen = Display(QRectF(0, 0, 1440, 920), QRectF(0, 40, 1440, 810))
+        trail = Trail()
+        def sample(t, performing=False, reduced=False):
+            trail.update(t, [screen], None, QPointF(270, 431), idle=True, resting=False, wander=True,
+                         reduced=reduced, performing=performing, roll=lambda: .4)
+        sample(0); sample(1.8); sample(2.6)
+        self.assertGreater(trail.gait["ride"], .9)
+        self.assertEqual(trail.gait["flight"], 0)
+        sample(5)
+        self.assertEqual(trail.arrival,"wave")
+        sample(5.5, performing=True)
+        self.assertIsNone(trail.arrival)
+        self.assertIsNone(trail.leg)
+        trail.attend(QPointF(600,240),"action",5.7)
+        sample(5.7); sample(5.9)
+        self.assertEqual(trail.gait["ride"],0)
+        self.assertIsNone(trail.arrival)
+        sample(6.1, reduced=True)
+        self.assertIsNone(trail.leg)
+        self.assertFalse(trail.gait)
+
+    def test_walk_routes_priorities_and_displays(self):
+        main = Display(QRectF(0, 0, 1440, 920), QRectF(0, 40, 1440, 810))
+        left = Display(QRectF(-1280, -300, 1280, 800), QRectF(-1240, -266, 1240, 766))
+        core = QRectF(1240, 336, 136, 124)
+        cursor = QPointF(230, 408)
+        trail = Trail()
+
+        def tick(t, idle=True, wander=True, asleep=False, reduced=False, displays=(main, left)):
+            trail.update(t, displays, core, cursor, idle=idle, resting=asleep,
+                         wander=wander, reduced=reduced, roll=lambda: .25)
+
+        tick(0)
+        home = trail.center
+        self.assertTrue(main.usable.contains(footprint(home)))
+        self.assertFalse(core.intersects(footprint(home)))
+        tick(1.6)
+        tick(1.9)
+        self.assertIsNotNone(trail.leg)
+        self.assertNotEqual(trail.center, home)
+        self.assertGreater(trail.gait["pace"], 0)
+        aim = QPointF(190, 530)
+        trail.attend(aim, "voice", 1.9)
+        tick(1.9, False)
+        tick(2.2, False)
+        self.assertGreater(trail.gait["flight"], 0)
+        self.assertLess(trail.gait["face"], 0)
+        tick(3.1, False)
+        first = trail.center
+        self.assertTrue(92 <= distance(first, aim) <= 158)
+        self.assertIsNone(trail.leg)
+        trail.attend(aim + QPointF(3, 0), "typed", 3.2)
+        trail.release("voice")
+        tick(3.3, False)
+        self.assertEqual(trail.focus.turn, "typed")
+        self.assertIsNone(trail.leg)
+        self.assertEqual(trail.center, first)
+        trail.attend(QPointF(-712, -130), "second", 3.4)
+        tick(3.41, False)
+        self.assertTrue(left.usable.contains(footprint(trail.center)))
+        self.assertTrue(left.usable.contains(footprint(trail.destination)))
+        tick(3.45, False, displays=(main,))
+        self.assertIsNone(trail.focus)
+        self.assertTrue(main.usable.contains(footprint(trail.center)))
+        tick(6)
+        tick(45, wander=False)
+        self.assertEqual(trail.center, home)
+        self.assertIsNone(trail.leg)
+        trail.attend(QPointF(float("nan"), 0), "bad", 45)
+        self.assertIsNone(trail.focus)
+        trail.attend(aim, "brief", 46)
+        tick(46, False, wander=False, reduced=True)
+        self.assertIsNone(trail.leg)
+        self.assertEqual(trail.gait, {})
+        self.assertNotEqual(trail.center, home)
+        tick(51, reduced=True)
+        self.assertIsNone(trail.focus)
+        self.assertEqual(trail.center, home)
+        tick(91, asleep=True)
+        tick(120, asleep=True)
+        self.assertIsNone(trail.leg)
+        tick(150)
+        tick(150.3)
+        trail.recall(150.4)
+        tick(150.4)
+        tick(153)
+        self.assertIsNone(trail.leg)
+        self.assertEqual(trail.center, home)
+        for screen in (main, left):
+            rect = screen.frame
+            for x in (rect.left()+1, rect.center().x(), rect.right()-1):
+                for y in (rect.top()+1, rect.center().y(), rect.bottom()-1):
+                    aim = QPointF(x, y)
+                    spot = screen.beside(aim, home, [core], aim)
+                    self.assertTrue(screen.usable.contains(footprint(spot)))
+                    self.assertGreaterEqual(distance(aim, spot), 92)
+                    self.assertFalse(core.intersects(footprint(spot)))
+
+    def test_walk_avoids_a_cube_near_an_action_in_any_corner(self):
+        rect = QRectF(0, 0, 1340, 810)
+        display = Display(rect, rect)
+        for x in (1, 1339):
+            for y in (1, 809):
+                target = QPointF(x, y)
+                core = QRectF(46 if x == 1 else 1158, 0 if y == 1 else 686, 136, 124)
+                p = display.beside(target, rect.center(), [core], target)
+                self.assertTrue(rect.contains(footprint(p)))
+                self.assertFalse(core.intersects(footprint(p)))
+                self.assertGreaterEqual(distance(p,target), 92)
+
+    def test_walk_mixed_dpi_and_stop_bar(self):
+        displays = [(QRectF(0, 0, 1920, 1080), 1), (QRectF(-2560, -220, 1280, 720), 2)]
+        self.assertEqual(logical_point((-640, 80), displays), QPointF(-1600, -70))
+        self.assertEqual(logical_point((0, 200), displays), QPointF(0, 200))
+        self.assertIsNone(logical_point((-3000, 200), displays))
+        screen = Display(displays[0][0], QRectF(0, 0, 1920, 1040))
+        stop = QRectF(760, 970, 400, 52)
+        target = QPointF(927, 982)
+        point = screen.beside(target, None, [stop], target)
+        self.assertFalse(stop.intersects(footprint(point)))
+
     def test_desk_and_sleep(self):
         self.assertLess(screen_gaze("below", 0.3, 0.4)[1], 0)
         self.assertLess(screen_gaze("right", 0.9, 0.3)[0], 0)
@@ -190,6 +313,55 @@ class DuckDesktop(unittest.TestCase):
         self.assertIsNone(self.duck.speaker)
         self.assertIsNone(self.duck.chime)
 
+    def test_stroll_is_click_through_and_yields_to_tablet(self):
+        self.assertFalse(self.duck.walking)
+        self.assertIsNone(self.duck.walk)
+        self.host.toggle_cube()
+        cube = self.host.cube
+        before = cube.geometry()
+        self.duck.set_wander(False)
+        self.duck.set_walking(True)
+        walk = self.duck.walk
+        self.wait(lambda: walk.picture.loaded and walk.picture.last)
+        self.assertTrue(self.store.get("duck.walking"))
+        self.assertFalse(self.store.get("duck.wander"))
+        self.assertFalse(self.duck.on_desktop)
+        self.assertTrue(walk.isVisible())
+        self.assertTrue(walk.windowFlags() & Qt.WindowTransparentForInput)
+        self.assertTrue(walk.windowFlags() & Qt.WindowDoesNotAcceptFocus)
+        self.assertTrue(walk.testAttribute(Qt.WA_ShowWithoutActivating))
+        self.assertTrue(walk.testAttribute(Qt.WA_TransparentForMouseEvents))
+        self.assertFalse(walk.isActiveWindow())
+        start = walk.pos()
+        aim = QPointF(125, 160)
+        walk.screen_action((125, 160), "turn", None, cube)
+        self.wait(lambda: walk.picture.last.get("pace", 0) > 0)
+        self.wait(lambda: walk.trail.leg is None)
+        self.assertNotEqual(walk.pos(), start)
+        self.assertEqual(cube.geometry(), before)
+        self.assertFalse(walk.geometry().contains(aim.toPoint()))
+        self.assertFalse(set(self.duck.sample("left")) & {"face", "stride", "pace", "flight", "turn"})
+        walk.browser_action(cube, (.5, .5), "web-turn")
+        location = cube.mapToGlobal(QPoint(round(cube.width()/2), round(cube.height()/2)))
+        self.assertEqual(walk.trail.focus.point, QPointF(location))
+        self.assertEqual(walk.trail.focus.turn, "web-turn")
+        self.duck.recall()
+        self.assertIsNone(walk.trail.focus)
+        self.duck.depart("Disposable iPad")
+        self.assertTrue(walk.isHidden())
+        self.assertIsNone(self.duck.walk)
+        self.duck.return_home()
+        self.assertIsNotNone(self.duck.walk)
+        self.duck.session_change(0x02B1, 7)
+        self.assertIsNone(self.duck.walk)
+        self.duck.session_change(0x02B1, 8)
+        self.assertIsNotNone(self.duck.walk)
+        self.duck.set_walking(False)
+        self.assertIsNone(self.duck.walk)
+        self.assertEqual(self.duck.style, "cube")
+        self.assertFalse(self.duck.present)
+        self.assertEqual(cube.geometry(), before)
+
     def test_controls_render_actual_canvas_and_move_back(self):
         self.assertEqual(self.duck.style, "cube")
         self.assertEqual(self.duck.sound, "silent")
@@ -277,8 +449,16 @@ class DuckDesktop(unittest.TestCase):
         pic = self.host.cube.picture
         self.wait(lambda: pic and pic.loaded and pic.last)
         menu = self.duck.gesture_menu(pic)
-        self.assertEqual(len(menu.actions()), len(GESTURES))
-        for gesture, action in zip(GESTURES, menu.actions()):
+        hat=menu.actions()[0]
+        self.assertTrue(hat.isCheckable())
+        old=self.duck.holiday_hat
+        hat.trigger()
+        self.wait(lambda: bool(pic.last.get("hat")) != old)
+        self.assertEqual(self.duck.store.get("duck.hat"),not old)
+        hat.trigger()
+        actions=[a for a in menu.actions() if not a.isSeparator() and not a.isCheckable()]
+        self.assertEqual(len(actions),len(GESTURES))
+        for gesture, action in zip(GESTURES,actions):
             action.trigger()
             self.wait(lambda key=gesture: pic.last.get("gesture") == key)
         self.duck.action("sleeping", False)
@@ -331,6 +511,10 @@ class DuckDesktop(unittest.TestCase):
         pose = second.sample()
         self.assertEqual(pose["gesture"], "glasses")
         self.assertEqual(set(pose), set(frame) | {"gesture"})
+        self.duck.play("tail")
+        turn = second.sample()
+        self.assertEqual(set(turn), set(frame) | {"extraGesture"})
+        self.assertEqual(turn["extraGesture"],"tail")
         self.assertLess(len(encode(pose)), 500)
         self.remote.allow_duck(self.device, False)
         self.assertIsNone(second.sample())
@@ -429,6 +613,16 @@ class DuckDesktop(unittest.TestCase):
             dialog.show_phase("speaking")
             dialog.orb.meter(0.86)
             self.assertEqual(self.duck.sample()["mood"], "speaking")
+            dialog.walk_button.click()
+            active = self.duck.walk
+            self.wait(lambda: active.picture.loaded and active.picture.last)
+            self.assertEqual(active.picture.last["mood"], "speaking")
+            self.assertTrue(dialog.duck_picture.isHidden())
+            self.assertTrue(dialog.orb.isVisible())
+            dialog.walk_button.click()
+            self.assertFalse(self.duck.walking)
+            self.assertIsNone(self.duck.walk)
+            self.assertTrue(dialog.duck_picture.isVisible())
             with patch("windows.local_voice.Speaker", return_value=Mock()):
                 call = LocalVoice(
                     self.host, self.host.active_chat(), dialog, "en", PACKS["en"]

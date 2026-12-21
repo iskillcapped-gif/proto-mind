@@ -246,7 +246,13 @@ class Companion(QObject):
                     or not self.host.duck.can_travel()
                     or self.store.get("phone.devices", {}).get(device) != meta):
                 return None
-            return self.host.duck.sample(seat)
+            frame = self.host.duck.sample(seat)
+            if frame.get("gesture") in ("wave", "ruffle", "heart", "bubble", "firefly", "dance", "skate", "tracks", "tail"):
+                # PM Remote <= 0.3.3 ignores this key instead of rejecting
+                # an unknown member of the original gesture enum.
+                frame = dict(frame)
+                frame["extraGesture"] = frame.pop("gesture")
+            return frame
 
         def finish():
             if self.lease is lease:
@@ -479,7 +485,8 @@ class Companion(QObject):
                         )
 
                     self.tasks.start(
-                        key, content, preserve=True, chat_only=not chat.full, authorized=still_allowed
+                        key, content, preserve=True, chat_only=not chat.full, authorized=still_allowed,
+                        from_paired_device=True,
                     )
             elif kind == "stop":
                 self.tasks.stop(key)

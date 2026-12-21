@@ -44,8 +44,8 @@ struct StudioPreferences: View {
                 Label(L10n.pick("Сервисы и модели", "Connections and models"), systemImage: "slider.horizontal.3")
             }.disabled(chat == nil)
         } footer: {
-            SettingsFooter(L10n.pick("Откройте медиастудию через + в чате. Для монтажа своих файлов подключение не требуется. Выбор сервиса для каждой дорожки можно изменить перед генерацией.",
-                                      "Open Media Studio from + in a chat. Local editing needs no account. Choose a service for each track before generation."))
+            SettingsFooter(L10n.pick("Откройте «Студию» в боковом окне. Для локального монтажа достаточно своих файлов. Сервис и модель можно выбрать отдельно для каждой дорожки.",
+                                      "Choose Studio in a side window. Local editing needs no account. Choose a service for each track before generation."))
         }
     }
 }
@@ -127,6 +127,9 @@ struct StudioPage: View {
             }
         }
         .onAppear { screen.light = scheme == .light; screen.dismiss = dismiss }
+        .onChange(of: scheme) { _, _ in screen.appearance(light: scheme == .light, hue: WorkspacePalette.current.degrees) }
+        .onChange(of: WorkspacePalette.current.degrees) { _, hue in screen.appearance(light: scheme == .light, hue: hue) }
+        .onChange(of: L10n.language.rawValue) { _, _ in screen.appearance(light: scheme == .light, hue: WorkspacePalette.current.degrees) }
         .workspaceDismissDisabled(screen.prompt != nil)
         .workspacePageSize(width: 845, height: 735)
         .workspaceSheet(item: $screen.preview) { StudioPreview(asset: $0) }
@@ -146,8 +149,8 @@ struct StudioPage: View {
                     Text(quote["review"].text).font(.system(size: 14)).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading).lineSpacing(3)
                 }.frame(maxHeight: 250)
-                Text(L10n.pick("Каждый сервис получит текст своей дорожки и выбранный для неё кадр. Стоимость ориентировочная. Итоговое списание зависит от сервиса.",
-                               "Each service gets only its own prompts and selected images. Charges may differ from the estimate."))
+                Text(L10n.pick("Каждый сервис получит текст своей дорожки и выбранное для неё изображение или аудио. Стоимость ориентировочная. Итоговое списание зависит от сервиса.",
+                               "Each service gets only its own prompts and selected images or audio. Charges may differ from the estimate."))
                     .font(.callout).foregroundStyle(.secondary)
             case .disconnect(let route):
                 Label(route.label, systemImage: "key.slash").font(.headline)
@@ -163,7 +166,7 @@ struct StudioPage: View {
                 Button(confirm(item)) { screen.accept(item, key: secret); secret = "" }
                     .buttonStyle(.borderedProminent)
             }
-        }.padding(20).frame(maxWidth: 500).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
+        }.padding(18).frame(maxWidth: 500).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
             .padding(15)
     }
 

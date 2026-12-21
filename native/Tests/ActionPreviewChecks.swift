@@ -81,6 +81,40 @@ extension NativeChecks {
                   "Reveal opens the exact observed page, even behind another expanded panel")
         let bounds = browser.webView.bounds
         let revision = browser.navigationRevision
+        // Exercise PM's actual browser-action path in a nonactivating test
+        // window. The fixture never opens a site or sends system input.
+        app.duck.attachWalk()
+        app.duck.setWalking(true)
+        guard let walker = app.duck.walk else { throw NativeError.message("No desktop companion") }
+        let matching = ActionPreview.BrowserHit(action: .click, marker: marker, revision: revision,
+                                                urlHash: url.hashValue, bounds: bounds)
+        app.watchPage(browser, action: .click, state: state, request: "watch", target: matching)
+        try check(walker.trail.focus == nil, "Detached browser tabs cannot supply a desktop click")
+        let area = NSScreen.screens.first!.visibleFrame
+        let stage = NSPanel(contentRect: CGRect(x:area.minX+10,y:area.minY+10,width:bounds.width,height:bounds.height),
+                            styleMask:[.nonactivatingPanel,.borderless],backing:.buffered,defer:false)
+        stage.isReleasedWhenClosed = false
+        stage.ignoresMouseEvents = true
+        stage.hidesOnDeactivate = false
+        stage.alphaValue = 0
+        stage.contentView = browser.webView
+        stage.orderBack(nil)
+        defer { stage.contentView = nil; stage.orderOut(nil) }
+        let fresh = try await app.executeWorkspaceTool("pm_browser_inspect", args: .object(["browser_id": target]), state: state, request: "watch")
+        let next: JSONValue = .object(["browser_id":target, "action":.string("click"), "element_id":.string("1"),
+                                       "snapshot_id":fresh["snapshot_id"], "text":.string("")])
+        _ = try await browser.webView.evaluateJavaScript("document.querySelector('button').onclick=()=>{document.title='Observed'};true")
+        _ = try await app.executeWorkspaceTool("pm_browser_action", args: next, state: state, request: "watch")
+        let expected = stage.convertPoint(toScreen: CGPoint(x:780,y:460))
+        try check(walker.trail.focus?.request == "watch" && walker.trail.focus.map {
+            DuckTrail.distance($0.point, expected) < 2
+        } == true, "A real WebKit agent click guides Duck to its control, including the flipped Y origin")
+        walker.release("watch")
+        app.watchPage(browser, action: .click, state: state, request: "stale", target: matching)
+        try check(walker.trail.focus == nil, "Stale calls cannot move Duck")
+        stage.contentView = nil
+        stage.orderOut(nil)
+        app.duck.setWalking(false)
         for hit in [
             ActionPreview.BrowserHit(action: .click, marker: marker, revision: revision - 1, urlHash: url.hashValue, bounds: bounds),
             ActionPreview.BrowserHit(action: .click, marker: marker, revision: revision, urlHash: nil, bounds: bounds),

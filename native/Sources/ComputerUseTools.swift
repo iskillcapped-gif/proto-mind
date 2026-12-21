@@ -84,17 +84,19 @@ final class ComputerUseController {
     private var restoreOnRelease = false
     private var heldMouse: CGEventFlags?
     private var checkAccess: (() throws -> Void)?
+    private var attention: ((CGPoint?) -> Void)?
 
-    func claim(_ ticket: ComputerInputQueue.Ticket, validate: @escaping () throws -> Void) {
+    func claim(_ ticket: ComputerInputQueue.Ticket, attention: ((CGPoint?) -> Void)? = nil, validate: @escaping () throws -> Void) {
         restore?.cancel()
         if lastRequest != ticket.request { releaseMouse() }
         lastRequest = ticket.request
         checkAccess = validate
+        self.attention = attention
     }
 
     func finish(_ ticket: ComputerInputQueue.Ticket) {
         guard queue.owner == ticket else { return }
-        checkAccess = nil
+        checkAccess = nil; attention = nil
         if (restoreOnRelease || Task.isCancelled) && lastRequest == ticket.request { restoreWindows() }
         else if lastRequest == ticket.request {
             // Keep the task's viewer available between observations without
@@ -145,7 +147,10 @@ final class ComputerUseController {
         if step.action == "drag" || step.action == "mouse_down" { return true }
         let target = step.start ?? pointer
         let hit = NSPoint(x: target.x, y: CGDisplayBounds(CGMainDisplayID()).height - target.y)
-        let number = NSWindow.windowNumber(at: hit, belowWindowWithWindowNumber: 0)
+        var number = NSWindow.windowNumber(at: hit, belowWindowWithWindowNumber: 0)
+        if NSApp.windows.contains(where: { $0 is DuckWalkPanel && $0.windowNumber == number }) {
+            number = NSWindow.windowNumber(at: hit, belowWindowWithWindowNumber: number)
+        }
         return NSApp.windows.contains { $0.isVisible && $0.windowNumber == number }
     }
 
@@ -272,6 +277,24 @@ final class ComputerUseController {
     private static func normalWindows() -> [[String: Any]] {
         let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
         return windows.filter { ($0[kCGWindowLayer as String] as? Int) == 0 && ($0[kCGWindowAlpha as String] as? Double ?? 1) > 0 }
+    }
+
+    /// Read only on a real action with walking enabled. A partial match
+    /// (e.g. "Text" for TextEdit) must never select a different application.
+    static func duckWindows(for name: String) -> [CGRect] {
+        let pids = Set(NSWorkspace.shared.runningApplications.compactMap { app -> pid_t? in
+            guard app.processIdentifier != getpid(),
+                  [app.bundleIdentifier, app.localizedName, app.bundleURL?.deletingPathExtension().lastPathComponent]
+                    .contains(where: { $0?.caseInsensitiveCompare(name) == .orderedSame }) else { return nil }
+            return app.processIdentifier
+        })
+        guard !pids.isEmpty else { return [] }
+        return normalWindows().compactMap { window in
+            guard let pid = window[kCGWindowOwnerPID as String] as? Int, pids.contains(pid_t(pid)),
+                  let values = window[kCGWindowBounds as String] as? NSDictionary,
+                  let r = CGRect(dictionaryRepresentation: values), r.width > 40, r.height > 40 else { return nil }
+            return r
+        }
     }
 
     /// The app that owns the frontmost ordinary window at a screen point.
@@ -453,6 +476,7 @@ final class ComputerUseController {
         default: try await ensureTarget(capture, at: at)
         }
         try check()
+        attention?(["type", "key", "hold_key"].contains(step.action) ? nil : step.end ?? at)
         switch step.action {
         case "move": Self.mouse(.mouseMoved, at: at)
         case "click", "double_click", "triple_click", "right_click", "middle_click":

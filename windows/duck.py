@@ -37,6 +37,15 @@ GESTURES = {
     "shrimp": ("Catch a shrimp", "Поймать креветку"),
     "yawn": ("Yawn", "Зевнуть"),
     "nod": ("Nod off", "Клевать носом"),
+    "wave": ("Wave hello", "Помахать крылышком"),
+    "ruffle": ("Fluff up", "Распушить пёрышки"),
+    "heart": ("Send a heart", "Послать сердечко"),
+    "bubble": ("Blow a bubble", "Надуть пузырь"),
+    "firefly": ("Catch a firefly", "Поймать светлячка"),
+    "dance": ("Headphone dance", "Танец в наушниках"),
+    "skate": ("Go skateboarding", "Прокатиться на скейте"),
+    "tracks": ("Follow the footprints", "Чьи тут следы?"),
+    "tail": ("Show off the tail", "Показать хвостик"),
 }
 # Mirror DuckRhythm in DuckState.swift. Only the timer, not the animation,
 # runs twice as fast between midnight and 05:00 local time.
@@ -44,11 +53,16 @@ CURIOUS, DROWSY, ASLEEP = 120, 300, 600
 DURATION = 6
 BEATS = (
     (CURIOUS, "look"),
+    (135, "wave"),
     (149, "glasses"),
+    (166, "bubble"),
     (182, "stretch"),
+    (198, "ruffle"),
     (214, "shrimp"),
-    (249, "look"),
-    (278, "glasses"),
+    (232, "dance"),
+    (249, "heart"),
+    (266, "skate"),
+    (283, "firefly"),
     (DROWSY, "yawn"),
     (323, "nod"),
     (357, "nod"),
@@ -241,6 +255,12 @@ class DesktopDuck(QObject):
         if self.sound not in SOUNDS:
             self.sound = "silent"
         self.bedtime = self.store.get("duck.bedtime", True)
+        self.walking = self.store.get("duck.walking", False) is True
+        self.wander = self.store.get("duck.wander", True) is True
+        today = datetime.now()
+        season = (today.month == 12 and today.day >= 15) or (today.month == 1 and today.day <= 7)
+        self.holiday_hat = self.store.get("duck.hat", season) is True
+        self.walk = None
         self.reduced = self.store.get("duck.reduced", False) is True
         self.behavior = Behavior(time.monotonic())
         self.resting = False
@@ -298,11 +318,54 @@ class DesktopDuck(QObject):
 
     @property
     def present(self):
-        return self.style == "duck" or self.visitor is not None
+        return self.style == "duck" or self.visitor is not None or self.walking
 
     @property
     def on_desktop(self):
-        return self.style == "duck" and self.visitor is None
+        return self.style == "duck" and self.visitor is None and not self.walking
+
+    def sync_walk(self):
+        if self.walking and self.visitor is None and self.can_travel():
+            if self.walk is None:
+                from windows.duck_walk import DuckWalk
+                try:
+                    if not self.watch_session():
+                        raise OSError("Session notifications unavailable")
+                    self.walk = DuckWalk(self)
+                except (OSError, RuntimeError, ImportError, ValueError):
+                    self.set_walking(False)
+        elif self.walk is not None:
+            walk, self.walk = self.walk, None
+            walk.stop()
+
+    def set_walking(self, enabled):
+        if self.walking == bool(enabled):
+            return
+        self.store.set("duck.walking", bool(enabled))
+        self.walking = bool(enabled)
+        self.watch_scroll()
+        self.sync_walk()
+        if self.visitor is None:
+            self.action("idle", False)
+        else:
+            self.changed.emit()
+
+    def set_holiday_hat(self, enabled):
+        self.store.set("duck.hat", bool(enabled))
+        self.holiday_hat = bool(enabled)
+        self.changed.emit()
+
+    def set_wander(self, enabled):
+        if self.wander == bool(enabled):
+            return
+        self.store.set("duck.wander", bool(enabled))
+        self.wander = bool(enabled)
+        self.changed.emit()
+
+    def recall(self):
+        if self.walk:
+            self.action("idle", False)
+            self.walk.recall()
 
     def set_style(self, value):
         if value in STYLES and value != self.style:
@@ -359,6 +422,7 @@ class DesktopDuck(QObject):
             self.behavior.activity(time.monotonic())
             self.next_query = 0
             self.pointer = None
+        self.sync_walk()
 
     def can_travel(self):
         return not self.closed and not self.locked and not self.host.closing
@@ -366,11 +430,13 @@ class DesktopDuck(QObject):
     def depart(self, name):
         self.silence()
         self.visitor = name
+        self.sync_walk()
         self.watch_scroll()
         self.action("idle", False)
 
     def return_home(self):
         self.visitor = None
+        self.sync_walk()
         self.watch_scroll()
         self.pointer = None
         self.action("idle", False)
@@ -384,9 +450,9 @@ class DesktopDuck(QObject):
         self.message = None
 
     def show_bubble(self):
-        cube = self.host.cube
+        cube = self.walk or self.host.cube
         if (
-            not self.on_desktop
+            not (self.on_desktop or self.walk)
             or not self.can_travel()
             or not cube.isVisible()
             or self.host.voice_active()
@@ -418,12 +484,13 @@ class DesktopDuck(QObject):
         if not self.message or not isValid(self.message):
             return
         msg = self.message
-        cube = self.host.cube
+        cube = self.walk or self.host.cube
         area = cube.screen().availableGeometry()
-        center = cube.mapToGlobal(cube.area.center())
-        y = center.y() - cube.area.height() // 2 - msg.height() - 8
+        body = cube.rect() if self.walk else cube.area
+        center = cube.mapToGlobal(body.center())
+        y = center.y() - body.height() // 2 - msg.height() - 8
         if y < area.top():
-            y = center.y() + cube.area.height() // 2 + 37
+            y = center.y() + body.height() // 2 + (8 if self.walk else 37)
         msg.move(
             max(
                 area.left() + 4,
@@ -446,6 +513,7 @@ class DesktopDuck(QObject):
             watch_session(self.watched, False)
             self.watched = None
         self.closed = True
+        self.sync_walk()
         self.watch_scroll()
         self.clear_bubble()
         self.silence()
@@ -454,7 +522,7 @@ class DesktopDuck(QObject):
         self.clear_bubble()
         self.behavior.action(mood, time.monotonic())
         self.resting = self.behavior.forced
-        if mood == "night" and self.on_desktop:
+        if mood == "night" and (self.on_desktop or self.walk):
             self.show_later.start()
         self.changed.emit()
         self.silence()
@@ -483,7 +551,15 @@ class DesktopDuck(QObject):
 
     def gesture_menu(self, parent):
         menu = QMenu(t("Duck antics", "Утиные дела"), parent)
+        hat = menu.addAction(t("Holiday hat", "Новогодняя шапка"))
+        hat.setCheckable(True)
+        hat.setChecked(self.holiday_hat)
+        hat.triggered.connect(self.set_holiday_hat)
+        menu.aboutToShow.connect(lambda: hat.setChecked(self.holiday_hat))
+        menu.addSeparator()
         for gesture, labels in GESTURES.items():
+            if gesture in ("wave", "bubble"):
+                menu.addSeparator()
             menu.addAction(t(*labels)).triggered.connect(
                 lambda checked=False, key=gesture: self.play(key)
             )
@@ -685,6 +761,8 @@ class DesktopDuck(QObject):
             if frame["mood"] == "idle":
                 frame["mood"] = "speaking"
             frame["level"] = unit(0.48 + math.sin(now * 29) * 0.32)
+        if seat is None and self.holiday_hat:
+            frame["hat"] = True
         return frame
 
 
@@ -699,6 +777,7 @@ class DuckPicture(QWidget):
 
         self.duck = duck
         self.compact = compact
+        self.motion = None
         self.loaded = False
         self.dead = False
         self.writing = False
@@ -778,6 +857,8 @@ class DuckPicture(QWidget):
         if self.dead or not self.loaded or self.writing or not self.isVisible():
             return
         row = self.duck.sample()
+        if self.motion:
+            self.motion(row)
         # Keep the final tucked-in frame. Continue sampling input, including
         # stationary scrolling, but stop requesting frames from Chromium.
         now = time.monotonic()
@@ -787,7 +868,7 @@ class DuckPicture(QWidget):
         else:
             self.sleep_since = None
         parked = self.sleep_since is not None and now - self.sleep_since > 3.2
-        if self.parked and parked:
+        if self.parked and parked and (self.last or {}).get("hat") == row.get("hat"):
             return
         if parked != self.parked:
             self.parked = parked
@@ -850,6 +931,17 @@ class DuckOptions(QFrame):
             lambda i: self.duck.set_style(STYLES[i])
         )
         self.layout_box.addWidget(self.styles)
+        self.walking = QCheckBox(t("Let Duck roam", "Отпустить Уточку гулять"))
+        self.walking.toggled.connect(self.duck.set_walking)
+        self.layout_box.addWidget(self.walking)
+        self.wander = QCheckBox(t("Idle strolls", "Самостоятельные прогулки"))
+        self.wander.toggled.connect(self.duck.set_wander)
+        self.layout_box.addWidget(self.wander)
+        self.walk_hint = text("", 13, SOFT, wrap=True)
+        self.layout_box.addWidget(self.walk_hint)
+        self.recall = QPushButton()
+        self.recall.clicked.connect(self.duck.recall)
+        self.layout_box.addWidget(self.recall)
         self.options = QWidget()
         self.layout_box.addWidget(self.options)
         self.actions = QVBoxLayout(self.options)
@@ -933,9 +1025,24 @@ class DuckOptions(QFrame):
     def set_reduced(self, value):
         self.duck.store.set("duck.reduced", bool(value))
         self.duck.reduced = bool(value)
+        self.refresh()
 
     def refresh(self):
-        self.options.setVisible(self.duck.style == "duck")
+        self.walking.setChecked(self.duck.walking)
+        self.wander.setChecked(self.duck.wander)
+        self.wander.setVisible(self.duck.walking)
+        self.wander.setEnabled(not self.duck.reduced)
+        self.walk_hint.setVisible(self.duck.walking)
+        self.walk_hint.setText(
+            t("Reduce motion is on. Duck appears beside actions without animation and skips idle strolls.",
+              "Включено уменьшение движения. Уточка появляется рядом с действием без анимации и не гуляет сама.")
+            if self.duck.reduced else
+            t("Duck follows the assistant’s actions and lets clicks through. The cube stays put. Turn off idle strolls to keep Duck near the cube between tasks.",
+              "Уточка подходит к действиям помощника и пропускает клики. Кубик остаётся на месте. Отключите самостоятельные прогулки, если хотите, чтобы между задачами она ждала у кубика.")
+        )
+        self.recall.setVisible(self.duck.walking and self.duck.visitor is None)
+        self.recall.setText(t("Back to cube", "К кубику") if self.host.cube.enabled_mode else t("Back to edge", "К краю экрана"))
+        self.options.setVisible(self.duck.style == "duck" or self.duck.walking)
         self.launch.setVisible(not self.host.cube.enabled_mode)
         self.styles.setCurrentIndex(STYLES.index(self.duck.style))
         if self.duck.on_desktop and not self.preview:

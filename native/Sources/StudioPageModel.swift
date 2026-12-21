@@ -13,7 +13,10 @@ final class StudioPageModel: ObservableObject {
     weak var model: AppModel?
     let studio: MediaStudio
     let id: UUID
-    let page: String
+    private(set) var page: String
+    private let slot: String?
+    private var desk: String { id.uuidString + "|" + (slot ?? "standalone") }
+    private var navigation: String?
     private var assistant: String
     private(set) weak var destination: WorkspacePresentations?
     weak var web: WKWebView?
@@ -25,13 +28,16 @@ final class StudioPageModel: ObservableObject {
     var dismiss: (() -> Void)?
     private var ended = false
     private var loading = 0
+    private var webReady = false
     private var jobs: [JSONValue] = []
     private var updates: AnyCancellable?
     private var watching: AnyCancellable?
+    private var sharing: AnyCancellable?
     private var wasRunning = false
 
-    init(model: AppModel, chat: UUID, page: String, assistant: String, destination: WorkspacePresentations) {
+    init(model: AppModel, chat: UUID, page: String, assistant: String, destination: WorkspacePresentations, slot: String? = nil) {
         self.model = model
+        self.slot = slot
         studio = model.studio
         id = chat
         self.page = page
@@ -40,6 +46,10 @@ final class StudioPageModel: ObservableObject {
         updates = studio.events.sink { [weak self] pair in
             guard let self, pair.0 == id else { return }
             push("live", value: pair.1)
+        }
+        sharing = studio.sharedChanges.sink { [weak self] change in
+            guard let self, ready, change.0 == nil || change.0 == id else { return }
+            push("shared", extra: change.1)
         }
         watching = studio.$active.sink { [weak self] ids in
             guard let self else { return }
@@ -54,17 +64,48 @@ final class StudioPageModel: ObservableObject {
         }
     }
 
+    func attach(_ view: WKWebView) {
+        loading += 1
+        web = view
+        webReady = false
+    }
+
+    func didLoad(_ view: WKWebView) async {
+        guard web === view, !ended else { return }
+        webReady = true
+        await reload()
+    }
+
+    func navigate(page: String, assistant: String) {
+        guard !ended, prompt == nil else { return }
+        self.page = page
+        self.assistant = assistant
+        navigation = page
+        if web != nil && webReady && ready {
+            Task { @MainActor [weak self] in await self?.reload() }
+        }
+    }
+
+    func appearance(light: Bool, hue: Int?) {
+        self.light = light
+        if ready {
+            push("appearance", extra: ["lang": .string(L10n.language.rawValue), "light": .bool(light),
+                                       "hue": hue.map { .number(Double($0)) } ?? .null])
+        }
+    }
+
     func end() {
         ended = true
         prompt = nil
         updates = nil
         watching = nil
+        sharing = nil
         dismiss = nil
         web = nil
     }
 
     func push(_ kind: String, value: JSONValue = .null, extra: [String: JSONValue] = [:]) {
-        guard !ended, let web else { return }
+        guard !ended, webReady, let web else { return }
         var fields = extra
         fields["type"] = .string(kind)
         fields["value"] = value
@@ -79,21 +120,28 @@ final class StudioPageModel: ObservableObject {
     }
 
     func reload(imported: JSONValue = .null, done: Bool = false, message: String = "") async {
-        guard !ended else { return }
+        guard !ended, webReady else { return }
         loading += 1
         let current = loading
         do {
             var state = try await studio.rpc("state", chat: id, ["assistant": .string(assistant)])
             guard !ended, current == loading else { return }
-            if assistant.isEmpty, let draft = studio.drafts[id], case .object(var fields) = state {
+            let broughtPlan = !assistant.isEmpty
+            if !broughtPlan, slot == nil, let draft = studio.drafts[id], case .object(var fields) = state {
                 fields["draft"] = draft
                 state = .object(fields)
             }
             assistant = ""
+            let jump = navigation
+            navigation = nil
             jobs = state["jobs"].items
             push("state", value: state, extra: [
                 "lang": .string(L10n.language.rawValue), "light": .bool(light),
                 "page": .string(page), "active": .bool(studio.active.contains(id)),
+                "open": jump.map(JSONValue.string) ?? .null,
+                "book": studio.desks[desk] ?? .null, "storyboard": .bool(broughtPlan),
+                "chat": .string(model?.conversations.first(where: { $0.id == id })?.displayTitle ?? ""),
+                "hue": WorkspacePalette.current.degrees.map { .number(Double($0)) } ?? .null,
                 "linked": .array(studio.linked.sorted().map(JSONValue.string)),
                 "imported": imported, "done": .bool(done), "message": .string(message)
             ])
@@ -107,11 +155,15 @@ final class StudioPageModel: ObservableObject {
     }
 
     func receive(_ raw: String) {
-        guard !ended, raw.utf8.count <= 256_000,
+        guard !ended, raw.utf8.count <= 820_000,
               let request = try? JSONDecoder().decode(JSONValue.self, from: Data(raw.utf8)) else { return }
         if request["op"].text == "stash" {
             guard request["plan"]["items"].items.count <= 12 else { return }
-            studio.drafts[id] = request["plan"]
+            if slot == nil { studio.drafts[id] = request["plan"] }
+            if request["book"]["version"].integer == 1 {
+                studio.desks[desk] = request["book"]
+                if navigation == nil { page = request["book"]["page"].text }
+            }
             return
         }
         perform { [self] in try await handle(request) }
@@ -132,7 +184,12 @@ final class StudioPageModel: ObservableObject {
         guard let model else { return }
         let op = request["op"].text
         switch op {
+        case "previews":
+            guard (1...4).contains(request["ids"].items.count) else { return }
+            let result = try? await studio.rpc("previews", chat: id, ["ids": request["ids"]])
+            push("previews", value: result ?? .object([:]), extra: ["ids":request["ids"]])
         case "review":
+            guard prompt == nil, !studio.active.contains(id) else { push("cancel"); return }
             let quote = try await studio.rpc("quote", chat: id, [
                 "plan": request["plan"], "ru": .bool(L10n.language.rawValue == "ru")
             ])
@@ -149,13 +206,14 @@ final class StudioPageModel: ObservableObject {
             try await studio.run(id, previous: job)
         case "stop": prompt = .stop
         case "reload": await reload()
-        case "pick": pick(model, picture: request["picture"].flag)
+        case "pick": pick(model, picture: request["picture"].flag, audio: request["audio"].flag)
         case "save", "play":
             let asset = try await studio.resolve(id, asset: request["id"].text)
             guard !ended else { return }
             if op == "play" { preview = asset } else { asset.save(model, in: destination) }
         case "defaults":
-            _ = try await studio.rpc("defaults", chat: id, ["defaults": request["defaults"]])
+            let saved = try await studio.rpc("defaults", chat: id, ["defaults": request["defaults"]])
+            studio.sharedChanges.send((nil, ["defaults": saved["defaults"]]))
             await reload(message: L10n.pick("Сохранено", "Saved"))
         case "voices":
             let key = try await studio.credential(.eleven, id: id)
@@ -187,6 +245,7 @@ final class StudioPageModel: ObservableObject {
                                                    "Send or clear the draft in the active chat first."))
             }
             context.setDraft(L10n.pick("🎬 Студия · ", "🎬 Studio · ") + text)
+            push("briefed")
             dismiss?()
         default: push("cancel")
         }
@@ -208,12 +267,13 @@ final class StudioPageModel: ObservableObject {
         }
     }
 
-    private func pick(_ app: AppModel, picture: Bool) {
+    private func pick(_ app: AppModel, picture: Bool, audio: Bool) {
         let picker = NSOpenPanel()
         picker.canChooseDirectories = false
         picker.allowsMultipleSelection = false
-        picker.allowedContentTypes = [.png, .jpeg] + (picture ? [] :
-            ["mp4", "mov", "webm", "wav", "m4a", "mp3"].compactMap { UTType(filenameExtension: $0) })
+        let formats = audio ? ["wav","m4a","mp3"] : picture ? ["png","jpg","jpeg"] :
+            ["png","jpg","jpeg","mp4","mov","webm","wav","m4a","mp3"]
+        picker.allowedContentTypes = formats.compactMap { UTType(filenameExtension: $0) }
         app.presentFilePicker(picker, in: destination) { [weak self] status in
             guard let self, !ended else { return }
             guard status == .OK, let url = picker.url else { push("cancel"); return }
@@ -222,10 +282,25 @@ final class StudioPageModel: ObservableObject {
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                 let asset = try await self.studio.rpc("import", chat: self.id, ["path": .string(url.path)])
                 try app.keepStudioChat(self.id)
+                self.studio.sharedChanges.send((self.id, ["asset": asset]))
                 await self.reload(imported: asset)
             }
         }
     }
+}
+
+private enum StudioArtwork {
+    static let document: String? = {
+        let bundle = Bundle.main
+        guard let source = bundle.url(forResource: "media_studio", withExtension: "html"),
+              var html = try? String(contentsOf: source, encoding: .utf8) else { return nil }
+        for (tag,name,ext) in [("__PM_STUDIO_ART__","studio-atlas","jpg"),("__PM_STUDIO_PULSE__","studio-pulse","png")] {
+            guard let path = bundle.url(forResource: name, withExtension: ext),
+                  let data = try? Data(contentsOf: path) else { return nil }
+            html = html.replacingOccurrences(of: tag, with: data.base64EncodedString())
+        }
+        return html
+    }()
 }
 
 struct StudioWeb: NSViewRepresentable {
@@ -245,7 +320,7 @@ struct StudioWeb: NSViewRepresentable {
             decisionHandler(allowed ? .allow : .cancel)
         }
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            Task { [weak screen] in await screen?.reload() }
+            Task { [weak screen] in await screen?.didLoad(webView) }
         }
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             screen?.error = L10n.pick("Откройте студию снова.", "Please reopen Studio.")
@@ -267,9 +342,8 @@ struct StudioWeb: NSViewRepresentable {
         view.navigationDelegate = context.coordinator
         view.allowsLinkPreview = false
         view.allowsBackForwardNavigationGestures = false
-        screen.web = view
-        if let source = Bundle.main.url(forResource: "media_studio", withExtension: "html"),
-           let html = try? String(contentsOf: source, encoding: .utf8) {
+        screen.attach(view)
+        if let html = StudioArtwork.document {
             view.loadHTMLString(html, baseURL: nil)
         } else {
             Task { screen.error = L10n.pick("Переустановите приложение целиком.", "Install the complete app.") }

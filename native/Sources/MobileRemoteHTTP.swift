@@ -194,7 +194,7 @@ private final class MobileHTTPPeer: @unchecked Sendable {
         guard let frame = value, frame.valid else { close(); return }
         let now = ProcessInfo.processInfo.systemUptime
         guard frame != previous || now-lastWrite >= 0.83 else { nextFrame(); return }
-        guard let data = try? JSONEncoder().encode(frame), data.count < 490 else { close(); return }
+        guard let data = try? frame.wireData(), data.count < 490 else { close(); return }
         previous = frame; lastWrite = now
         var chunk = Data((String(data.count + 8, radix: 16) + "\r\ndata: ").utf8)
         chunk.append(data); chunk.append(Data("\n\n\r\n".utf8))

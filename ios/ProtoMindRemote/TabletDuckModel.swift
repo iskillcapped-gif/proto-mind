@@ -9,6 +9,9 @@ final class TabletDuckModel: ObservableObject {
     @Published private(set) var link: Link = .local
     @Published private(set) var mood: DuckMood = .idle
     @Published private(set) var gesture: DuckGesture?
+    @Published var holidayHat = UserDefaults.standard.object(forKey: "duck.hat") as? Bool ?? DuckRhythm.hatSeason() {
+        didSet { UserDefaults.standard.set(holidayHat, forKey: "duck.hat") }
+    }
     @Published private(set) var answering = false
     @Published private(set) var showingReply = false
     @Published var draft = "" {
@@ -188,6 +191,7 @@ final class TabletDuckModel: ObservableObject {
         } else if answering && [.idle,.sleepy,.sleeping].contains(frame.mood) {
             frame.mood = .thinking; frame.gesture = nil
         }
+        frame.hat = holidayHat ? true : nil
         if mood != frame.mood { mood = frame.mood }
         if gesture != frame.gesture { gesture = frame.gesture }
         let asleep = frame.mood == .sleeping || frame.mood == .night

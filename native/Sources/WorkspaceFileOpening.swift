@@ -11,6 +11,7 @@ extension WorkspacePanelModel {
         case .terminal(let terminal): return terminal.conversationID
         case .answer(let answer): return answer.conversationID
         case .browser(let browser): return browser.bookmarkChatID
+        case .studio(let screen): return screen.id
         case nil: return filesSelected ? filesChatID : nil
         }
     }

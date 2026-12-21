@@ -1,6 +1,6 @@
 # Proto-Mind for Windows
 
-**0.90.3 · Windows x64 preview** · [Первый запуск на русском](START_RU.md)
+**0.91.1 · Windows x64 preview** · [Первый запуск на русском](START_RU.md)
 
 The Windows desktop runs locally on the PC. It shares the Python engine and
 provider protocols with macOS. The Qt interface, floating cube, audio devices,
@@ -13,14 +13,25 @@ You can also right-click the floating cube and choose **Use Duck**. Existing dra
 preview, task badges and voice controls keep working. Click the microphone for the
 normal voice experience. Short reactions are silent until you choose Chirps or Voice.
 
-Right-click Duck and select **Duck antics** to preview any of the six gestures.
+In **0.90.5** right-click the cube and choose **Let Duck roam**, or press the
+bird button in a voice call. A separate Duck approaches actions in an approved
+window or a visible PM browser tab. She lets clicks through and the cube stays
+put. Turn off **Idle strolls** for task-only motion. **Call Duck to cube**
+interrupts a stroll. **End Duck’s walk** restores your previous desktop
+character. These switches also appear in **Settings → Appearance**. Walking
+pauses during a visit to a paired tablet.
+
+In 0.91.1, right-click Duck or the cube and choose **Duck antics**.
+Try all 15 gestures, including the side view, tail wiggle, dance and skateboard.
+**Holiday hat** switches the hat on or off. Before a manual choice, Duck wears
+it from December 15 to January 7. An active task takes precedence over a performance.
 After two idle minutes Duck looks around, adjusts her glasses, stretches or
 catches a shrimp. At five minutes she yawns and nods off. After ten minutes
 she sleeps. From midnight to 5 AM local time, those waits are halved.
 Scrolling also counts, even if the pointer stays still. Choose **Sleep**
 to keep her asleep while you read, or **Wake** to bring her back.
 
-On iPad or iPhone, open [PM Remote 0.3.3](../ios/README.md). Approve pairing over your
+On iPad or iPhone, open [PM Remote 0.3.4](../ios/README.md). Approve pairing over your
 private Tailscale Serve connection and enable Duck next to the device on the PC.
 The pose-only stream shares gaze, voice level and aggregate activity, including
 tasks in chats without transcript access. Close the tablet view to bring Duck back.
@@ -33,8 +44,17 @@ Open **Settings → Appearance → Interface color**. Pick a swatch or drag the
 spectrum to recolor your windows, floating cube and Pulse avatar. **Reset**
 restores the original look. The color belongs to this local profile.
 
+A direct PM Remote message to the shared home chat can use the PM messenger
+tabs when that chat already has full desktop access and PM controls enabled.
+Turning off sharing or disconnecting the device revokes further messenger actions.
+A Codex wait appears in the activity log and can be interrupted.
+
 The desktop app includes [Media Studio](../native/MEDIA_STUDIO.md#english-quick-start).
-Open **+ → Media Studio** to edit clips locally. Use **Services** to connect generators.
+Open a side window and choose **Studio**. If a tab is already open, use **Tabs and tools → Studio**.
+The **+ → Media Studio** chat shortcut uses the same tab. Pick a talking avatar, video, song,
+voiceover, sound effects or the local editor. Each side window keeps separate session drafts.
+Files belong to the originating chat. Open **Services** to connect generators. Talking avatars
+use Runway API credits. A local mix can be exported offline.
 API chats support a web toggle and image attachments on compatible models.
 
 [GPT Live 1.2 screen sharing](../native/LIVE_SCREEN.md) uses a separately billed OpenAI API key.
@@ -86,8 +106,8 @@ available. The preview does not grant screen access or save images in chat histo
 
 ## Install the preview
 
-Download the [Windows x64 installer](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.90.3-beta/Proto-Mind-0.90.3-Windows-x64-Setup.exe)
-and [SHA256SUMS](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.90.3-beta/SHA256SUMS).
+Download the [Windows x64 installer](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.91.1-beta/Proto-Mind-0.91.1-Windows-x64-Setup.exe)
+and [SHA256SUMS](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.91.1-beta/SHA256SUMS).
 This preview has no publisher signature. It has been tested on
 a hosted Windows Server x64 desktop. A Windows 11 PC with real audio devices
 is the recommended next testing environment. No ARM64 build has been tested.
@@ -96,7 +116,7 @@ is the recommended next testing environment. No ARM64 build has been tested.
    Compare against a checksum obtained through a trusted channel before running.
 
    ```powershell
-   $setup = 'Proto-Mind-0.90.3-Windows-x64-Setup.exe'
+   $setup = 'Proto-Mind-0.91.1-Windows-x64-Setup.exe'
    $rows = @(Get-Content -LiteralPath .\SHA256SUMS | Where-Object {
        $_ -match ('^[0-9a-f]{64}\s+\*?' + [regex]::Escape($setup) + '$')
    })

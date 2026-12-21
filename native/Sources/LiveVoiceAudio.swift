@@ -71,6 +71,7 @@ final class LiveVoiceAudio {
     var onPlaybackLevel: ((Double) -> Void)?
     private var engine: AVAudioEngine?
     private var player: AVAudioPlayerNode?
+    private(set) var repliesMuted = false
     private var capture: LiveVoiceCapture?
     private var queuedFrames = 0
     private var playbackLevels: [Double] = []
@@ -143,12 +144,10 @@ final class LiveVoiceAudio {
         mutedInput.outputVolume = 0
         engine.connect(mutedInput, to: engine.mainMixerNode, format: format)
         engine.connect(engine.mainMixerNode, to: engine.outputNode, format: format)
-        let player = AVAudioPlayerNode()
-        engine.attach(player)
-        engine.connect(player, to: engine.mainMixerNode, format: playbackFormat)
+        attachPlayback(to: engine)
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in capture.receive(buffer) }
-        self.engine = engine; self.capture = capture; self.player = player
-        do { engine.prepare(); try engine.start(); player.play() }
+        self.capture = capture
+        do { engine.prepare(); try engine.start(); if !repliesMuted { player?.play() } }
         catch { stop(); throw error }
         observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
             Task { @MainActor in
@@ -183,7 +182,7 @@ final class LiveVoiceAudio {
                     // Recreating it here repeats that negotiation indefinitely.
                     self.logger.info("Restarting the existing voice audio graph after configuration change")
                     self.clearPlayback()
-                    engine.prepare(); try engine.start(); self.player?.play()
+                    engine.prepare(); try engine.start(); if !self.repliesMuted { self.player?.play() }
                 } else {
                     self.logger.info("Rebuilding voice audio for a changed microphone format")
                     self.releaseEngine(); try self.startEngine()
@@ -198,8 +197,26 @@ final class LiveVoiceAudio {
         enabled && (recovering || recovery != nil || lastCapture.map { Date().timeIntervalSince($0) < 3 } == true)
     }
 
+    /// Attaching a player is separate from opening the microphone. It can
+    /// also run in an offline AVAudioEngine for deterministic audio checks.
+    func attachPlayback(to engine: AVAudioEngine) {
+        let player = AVAudioPlayerNode()
+        engine.attach(player)
+        engine.connect(player, to: engine.mainMixerNode, format: playbackFormat)
+        self.engine = engine
+        self.player = player
+    }
+
+    /// Keep capture, echo cancellation and the transport live. The queue
+    /// is discarded, so unmuting never replays a buffered phrase.
+    func setRepliesMuted(_ value: Bool) {
+        guard repliesMuted != value else { return }
+        repliesMuted = value
+        if value { clearPlayback() }
+    }
+
     func play(_ data: Data) throws {
-        guard let player, !data.isEmpty else { return }
+        guard !repliesMuted, let player, !data.isEmpty else { return }
         guard data.count % 2 == 0, data.count <= 192_000 else { throw NativeError.message(L10n.text("Неверный формат звука GPT Live.")) }
         let frames = data.count / 2
         guard queuedFrames + frames <= 24_000 * 5 else { throw NativeError.message(L10n.text("Воспроизведение отстаёт. Голос остановлен, чтобы не проигрывать устаревшие ответы.")) }
@@ -211,6 +228,12 @@ final class LiveVoiceAudio {
                 let value = bytes.loadUnaligned(fromByteOffset: index * 2, as: Int16.self).littleEndian
                 samples[index] = Float(value) / 32768
             }
+        }
+        // stop() discards all scheduled buffers. Restart lazily, only for
+        // audio received after the user turns the speaker back on.
+        if !player.isPlaying {
+            guard engine?.isRunning == true else { return }
+            player.play()
         }
         queuedFrames += frames
         playbackLevels.append(LiveVoiceSignal.level(data))
@@ -237,8 +260,12 @@ final class LiveVoiceAudio {
     private func releaseEngine() {
         generation = UUID()
         if let observer { NotificationCenter.default.removeObserver(observer) }; observer = nil
-        capture?.stop(); capture = nil
-        if let engine { engine.inputNode.removeTap(onBus: 0); engine.stop() }
+        if let capture {
+            capture.stop()
+            self.capture = nil
+            engine?.inputNode.removeTap(onBus: 0)
+        }
+        engine?.stop()
         clearPlayback(); engine = nil; player = nil
     }
 

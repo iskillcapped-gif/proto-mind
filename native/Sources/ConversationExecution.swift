@@ -57,6 +57,10 @@ final class ConversationExecution: ObservableObject {
 
     var workspaceToolCalls: Set<String> = []
     var workspaceToolsAllowed = false
+    var messengerTurn = MessengerToolTurn()
+    // A direct request from the paired device borrows only this chat's
+    // messenger tools. Its live authorization is never serialized.
+    var remoteMessengerAccess: (() -> Bool)?
     var homeToolsActive = false
     var homeOnly = false
     @Published var pendingHomeAssignments: [HomeAssignment] = []
@@ -120,13 +124,15 @@ final class ConversationExecution: ObservableObject {
 
     func clearTurn() {
         waitingForAPIKey = false
+        messengerTurn = MessengerToolTurn()
         preview.clear()
         flow.endTurn()
         showMeTurn?.closeTools(); showMeTurn = nil
         for task in inputCalls.values { task.cancel() }
         inputCalls.removeAll()
         workspaceWorker?.shutdown(); workspaceWorker = nil; workspaceToolsAllowed = false
-        homeToolsActive = false; homeOnly = false; pendingHomeAssignments.removeAll()
+        homeToolsActive = false; homeOnly = false; remoteMessengerAccess = nil
+        pendingHomeAssignments.removeAll()
         preparationID = nil; running = false; resetStream(); requestID = nil; agentItems = []
         agentReceipt = .null; workLog = .null; startedAt = nil
         autoSkillsReport = nil; sourceMessageID = nil; computerCapture = nil; needsFreshCapture = false

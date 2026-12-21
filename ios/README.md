@@ -3,16 +3,18 @@
 Native iOS and iPadOS 17+ companion to **Proto-Mind for macOS or Windows**.
 The paired computer owns the conversations and runs the tasks.
 
-## PM Remote 0.3.3 · Duck
+## PM Remote 0.3.4 · Duck
 
 Open **Duck** in the top bar for a full-screen local preview. Drag your finger,
 tap the character, or try **One more project**. Duck starts silent. For a live
 companion, use desktop 0.90.0 or later and complete the pairing steps below.
 
-- Open **Duck options → Duck antics** to preview six silent gestures. When idle,
+- Open **Duck options → Duck antics** to preview 15 silent gestures. The **Holiday hat**
+  switch is local to the iPad or iPhone. When idle,
   Duck gets curious after two minutes, dozes after five and sleeps after ten.
-  From midnight to 5 AM the idle clock runs twice as fast. Use desktop 0.90.3
-  or later for synchronized gestures.
+  From midnight to 5 AM the idle clock runs twice as fast. Desktop 0.91.1 and
+  PM Remote 0.3.4 sync all 15 gestures. Older clients ignore new scenes and
+  continue receiving the original six gestures, gaze and activity.
 - Scrolling an expanded reply, typing, touching Duck and using a trackpad in
   the Duck view count as local activity. A sleeping computer companion won't
   interrupt reading. Manual sleep can be ended by tapping Duck or **Wake**.
@@ -46,6 +48,11 @@ companion, use desktop 0.90.0 or later and complete the pairing steps below.
 - Projects and explicitly shared chats, current model/account/access labels.
 - Saved messages, earlier-message pages, current streamed answer and task state.
 - Send a new task, update a running Codex or Claude task, or stop its exact turn during preparation or execution.
+- Desktop 0.91.1 lets a direct message from a paired device use WhatsApp or
+  Telegram inside the shared home chat when PM controls and full desktop access
+  are already on for that chat. No phone update is required for this fix.
+  Send requests must come from the user. If delivery is uncertain, check the
+  conversation before starting a new send.
 - In a shared chat, choose a suggested answer or type a free reply to an active
   PM workspace question. PM Remote rechecks the question before posting. Native
   0.76.0 checks its chat, request and question again while recording the answer.

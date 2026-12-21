@@ -6,6 +6,20 @@ import AVFoundation
 import UIKit
 #endif
 
+/// Local artwork only. Keep the paired-device frame free of locomotion,
+/// window coordinates, action identities and timing.
+struct DuckStride: Equatable {
+    var stride = 0.0
+    var pace = 0.0
+    var flight = 0.0
+    var face = 0.0
+    var ride = 0.0
+    var fields: String {
+        guard stride.isFinite, pace.isFinite, flight.isFinite, face.isFinite, ride.isFinite else { return "" }
+        return ",stride:\(stride),pace:\(pace),flight:\(flight),face:\(face),ride:\(ride)"
+    }
+}
+
 /// A single read-only renderer is bundled on all platforms. This page has no
 /// native message handler or navigation, and cannot make requests of its own.
 @MainActor
@@ -16,6 +30,8 @@ final class DuckWebDriver: NSObject, WKNavigationDelegate {
     private var tick: Timer?
     private var loaded = false
     private var last: DuckFrame?
+    var stride: (() -> DuckStride)?
+    private var lastStride: DuckStride?
     private var hidden = false
     private var sleepSince: TimeInterval?
     private(set) var parked = false
@@ -107,15 +123,17 @@ final class DuckWebDriver: NSObject, WKNavigationDelegate {
         } else { sleepSince = nil }
         let nextParked = sleepSince.map { now - $0 > 3.2 } ?? false
         pace(slow: offscreen || nextParked)
-        if parked && nextParked && !hidden { return }
-        guard last != value || offscreen != hidden || nextParked != parked else { return }
+        if parked && nextParked && !hidden && last?.hat == value.hat { return }
+        let motion = offscreen || nextParked ? nil : stride?()
+        guard last != value || motion != lastStride || offscreen != hidden || nextParked != parked else { return }
+        lastStride = motion
         hidden = offscreen
         parked = nextParked
         let paused = offscreen || nextParked
         last = value
         guard let data = try? JSONEncoder().encode(value), let json = String(data: data, encoding: .utf8) else { return }
         // Only validated numbers, booleans and the closed mood enum cross this boundary.
-        let script = "window.PMDuck.receive(Object.assign(\(json),{russian:\(russian),reduced:\(reduced),paused:\(paused)}))"
+        let script = "window.PMDuck.receive(Object.assign(\(json),{russian:\(russian),reduced:\(reduced),paused:\(paused)\(motion?.fields ?? "")}))"
         writing = true
         web.evaluateJavaScript(script) { [weak self] _, error in
             guard let self else { return }
@@ -145,7 +163,7 @@ final class DuckWebDriver: NSObject, WKNavigationDelegate {
         decisionHandler(local ? .allow : .cancel)
     }
     func stop() {
-        running = false; loaded = false; tick?.invalidate(); tick = nil; sample = nil
+        running = false; loaded = false; tick?.invalidate(); tick = nil; sample = nil; stride = nil
         web?.navigationDelegate = nil; web?.stopLoading()
     }
     deinit { tick?.invalidate() }

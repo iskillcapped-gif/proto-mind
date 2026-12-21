@@ -13,6 +13,10 @@ final class LiveVoiceModel: ObservableObject {
     enum Phase { case idle, connecting, active, closing, failed }
     @Published private(set) var phase: Phase = .idle {
         didSet {
+            if oldValue != phase, !inCall || phase == .closing {
+                audio.setRepliesMuted(false)
+                resetPlaybackIndicator()
+            }
             if oldValue != phase, let app, app.liveVoice === self, !inCall || phase == .closing {
                 app.desktop.voiceDidEnd(app: app, failed: phase == .failed)
             }
@@ -20,6 +24,9 @@ final class LiveVoiceModel: ObservableObject {
     }
     @Published private(set) var hasKey: Bool
     @Published private(set) var muted = false
+    /// An in-memory choice for this call, or the next one if made before dialing.
+    /// Independent of microphone mute, the selected speaker and session payload.
+    var repliesMuted: Bool { audio.repliesMuted }
     @Published private(set) var error: String?
     @Published private(set) var captions: [LiveVoiceCaption] = []
     @Published private(set) var action = ""
@@ -155,7 +162,7 @@ final class LiveVoiceModel: ObservableObject {
     func screenControl() {
         if screen.stage != .off { screen.end(); return }
         guard let app else { return }
-        screen.choose(excluding: [app.desktop.voicePanel?.windowNumber, app.desktop.corePanel?.windowNumber].compactMap { $0 })
+        screen.choose(excluding: [app.desktop.voicePanel?.windowNumber, app.desktop.corePanel?.windowNumber, app.duck.walk?.panel.windowNumber].compactMap { $0 })
     }
 
     // Only the visual meter is throttled. Every PCM buffer is still delivered.
@@ -170,11 +177,12 @@ final class LiveVoiceModel: ObservableObject {
     /// Hold the visual speaking state across short pauses between Live packets.
     /// No playback or interruption decisions are made here.
     private func displayPlayback(_ level: Double) {
+        guard phase == .active, mode == .live, !repliesMuted else {
+            resetPlaybackIndicator()
+            return
+        }
         outputLevel = level
-        if phase != .active || mode != .live {
-            playbackTail?.cancel(); playbackTail = nil
-            if liveReplyPlaying { liveReplyPlaying = false }
-        } else if level > 0 {
+        if level > 0 {
             playbackTail?.cancel(); playbackTail = nil
             if !liveReplyPlaying { liveReplyPlaying = true }
         } else if liveReplyPlaying && playbackTail == nil {
@@ -186,12 +194,29 @@ final class LiveVoiceModel: ObservableObject {
         }
     }
 
+    private func resetPlaybackIndicator() {
+        playbackTail?.cancel()
+        playbackTail = nil
+        if liveReplyPlaying { liveReplyPlaying = false }
+        outputLevel = 0
+    }
+
+    func setRepliesMuted(_ value: Bool) {
+        guard mode == .live, phase != .closing, repliesMuted != value else { return }
+        objectWillChange.send()
+        audio.setRepliesMuted(value)
+        if value { resetPlaybackIndicator() }
+    }
+
+    func toggleReplies() { setRepliesMuted(!repliesMuted) }
+
     func canStart(app: AppModel) -> Bool {
         mode == .mac ? MacVoiceConversation.available(in: app) : (hasKey && app.cloudConsent)
     }
 
     func setMode(_ value: VoiceMode) {
         guard !inCall, value != mode else { return }
+        audio.setRepliesMuted(false)
         mode = value
         defaults.set(value.rawValue, forKey: preference + ".mode")
         captions = []
@@ -319,6 +344,7 @@ final class LiveVoiceModel: ObservableObject {
     }
 
     func shutdown() {
+        audio.setRepliesMuted(false)
         screen.reset()
         if mac.phase != .idle { mac.stop() }
         audio.stop(); transport.abort(); worker?.cancel(); connectionDeadline?.cancel(); audioMonitor?.cancel()
@@ -377,11 +403,13 @@ final class LiveVoiceModel: ObservableObject {
                 guard phase == .connecting else { return }
                 connectionDeadline?.cancel(); connectionDeadline = nil
                 phase = .active; startedAt = Date()
-                if let greeting = opening.begin() { transport.send(greeting) }
+                if !repliesMuted, let greeting = opening.begin() { transport.send(greeting) }
             case "session.instructions.appended":
-                if phase == .active, let prompt = opening.acknowledge(event) { transport.send(prompt) }
+                if phase == .active, let prompt = opening.acknowledge(event), !repliesMuted { transport.send(prompt) }
             case "session.output_audio.delta":
-                guard phase == .active else { return }
+                // Both WebSocket and WebRTC reach this point. Discard, never
+                // buffer, while still accepting transcripts and function calls.
+                guard phase == .active, !repliesMuted else { return }
                 guard let bytes = Data(base64Encoded: event["delta"].text) else { throw NativeError.message(L10n.text("Неверный звук в ответе GPT Live.")) }
                 try audio.play(bytes)
             case "session.input_transcript.delta", "session.output_transcript.delta":

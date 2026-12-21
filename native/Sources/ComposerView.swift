@@ -200,7 +200,7 @@ struct ComposerView: View {
                 Task { @MainActor in await Task.yield(); model.showMe.open(id) }
             }
             ComposerMenuRow(title: L10n.pick("Медиастудия", "Media Studio"), icon: "movieclapper",
-                            detail: L10n.pick("Видео, музыка, озвучка и монтаж", "Video, music, narration and editing")) {
+                            detail: L10n.pick("Открыть во вкладке рядом", "Open in a side tab")) {
                 attachmentsOpen = false
                 guard let id = context.id else { return }
                 Task { @MainActor in await Task.yield(); model.openMediaStudio(id, in: presentations) }

@@ -74,6 +74,48 @@ import UIKit
         XCTAssertTrue(app.buttons["Спать"].exists)
     }
 
+    func testHolidayHatAndTurnAround() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--duck-preview", "-AppleLanguages", "(ru)", "-AppleLocale", "ru_UA"]
+        app.launch()
+        defer { app.terminate() }
+        let pet = app.buttons["duck.pet"]
+        XCTAssertTrue(pet.waitForExistence(timeout: 12))
+        func menu() {
+            app.buttons["duck.options"].tap()
+            let antics = app.descendants(matching: .any)["Утиные дела"]
+            XCTAssertTrue(antics.waitForExistence(timeout: 4))
+            antics.tap()
+        }
+        menu()
+        let hat = app.descendants(matching: .any)["Новогодняя шапка"]
+        XCTAssertTrue(hat.waitForExistence(timeout: 4))
+        hat.tap()
+        menu()
+        XCTAssertTrue(hat.waitForExistence(timeout: 4))
+        hat.tap()
+        menu()
+        let skate = app.descendants(matching: .any)["Прокатиться на скейте"]
+        XCTAssertTrue(skate.waitForExistence(timeout: 4))
+        skate.tap()
+        let ride = XCTNSPredicateExpectation(predicate: NSPredicate(format:"value == %@", "Прокатиться на скейте"), object: pet)
+        XCTAssertEqual(XCTWaiter.wait(for: [ride], timeout: 4), .completed)
+        let boardSample = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        boardSample.name = "Duck skateboard"
+        boardSample.lifetime = .keepAlways
+        add(boardSample)
+        menu()
+        let tail = app.descendants(matching: .any)["Показать хвостик"]
+        XCTAssertTrue(tail.waitForExistence(timeout: 4))
+        tail.tap()
+        let cue = XCTNSPredicateExpectation(predicate: NSPredicate(format:"value == %@", "Показать хвостик"), object: pet)
+        XCTAssertEqual(XCTWaiter.wait(for: [cue], timeout: 4), .completed)
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "Duck turn"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     func testTouchAndNightSequence() throws {
         let app = XCUIApplication()
         app.launchArguments = ["--duck-preview", "-AppleLanguages", "(ru)", "-AppleLocale", "ru_UA"]
@@ -135,6 +177,11 @@ import UIKit
         XCTAssertTrue(app.buttons["Спать"].waitForExistence(timeout: 4))
         app.buttons["Спрятать кнопки"].tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 4))
+        // The user hid the controls after dismissing the night scene.
+        // Keep checking through the scene's original ten-second deadline.
+        let revealed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true"), object: close)
+        revealed.isInverted = true
+        XCTAssertEqual(XCTWaiter.wait(for: [revealed], timeout: 8), .completed)
         pet.tap()
         XCTAssertTrue(close.waitForExistence(timeout: 4))
         close.tap()

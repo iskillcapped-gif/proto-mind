@@ -35,6 +35,24 @@ class ScreenTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.frame.position(0, 0)
 
+    def test_attention_uses_checked_screen_point_without_an_extra_input(self):
+        driver = Driver()
+        driver.frame = self.frame
+        goal = self.frame.screen(55, 22)
+        events = []
+        action = prepare([dict(action="click", x=55, y=22)], self.frame)[0]
+        with (patch.object(driver, "verify"), patch.object(driver, "pointer", return_value=goal),
+              patch.object(driver, "move", side_effect=lambda p: events.append(("move", p))),
+              patch.object(driver, "down", side_effect=lambda *_: events.append(("down",))),
+              patch.object(driver, "up", side_effect=lambda: events.append(("up",)))):
+            result = {}
+            self.assertEqual(list(driver.perform(action, result, attention=lambda p: events.append(("watch", p)))), [42])
+            self.assertEqual(events, [("move", goal), ("watch", goal), ("down",), ("up",)])
+            self.assertEqual(result, {"ok": True})
+        with patch.object(driver, "verify", side_effect=ValueError("revoked")):
+            with self.assertRaises(ValueError):
+                list(driver.perform(action, {}, attention=lambda p: self.fail("Unauthorized action moved the walker")))
+
     def test_invalid_batch_rejected_before_first_step(self):
         click = dict(action="click", x=55, y=22)
         for invalid in (
