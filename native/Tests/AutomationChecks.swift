@@ -3,6 +3,9 @@ import SwiftUI
 
 extension NativeChecks {
     @MainActor static func automationChecks(fixture: URL, python: URL, root: URL) async throws {
+        try check(!BridgeClient.usesShortDeadline("automation", ["op": .string("execute")]) &&
+                  BridgeClient.usesShortDeadline("automation", ["op": .string("preview")]) &&
+                  BridgeClient.usesShortDeadline("models", [:]), "Long model checks retain their own receipt deadline")
         let dir = root.appendingPathComponent("automations-state")
         let project = root.appendingPathComponent("automations-project")
         try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)

@@ -323,6 +323,7 @@ struct ChatView: View {
         model.openWorkspaceLink(url, in: panel, conversationID: conversationID)
     }
     @State private var nearBottom = true
+    @State private var shortTranscript = true
     @State private var followOutput = true
     @State private var renderedMessageLimit = TranscriptRenderingPolicy.initialMessageLimit
     @State private var historyWindow: Range<Int>?
@@ -437,6 +438,11 @@ struct ChatView: View {
                                     Color.clear.preference(key: ChatBottomKey.self, value: anchor.frame(in: .named("chat-scroll")).maxY)
                                 })
                         }
+                        // Ignore the transcript's two 30 pt margins and bottom marker.
+                        // A wrapped first exchange still belongs above the preview.
+                        .onGeometryChange(for: Bool.self) { $0.size.height - 61 <= viewport.size.height } action: {
+                            shortTranscript = $0
+                        }
                     }.coordinateSpace(name: "chat-scroll")
                         .modifier(ChatScrollIntent(followOutput: $followOutput))
                         .onPreferenceChange(ChatBottomKey.self) { value in
@@ -480,6 +486,16 @@ struct ChatView: View {
                             if followOutput { scrollToLatest(proxy) }
                         }
                         .onChange(of: state?.running) { _, _ in if followOutput { scrollToLatest(proxy) } }
+                        .overlay(alignment: .topTrailing) {
+                            if let state, state.running {
+                                let top: CGFloat = id != nil && find.conversationID == id ? 54 : 8
+                                let room = CGSize(width: viewport.size.width - 24, height: viewport.size.height - top - 8)
+                                ActionPreviewView(preview: state.preview, available: room, preferBottom: shortTranscript,
+                                                  reveal: model.revealAgentBrowser)
+                                    .id(state.conversationID)
+                                    .padding(.top, top).padding(.trailing, 12)
+                            }
+                        }
                         .overlay(alignment: .top) {
                             if let id, find.conversationID == id {
                                 ChatFindBar(find: find).frame(maxWidth: 560).padding(.horizontal, inset).padding(.top, 8)
@@ -499,12 +515,6 @@ struct ChatView: View {
                             }
                         }
                 }
-            }
-            if let state, state.running {
-                ActionPreviewView(preview: state.preview,
-                                  available: CGSize(width: container.size.width - inset * 2, height: container.size.height),
-                                  reveal: model.revealAgentBrowser)
-                    .id(state.conversationID).padding(.horizontal, inset)
             }
             if let state, state.running ? !state.currentQuestions.isEmpty : state.workspaceQuestions.contains(where: { $0.answer == nil }) {
                 WorkspaceAgentQuestionsView(model: model, state: state, isMain: panel == nil).padding(.horizontal, inset)

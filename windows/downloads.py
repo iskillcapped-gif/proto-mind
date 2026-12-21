@@ -90,7 +90,15 @@ class Downloads(QObject):
 
     def save(self):
         active = [row for row in self.rows if row["id"] in self.running]
-        done = [row for row in self.rows if row["id"] not in self.running][:LIMIT]
+        # A private download must not silently evict a saved ordinary one.
+        # Apply independent caps while retaining the original display order.
+        done = []
+        remaining = {False: LIMIT, True: LIMIT}
+        for row in self.rows:
+            private = bool(row.get("private"))
+            if row["id"] not in self.running and remaining[private]:
+                done.append(row)
+                remaining[private] -= 1
         self.rows = active + done
         self.changed.emit()
         try:
@@ -178,8 +186,8 @@ class DownloadSheet(Sheet):
         self.book = book
         bar = box(row=True)
         self.body.addLayout(bar)
-        bar.addWidget(text(t("Up to 100 entries. Clearing the list keeps your files.",
-                             "До 100 записей. При очистке списка файлы сохранятся."), 13, SOFT, wrap=True), 1)
+        bar.addWidget(text(t("Up to 100 regular downloads are saved in history. Clearing the list keeps your files.",
+                             "В истории сохраняется до 100 обычных загрузок. Очистка списка оставит файлы на диске."), 13, SOFT, wrap=True), 1)
         bar.addStretch()
         title = t("Clear list", "Очистить список")
         self.clear_list = button("trash", title, self.clear, label=" " + title, style="neutral")

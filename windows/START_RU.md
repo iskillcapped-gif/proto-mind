@@ -1,8 +1,16 @@
 # Proto-Mind для Windows
 
-**0.91.1 · тестовая сборка x64** · [English](README.md)
+**0.91.3 · тестовая сборка x64** · [English](README.md)
 
 Приложение работает на самом ПК. Мак для запуска не нужен.
+
+В версии 0.91.3 миниатюру браузера или экрана можно перетащить за заголовок.
+Переписка рядом остаётся доступной для прокрутки. Если остановить задачу
+во время подготовки, ПМ сохранит новый черновик.
+
+При отправке через [WhatsApp или Telegram](../AUTOMATIONS_RU.md) ПМ ждёт
+появления текста и ещё раз проверяет адресата. Если статус неясен, проверьте
+переписку, прежде чем повторять просьбу.
 
 В **Настройки → Оформление → Цвет интерфейса** выберите готовый цвет
 или передвиньте ползунок. Окна, кубик и аватар Пульса изменятся вместе.
@@ -40,8 +48,8 @@
 
 ## Как установить
 
-1. Скачайте [установщик Windows x64](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.91.1-beta/Proto-Mind-0.91.1-Windows-x64-Setup.exe)
-   и [SHA256SUMS](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.91.1-beta/SHA256SUMS).
+1. Скачайте [установщик Windows x64](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.91.3-beta/Proto-Mind-0.91.3-Windows-x64-Setup.exe)
+   и [SHA256SUMS](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.91.3-beta/SHA256SUMS).
    В файле контрольных сумм выберите строку для EXE. Для проверки есть
    [команда PowerShell](README.md#install-the-preview). У этой версии нет цифровой подписи
    издателя. Сверьте SHA-256 с полученным от разработчика значением.

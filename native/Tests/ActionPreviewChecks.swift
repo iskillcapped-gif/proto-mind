@@ -69,6 +69,18 @@ extension NativeChecks {
         try check(item.browserHit != nil, "Follow-up inspection preserves a recent click in the same viewport")
         let rect = ActionPreviewImage.fitted(image: CGSize(width: 600, height: 300), in: CGSize(width: 400, height: 400))
         try check(rect == CGRect(x: 0, y: 100, width: 400, height: 200), "Cursor geometry accounts for letterboxing")
+        for room in [CGSize(width: 826, height: 500), CGSize(width: 304, height: 366)] {
+            let landscape = CGSize(width: 1200, height: 750)
+            let small = ActionPreviewLayout(available: room, image: landscape, expanded: false, folded: false)
+            let large = ActionPreviewLayout(available: room, image: landscape, expanded: true, folded: false)
+            let pill = ActionPreviewLayout(available: room, image: landscape, expanded: true, folded: true)
+            try check(small.width < room.width && small.height < room.height / 2 && large.width > small.width &&
+                      large.width <= room.width && large.height <= room.height && pill.pictureHeight == 0 && pill.height == 34,
+                      "Floating preview stays compact and zoom is bounded by the transcript")
+            let corner = small.position(CGPoint(x: 1, y: 0), drag: CGSize(width: -4000, height: 4000))
+            try check(corner == CGPoint(x: 0, y: 1) && small.travel.width + small.width == room.width &&
+                      small.travel.height + small.height == room.height, "Preview title drag clamps inside each chat")
+        }
         if let output = LaunchConfiguration.argument("--workspace-ui-directory") {
             let dir = URL(fileURLWithPath: output)
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

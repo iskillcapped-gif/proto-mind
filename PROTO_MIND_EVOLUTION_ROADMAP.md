@@ -1,5 +1,13 @@
 # Proto-Mind: Current Direction
 
+## Desktop reliability — December 21
+
+**0.91.3** brings the floating browser and computer previews to the public
+builds. Move a preview by its title while the conversation scrolls beneath
+it. Both clients handle delayed messenger drafts and distinguish a new
+outgoing message from a WhatsApp delivery mark. The release also covers
+scheduled checks, partial Studio histories and high-DPI Windows layouts.
+
 ## Studio in either window — December 21
 
 **0.91.1** separates [Studio](native/MEDIA_STUDIO.md) into six workspaces and

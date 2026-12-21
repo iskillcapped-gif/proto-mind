@@ -3,6 +3,13 @@ import SwiftUI
 import WebKit
 
 enum NativeBrowserURL {
+    static func referenceAddress(_ url: URL?) -> String {
+        guard let url, isWebURL(url), var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return "" }
+        parts.query = nil
+        parts.fragment = nil
+        return parts.string ?? ""
+    }
+
     static func isWebURL(_ url: URL) -> Bool {
         ["http", "https"].contains(url.scheme?.lowercased() ?? "") && !(url.host ?? "").isEmpty
             && url.user == nil && url.password == nil

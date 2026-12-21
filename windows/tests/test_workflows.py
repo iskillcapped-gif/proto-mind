@@ -24,6 +24,18 @@ def server_row(version, body=b"hello", suffix=""):
 
 
 class WorkflowTests(unittest.TestCase):
+    def test_check_disabled_while_lookup_was_running(self):
+        from unittest.mock import Mock, patch
+        from windows.releases import Updates
+
+        ui = SimpleNamespace(closing=False, checking=False, store={"check_updates": True}, present_update=Mock())
+        with patch("windows.releases.Background") as fetch:
+            Updates.check_update(ui)
+        ui.store["check_updates"] = False
+        fetch.call_args.args[-1](select_release([server_row("1.1.1")], current="1.0.0"), None)
+        self.assertFalse(ui.checking)
+        ui.present_update.assert_not_called()
+
     def test_transport_adds_the_path_only_once(self):
         from windows.providers import base_endpoint
 
@@ -39,9 +51,13 @@ class WorkflowTests(unittest.TestCase):
         wrong["assets"][0]["name"] = "Proto-Mind-2.0.0-arm64.dmg"
         corrupt = server_row("3.0.0")
         corrupt["assets"][0]["digest"] = "foo"
+        incomplete = server_row("3.1.0")
+        incomplete["assets"][0]["state"] = "starter"
         rows = [
             wrong,
             corrupt,
+            incomplete,
+            server_row("3.1.1", body=b""),
             server_row("0.9.0"),
             dict(server_row("4.0.0"), draft=True),
             server_row("6.6.6", suffix="/bad"),

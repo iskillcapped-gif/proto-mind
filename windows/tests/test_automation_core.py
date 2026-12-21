@@ -22,6 +22,26 @@ def spec(**overrides):
 
 
 class CalendarTests(unittest.TestCase):
+    def test_compound_durations_and_calendar_days(self):
+        for phrase, minutes in (
+            ("Напомни через час и 10 минут", 70),
+            ("Через 1 час 30 минут напомни о звонке", 90),
+            ("Remind me in two hours and five minutes", 125),
+            ("Remind me in a day, two hours and 15 minutes", 1575),
+            ("Напомни через час с половиной", 90),
+        ):
+            rule = schedule(parse(phrase + " UTC", START)["schedule"])
+            self.assertEqual(next_slot(rule, START), START + minutes * 60, phrase)
+        for phrase in ("Проверяй почту каждые полтора часа", "Check every hour and 30 minutes"):
+            self.assertEqual(parse(phrase, START)["schedule"]["minutes"], 90)
+        rule = parse("Напомни через 2 дня в 9 утра по Киеву", START)["schedule"]
+        self.assertEqual((rule["date"],rule["at"],rule["zone"]), ("2026-12-19","09:00","Europe/Kyiv"))
+        rule = parse("Remind me in three days at 4 pm UTC", START)["schedule"]
+        self.assertEqual((rule["date"],rule["at"]), ("2026-12-20","16:00"))
+        for phrase in ("Напомни 2027-02-30 в 9:00", "Remind me tomorrow at 24:50",
+                       "Напомни завтра в 13:99", "Покажи что было в понедельник"):
+            self.assertEqual(parse(phrase, START), {}, phrase)
+
     def test_interval_coalesces_without_drift(self):
         rule = schedule(spec()["schedule"])
         self.assertEqual(next_slot(rule, START + 11 * 1800 + 200, previous=START), START + 12 * 1800)

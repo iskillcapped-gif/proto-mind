@@ -21,7 +21,6 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
-    QLabel,
     QMenu,
     QPlainTextEdit,
     QSizePolicy,
@@ -227,6 +226,8 @@ class Start(QWidget):
             if connect
             else t("Start with a question or bring a project.", "Задайте вопрос или выберите проект.")
         )
+        tight = small and self.host.minimum_pane_width < 290
+        self.options.setSpacing(4 if tight else 8)
         self.options.addStretch()
 
         items = [
@@ -250,11 +251,13 @@ class Start(QWidget):
                 name,
                 label_,
                 cb,
-                label="" if small and not primary else "  " + label_,
-                size=40,
+                label="" if small and not primary else (" " if tight else "  ") + label_,
+                size=34 if tight else 40,
                 style="primary" if primary else "neutral",
                 color=INK if primary else MINT,
             )
+            if tight and primary:
+                b.setStyleSheet("QPushButton#primary { padding:0 6px; font-size:13px; }")
             self.options.addWidget(b)
         self.options.addStretch()
 
@@ -284,7 +287,7 @@ class ChatView(QFrame):
         self.example = None
         self.last_rows = ()
         self.live_text = None
-        self.setMinimumWidth(272)
+        self.setMinimumWidth(min(272, host.minimum_pane_width))
         outer = box(self)
         self.content = QWidget()
         self.content.setMaximumWidth(796)
@@ -312,7 +315,6 @@ class ChatView(QFrame):
         from windows.action_preview import ActionPreview
 
         self.preview = ActionPreview(self)
-        inner.addWidget(self.preview, 0, Qt.AlignRight)
         self.attention = button(
             "info", "", lambda: self.host.review_attention(self.key, self), label=" ", style="tag", color=MINT
         )
@@ -413,6 +415,8 @@ class ChatView(QFrame):
         self.jump.raise_()
 
     def grew(self, *args):
+        if hasattr(self, "preview") and self.preview.isVisible() and self.preview.anchor is None:
+            self.preview.place()
         # A queued layout or range change can land after a search result.
         # Only an explicit jump to the end should dismiss a match.
         if self.auto_bottom and self.findbar.active is None:
@@ -433,14 +437,14 @@ class ChatView(QFrame):
         compact, micro = w < 564, w < 425
         gutter = 9 if compact else min(38, max(22, (w - 740) // 4))
         self.layout().setContentsMargins(gutter, 0, gutter, 10 if compact else 19)
-        self.content.setFixedWidth(max(242, min(796, w - 2 * gutter)))
-        if self.preview.isVisible():
-            self.preview.fit()
+        self.content.setFixedWidth(max(224, min(796, w - 2 * gutter)))
         if self.key and (compact, micro) != (self.compact, self.micro):
             self.compact, self.micro = compact, micro
             self.controls(self.store.chat(self.key))
             self.start.refresh(self.store.chat(self.key), compact)
             self.chips(self.store.chat(self.key))
+        elif self.key and hasattr(self, "model_caption"):
+            self.fit_model_caption()
         if self.key:
             self.scrolled(self.view.verticalScrollBar().value())
 
@@ -528,6 +532,8 @@ class ChatView(QFrame):
 
     def eventFilter(self, obj, event):
         if event.type() == QEvent.Resize and obj is self.view.viewport():
+            if hasattr(self, "preview") and self.preview.current():
+                self.preview.fit()
             for card in self.cards.values():
                 card.fit()
             if self.example is not None:
@@ -1103,17 +1109,27 @@ class ChatView(QFrame):
             value += " · " + effort_name(ms.effort)
         provider = provider_name(ms.provider)
         summary = provider if value == provider else provider + "  ·  " + value
-        self.models.setToolTip(t("Model and effort", "Модель и усилие") + "\n" + summary)
-        maximum = max(68, min(198 if self.compact else 350, self.content.width() - 175 - (0 if self.micro else self.access.width())))
-        self.models.setText(
-            (
-                "  " + self.models.fontMetrics().elidedText(value, Qt.ElideMiddle, maximum - 26) + "  ⌃"
-            ).replace("&", "&&")
-        )
+        title = t("Model and effort", "Модель и усилие")
+        self.models.setToolTip(title + "\n" + summary)
+        self.models.setAccessibleName(title + " · " + summary)
+        self.model_caption = value
+        self.fit_model_caption()
         idle = chat.id not in self.tasks.running and chat.id not in self.tasks.flow.maintenance
         self.models.setEnabled(idle)
         self.access.setEnabled(idle)
         self.send_state(chat)
+
+    def fit_model_caption(self):
+        used = 175 + (0 if self.access.isHidden() else self.access.width())
+        maximum = max(44, min(198 if self.compact else 350, self.content.width() - used))
+        value = self.model_caption
+        if maximum < 82:
+            if value == "ChatGPT":
+                value = "GPT"
+            caption = self.models.fontMetrics().elidedText(value, Qt.ElideMiddle, maximum - 16) + " ⌃"
+        else:
+            caption = "  " + self.models.fontMetrics().elidedText(value, Qt.ElideMiddle, maximum - 26) + "  ⌃"
+        self.models.setText(caption.replace("&", "&&"))
 
     def send_state(self, chat):
         run = self.tasks.running.get(self.key)

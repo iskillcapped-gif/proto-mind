@@ -430,8 +430,8 @@ extension AppModel {
                 let browser = entry.browser
                 // A tab inventory must not leak a contact name, chat preview or deep link.
                 return .object(["browser_id": .string(browser.id.uuidString),
-                                "url": .string((browser.messenger?.url ?? browser.currentURL)?.absoluteString ?? ""),
-                                "title": .string(browser.messenger?.title ?? browser.title)])
+                                "url": .string(browser.inventoryAddress),
+                                "title": .string(browser.inventoryTitle)])
             })])
         case "pm_browser_open":
             let url = try NativeBrowserURL.parse(args["url"].text)

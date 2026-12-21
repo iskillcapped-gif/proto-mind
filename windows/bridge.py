@@ -140,6 +140,13 @@ class Bridge(QObject):
                 event = json.loads(self.data[:end])
                 if not isinstance(event, dict):
                     raise ValueError()
+                if "event" in event:
+                    if not isinstance(event["event"], str) or not isinstance(event.get("request_id", ""), str):
+                        raise ValueError()
+                elif (not isinstance(event.get("id"), str) or
+                      ("result" not in event and event.get("error") is None) or
+                      (event.get("error") is not None and not isinstance(event["error"], dict))):
+                    raise ValueError()
             except (ValueError, RecursionError):
                 self.data.clear()
                 self._lost()

@@ -21,7 +21,9 @@ from windows.live import COMMAND_MODELS, VOICES, Delegations, Live, parse_call, 
 from windows.local_voice import Dictation, Echo, LocalVoice, spoken_markdown
 from windows.shell import Desktop
 from windows.storage import Model, Profile, Store
-from windows.tests.test_tasks import until
+from windows.privacy import cleanup_temporary_profile
+from windows.tests.qt_lifetime import dispose
+from windows.tests.test_tasks import steer_receipt, until
 from windows.voice import VoicePanel
 from windows.voice_preferences import VoicePreferences
 from windows.voice_preview import (
@@ -175,7 +177,7 @@ class VoiceTests(unittest.TestCase):
 
     def setUp(self):
         d = TemporaryDirectory(prefix="PM voice ")
-        self.addCleanup(d.cleanup)
+        self.addCleanup(cleanup_temporary_profile, d)
         profile = Profile(Path(d.name).resolve() / "temp")
         profile.prepare()
         self.store = Store(profile)
@@ -188,9 +190,13 @@ class VoiceTests(unittest.TestCase):
         self.key = self.host.active_chat()
 
     def close(self):
+        from windows.__main__ import release_web_profiles
+        from shiboken6 import isValid
+        profiles = [s.profile for s in self.host.web_profiles.values()]
         self.host.close()
-        self.host.deleteLater()
-        QApplication.processEvents()
+        release_web_profiles(self.host)
+        self.assertTrue(all(not isValid(p) for p in profiles))
+        dispose(self.host)
 
     def session(self):
         v = LocalVoice(self.host, self.key, self.host, "en", PACKS["en"])
@@ -707,6 +713,50 @@ class VoiceTests(unittest.TestCase):
         self.assertEqual(self.store.chat(other).draft, "")
         self.assertTrue(local.closed)
 
+    def test_live_browser_snapshot_is_scoped_to_the_listed_document(self):
+        from PySide6.QtCore import QUrl
+        from windows.browser import GuardedPage
+
+        live = Live(self.host, self.key, self.host)
+        self.addCleanup(live.close)
+        live.running = True
+        live.send = lambda *_: None
+        live.execute("list_tasks", {})
+        url = "https://example.invalid/notes?private=HIDDEN_QUERY#hidden"
+        markup = """<h1>Visible title</h1><p>Every day check mail</p>
+            <textarea>FORM_SENTINEL</textarea><div contenteditable>EDIT_SENTINEL</div>
+            <section style="opacity:0"><span>HIDDEN_SENTINEL</span></section>"""
+        with patch.object(GuardedPage, "acceptNavigationRequest", lambda _,u,*a: u.scheme() in ("data","about")):
+            page = self.host.panes[1].new_page("browser", key=self.key)
+            def load():
+                done = []
+                page.engine.loadFinished.connect(done.append)
+                page.engine.setHtml(markup, QUrl(url))
+                until(lambda: done and not page.loading)
+                self.assertTrue(done[-1])
+            load()
+            found = live.execute("list_browser_pages", {})["pages"]
+            self.assertEqual(found[0]["url"], "https://example.invalid/notes")
+            self.assertNotIn("HIDDEN_QUERY", str(found))
+            args = dict(browser_id=page.uid, conversation_id=self.key, text="Summarize")
+            live.pending_id = "test"
+            replies = []
+            with patch("windows.live.ask", return_value=True), patch.object(self.host.tasks, "start", return_value="turn") as send:
+                load()
+                with self.assertRaises(ValueError):
+                    live.send_page(args, "test", replies.append)
+                send.assert_not_called()
+                live.execute("list_browser_pages", {})
+                live.send_page(args, "test", replies.append)
+                until(lambda: replies)
+                self.assertEqual(replies[0]["status"], "queued")
+                prompt = send.call_args.args[1]
+                self.assertIn("Visible title", prompt)
+                self.assertIn("> Every day check mail", prompt)
+                self.assertNotIn("SENTINEL", prompt)
+                self.assertNotIn("HIDDEN_QUERY", prompt)
+                send.assert_called_once()
+
     def test_live_target_and_repeated_delivery(self):
         live = Live(self.host, self.key, self.host)
         self.addCleanup(live.close)
@@ -773,7 +823,7 @@ class VoiceTests(unittest.TestCase):
     def reply_to_steer(method, payload, callback):
         if method != "steer":
             raise AssertionError("Unexpected RPC")
-        callback(dict(status="accepted", message_id=payload["message_id"]), None)
+        callback(steer_receipt(payload), None)
 
     def test_free_speech_attach_and_cancel(self):
         tasks = self.host.tasks

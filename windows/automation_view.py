@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from dataclasses import asdict
-from datetime import datetime, timedelta
 from pathlib import Path
 from time import time
 
@@ -17,7 +16,7 @@ from shiboken6 import isValid
 from windows.automation_copy import (caption, failure, model_label, sources, stamp, state_label, templates, weekdays)
 from windows.automations import password_slot
 from windows.design import (
-    GHOST, GOLD, INK, MINT, SOFT, TEXT, Elide, Sheet, ask, box, button, clear, line, panel, scroll, text, warn,
+    GHOST, GOLD, INK, MINT, SOFT, TEXT, Elide, Sheet, ask, box, button, clear, panel, scroll, text, warn,
 )
 from windows.language import t
 from windows.providers import Picker
@@ -374,7 +373,7 @@ class AutomationEditor(Sheet):
         project_row.addWidget(button("folder", t("Choose folder", "Выбрать папку"), self.pick_project))
         form.addLayout(project_row)
 
-        card, form = self.group(fields, t("Processing", "Обработка"))
+        _, form = self.group(fields, t("Processing", "Обработка"))
         model_row = box(row=True, gap=8)
         self.use_model = QCheckBox(t("Use AI", "С моделью"))
         self.use_model.setChecked(bool(self.model))

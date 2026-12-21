@@ -10,7 +10,7 @@ from http.client import HTTPConnection
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import ANY, Mock
 from uuid import uuid4
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -187,7 +187,8 @@ class Phones(unittest.TestCase):
         self.assertEqual(
             self.conn.execute(self.device, self.command(expectedRunID=turn))["code"], "update_queued"
         )
-        self.host.tasks.steer.assert_called_once_with(self.key, "A / B", preserve=True)
+        self.host.tasks.steer.assert_called_once_with(self.key, "A / B", preserve=True, paired_authorization=ANY)
+        self.assertTrue(callable(self.host.tasks.steer.call_args.kwargs["paired_authorization"]))
         with self.assertRaises(Refused):
             self.conn.execute(self.device, self.command(kind="stop", text="", expectedRunID="wrong"))
         self.conn.execute(self.device, self.command(kind="stop", text="", expectedRunID=turn))

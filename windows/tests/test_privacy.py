@@ -15,6 +15,32 @@ from windows.storage import Model, Profile, Store
 
 
 class PrivacyTests(unittest.TestCase):
+    def test_temporary_web_profile_retries_a_delayed_directory_write_only(self):
+        import shutil
+        from windows.privacy import after_web_close, cleanup_temporary_profile
+
+        temp = tempfile.TemporaryDirectory()
+        root = Path(temp.name)
+        self.addCleanup(temp.cleanup)
+        tries = []
+        remove = shutil.rmtree
+
+        def late_write(path, *args, **kw):
+            tries.append(Path(path))
+            if len(tries) == 1:
+                (root / "late").write_text("pending")
+                error = OSError("directory not empty")
+                error.winerror = 145
+                raise error
+            return remove(path, *args, **kw)
+
+        with patch("windows.privacy.shutil.rmtree", side_effect=late_write), patch("windows.privacy.time.sleep"):
+            cleanup_temporary_profile(temp)
+            self.assertFalse(root.exists())
+            self.assertEqual(tries[:2], [root,root])
+            with self.assertRaisesRegex(OSError, "unrelated"):
+                after_web_close(lambda: (_ for _ in ()).throw(OSError("unrelated")))
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -90,6 +116,23 @@ class PrivacyTests(unittest.TestCase):
         self.assertFalse(web_source(QUrl("blob:https://other.invalid/id"), telegram))
         self.assertFalse(web_source(QUrl("file:///local"), telegram))
         self.assertTrue(web_source(QUrl("https://cdn.example.org/download"), telegram))
+
+    def test_private_downloads_do_not_evict_or_persist_over_normal_history(self):
+        from PySide6.QtCore import QObject
+        from windows.downloads import Downloads, LIMIT
+
+        host = QObject()
+        host.store = self.store
+        records = [dict(id=str(i), path=f"entry-{i}", status="done") for i in range(LIMIT)]
+        self.store.set("downloads", records)
+        book = Downloads(host)
+        for i in range(LIMIT + 3):
+            book.rows.insert(0, dict(id=f"temp-{i}", private=True, status="done"))
+        book.save()
+        self.assertEqual(self.store.get("downloads"), records)
+        self.assertEqual(len(book.rows), 2 * LIMIT)
+        book.clear()
+        self.assertEqual(self.store.get("downloads"), [])
 
     def test_download_text_draft_limits(self):
         from windows.downloads import suggested, text_draft

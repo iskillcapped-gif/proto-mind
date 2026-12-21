@@ -44,6 +44,8 @@ def check_claude_session(state):
 
 
 def run(app, out):
+    from PySide6.QtWidgets import QPushButton
+
     out.mkdir(parents=True, exist_ok=True)
     errors = []
     previous = sys.excepthook
@@ -209,7 +211,6 @@ def run(app, out):
             snap(preview, "clip")
             preview.reject()
             pump()
-            from PySide6.QtWidgets import QPushButton
             from windows.fixture import make_video
             from windows.video_view import Player
             view = window.active_view()
@@ -652,8 +653,6 @@ def run(app, out):
             snap(pref, "voice-ru")
             pref.accept()
             pump()
-            from PySide6.QtWidgets import QPushButton
-
             from windows.providers import Picker
             from windows.settings import Settings
 

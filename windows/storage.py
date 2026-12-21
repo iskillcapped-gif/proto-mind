@@ -521,7 +521,7 @@ class Store:
             if branched:
                 self.db.execute("DELETE FROM prefs WHERE key=?", ("branch." + chat,))
             if restore is not None and status != "complete" and restore.id == chat:
-                # A failed video must never be mixed into a newer draft.
+                # A preparation failure must never overwrite a newer draft.
                 self.db.execute("UPDATE chats SET draft=?,attachments=? WHERE id=? AND draft='' AND attachments='[]'",
                                 (restore.draft, encode(restore.attachments), chat))
             self.db.execute("UPDATE chats SET updated=?,unread=? WHERE id=?", (now, unread, chat))

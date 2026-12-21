@@ -468,22 +468,22 @@ class Companion(QObject):
             db.execute("INSERT INTO mobile_commands VALUES(?,?,?)", (uid, now, encode(result)))
         try:
             if kind == "send":
+                epoch = self.epoch
+
+                def still_allowed():
+                    return (
+                        self.active
+                        and self.epoch == epoch
+                        and device in self.store.get("phone.devices", {})
+                        and self.visible(self.store.chat(key), self.store.get("phone.shared", {}))
+                    )
+
                 if run:
                     if not run.steering or run.pending:
                         raise Refused(409, "task_unavailable")
-                    self.tasks.steer(key, content, preserve=True)
+                    self.tasks.steer(key, content, preserve=True, paired_authorization=still_allowed)
                     result["code"] = "update_queued"
                 else:
-                    epoch = self.epoch
-
-                    def still_allowed():
-                        return (
-                            self.active
-                            and self.epoch == epoch
-                            and device in self.store.get("phone.devices", {})
-                            and self.visible(self.store.chat(key), self.store.get("phone.shared", {}))
-                        )
-
                     self.tasks.start(
                         key, content, preserve=True, chat_only=not chat.full, authorized=still_allowed,
                         from_paired_device=True,

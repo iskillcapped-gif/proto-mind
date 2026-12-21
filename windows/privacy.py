@@ -221,15 +221,30 @@ def _remove(path):
         path.unlink()
 
 
-def _after_web_close(operation):
-    """Chromium's subprocesses can hold files briefly after profile destruction on Windows."""
+def after_web_close(operation):
+    """Allow pending Windows handles and Chromium's final storage flush to finish."""
     for attempt in range(21):
         try:
             return operation()
-        except PermissionError as exc:
-            if getattr(exc, "winerror", None) not in (5, 32, 33) or attempt == 20:
+        except OSError as exc:
+            # A late LevelDB write can briefly make a just-emptied folder
+            # nonempty (ERROR_DIR_NOT_EMPTY is OSError, not PermissionError).
+            if getattr(exc, "winerror", None) not in (5, 32, 33, 145) or attempt == 20:
                 raise
             time.sleep(.1)
+
+
+def cleanup_temporary_profile(directory):
+    """Remove a disposable guest/test profile and verify removal across Python versions."""
+    if not isinstance(directory, tempfile.TemporaryDirectory):
+        raise TypeError("Expected a temporary profile")
+    root = Path(directory.name)
+    # Some Python versions detach the finalizer on the first cleanup call.
+    # Retries must actually traverse the remaining temporary files again.
+    after_web_close(lambda: shutil.rmtree(root) if os.path.lexists(root) else None)
+    directory.cleanup()
+    if os.path.lexists(root):
+        raise OSError("Temporary browser profile still in use.")
 
 
 @contextmanager
@@ -245,7 +260,7 @@ def staged(root, names, projects):
             dest = work / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             if name == "web":
-                _after_web_close(lambda: path.rename(dest))
+                after_web_close(lambda src=path, target=dest: src.rename(target))
             else:
                 path.rename(dest)
             moved.append((dest, path))
@@ -259,7 +274,7 @@ def staged(root, names, projects):
         raise
     try:
         if "web" in names:
-            _after_web_close(lambda: _remove(work))
+            after_web_close(lambda: _remove(work))
         else:
             _remove(work)
     except Exception as exc:

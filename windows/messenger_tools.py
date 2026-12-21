@@ -124,6 +124,7 @@ def messenger_action(call, name, args):
         "action": action,
     }
     sending = action == "send"
+    send_access = None
     if action == "chats":
         params["query"] = args["query"]
     elif action == "read":
@@ -138,15 +139,21 @@ def messenger_action(call, name, args):
             args["recipient"],
             args["text"],
         )
+        quoted = quote in run.prompt
+        if not quoted:
+            for update, allowed in reversed(run.operator_updates):
+                if quote in update and (allowed is None or allowed()):
+                    quoted, send_access = True, allowed
+                    break
         if (
             not quote
-            or quote not in run.prompt
+            or not quoted
             or not who.strip()
             or not text.strip()
             or len(text.encode("utf-16-le")) > 8192
         ):
             raise ValueError(
-                "Sending requires the current user's instruction, a verified recipient and nonempty text."
+                "Not sent. Quote the user's current request or an accepted correction in this turn and verify the recipient."
             )
         UUID(args["dialog_id"])
         signature = hashlib.sha256(json.dumps([service, who, text]).encode()).digest()
@@ -167,6 +174,7 @@ def messenger_action(call, name, args):
     def valid():
         return (
             call.valid()
+            and (send_access is None or send_access())
             and run.messenger_turn is turn
             and turn.busy == call.invocation
             and isValid(page)
@@ -216,7 +224,9 @@ def messenger_action(call, name, args):
                 return fail("Send outcome unknown.")
             turn.uncertain = False
             result["notice"] = (
-                "New outgoing text visible. Delivery and reading are unverified. Do not send again."
+                "WhatsApp shows delivery for the new outgoing message. Reading is unverified. Do not send again."
+                if result.get("delivery_confirmed") is True
+                else "New outgoing text visible. Delivery and reading are unverified. Do not send again."
             )
         else:
             result["notice"] = (

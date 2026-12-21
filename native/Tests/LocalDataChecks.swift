@@ -247,6 +247,38 @@ extension NativeChecks {
         try check(try Data(contentsOf: document) == Data("keep".utf8) && clean.conversations.allSatisfy(\.isUntouched)
                   && !clean.cloudConsent, "Reopened clean core has no prior chat and the control file is intact")
         try await shutdownDuringBootstrap(root: root, python: python)
+        try await malformedBridgeReply(root: root, python: python)
+    }
+
+    @MainActor private static func malformedBridgeReply(root: URL, python: URL) async throws {
+        let fixture = root.appendingPathComponent("malformed-bridge")
+        let package = fixture.appendingPathComponent("proto_mind")
+        try FileManager.default.createDirectory(at: package, withIntermediateDirectories: true)
+        for name in ["__init__.py", "main.py"] { try Data().write(to: package.appendingPathComponent(name)) }
+        try Data("""
+        import sys, json
+        from pathlib import Path
+        first = json.loads(sys.stdin.readline())
+        path = Path("launches")
+        with path.open("a") as out: out.write("x")
+        if first["method"] == "bad":
+            print('{"id":[],"result":{}}', flush=True)
+        else:
+            print(json.dumps({"id":first["id"],"result":{"ok":True}}),flush=True)
+        sys.stdin.read()
+        """.utf8).write(to: package.appendingPathComponent("native_bridge.py"))
+        let client = BridgeClient(configuration: LaunchConfiguration(projectRoot: fixture.appendingPathComponent("core"),
+            python: python, stateDirectory: fixture.appendingPathComponent("state"), sourceRoot: fixture))
+        defer { client.shutdown() }
+        var refused = false
+        do { _ = try await client.request("bad") } catch { refused = true }
+        for _ in 0..<400 where client.bridgeIsRunning { try await Task.sleep(for: .milliseconds(10)) }
+        let counter = fixture.appendingPathComponent("launches")
+        try check(refused && !client.bridgeIsRunning && (try String(contentsOf: counter, encoding: .utf8)) == "x",
+                  "Malformed reply retires one private connection without replay")
+        let again = try await client.request("fresh")
+        try check(again["ok"].flag && (try String(contentsOf: counter, encoding: .utf8)) == "xx",
+                  "An explicit request reopens the bridge after a protocol error")
     }
 
     /// The Python executor may still be flushing a large bootstrap reply after stdin closes.

@@ -68,7 +68,10 @@ final class LiveVoiceModel: ObservableObject {
     private var lockObservers: [NSObjectProtocol] = []
     private var lastInputDisplay: ContinuousClock.Instant?
     private var playbackTail: Task<Void, Never>?
-    private(set) var generation = UUID()
+    private(set) var generation = UUID() {
+        didSet { listedPages.removeAll() }
+    }
+    var listedPages: [UUID: (revision: Int, address: URL)] = [:]
     private weak var app: AppModel?
     var connected: Bool { phase == .active }
     var micListening: Bool { connected && !muted && (mode == .live || mac.phase == .listening || mac.monitoringReply) }

@@ -98,27 +98,35 @@ extension AppModel {
             guard session == liveVoice.generation else { throw CancellationError() }
             return try await sendLiveVoiceTaskMessage(args["text"].text, id: id, session: session)
         case "list_browser_pages":
-            return .object(["pages": .array(browserPages.map { item in
-                .object(["browser_id": .string(item.browser.id.uuidString), "title": .string(item.browser.title),
-                    "url": .string(item.browser.currentURL?.absoluteString ?? ""),
+            liveVoice.listedPages.removeAll()
+            return .object(["pages": .array(browserPages.compactMap { item in
+                let tab = item.browser
+                guard let url = tab.currentURL, !tab.webView.isLoading, tab.webView.url == url else { return nil }
+                liveVoice.listedPages[tab.id] = (tab.navigationRevision, url)
+                return .object(["browser_id": .string(tab.id.uuidString), "title": .string(tab.inventoryTitle),
+                    "url": .string(tab.inventoryAddress),
                     "selected": .bool(item.panel.selected.map { if case .browser(let browser) = $0.content { return browser === item.browser }; return false } ?? false)])
             })])
         case "send_browser_page":
             let id = try voiceConversationID(args)
             guard let browserID = UUID(uuidString: args["browser_id"].text),
-                  let browser = browserPages.first(where: { $0.browser.id == browserID })?.browser else {
-                throw NativeError.message(L10n.pick("Вкладка браузера уже закрыта. Обновите список страниц.", "That browser tab is closed. List the pages again."))
+                  let listed = liveVoice.listedPages[browserID],
+                  let browser = browserPages.first(where: { $0.browser.id == browserID })?.browser,
+                  browser.navigationRevision == listed.revision, browser.webView.url == listed.address else {
+                throw NativeError.message(L10n.pick("Страница изменилась или закрыта. Обновите список вкладок.", "The page changed or closed. List the tabs again."))
             }
             let binding = conversations.first(where: { $0.id == id }).map(workspaceToolBinding)
             let run = executions[id]?.activeRunID
             let snapshot = try await browser.capturePage()
             guard session == liveVoice.generation, !Task.isCancelled, cloudConsent, !operationBusy, !privateBackupRestartRequired,
+                  browser.navigationRevision == listed.revision, snapshot.url == listed.address,
+                  browserPages.contains(where: { $0.browser === browser }),
                   binding == conversations.first(where: { $0.id == id }).map(workspaceToolBinding),
                   run == executions[id]?.activeRunID,
                   conversations.contains(where: { $0.id == id && !$0.archived }) else {
                 throw NativeError.message(L10n.pick("Условия отправки изменились. Страница не отправлена.", "The destination changed. The page was not sent."))
             }
-            let message = try snapshot.message(instruction: args["text"].text)
+            let message = try snapshot.message(instruction: args["text"].text, messenger: browser.messenger)
             return try await sendLiveVoiceTaskMessage(message, id: id, session: session)
         default: throw NativeError.message(L10n.text("Неизвестная голосовая команда."))
         }
@@ -147,7 +155,8 @@ extension AppModel {
                 throw NativeError.message(L10n.pick("Чат занят. Повторите передачу после ответа.", "Wait for the receiving chat to finish before delegating."))
             }
             guard !macVoice else { throw NativeError.message(L10n.pick("Этот чат уже занят.", "This chat is already busy.")) }
-            return try enqueueVoiceTaskUpdate(text, execution: state)
+            return try enqueueVoiceTaskUpdate(text, execution: state,
+                                              pairedAuthorization: fromPairedDevice ? authorized : nil)
         }
         func permitted() -> Bool {
             guard authorized(), !operationBusy, let chat = conversations.first(where: { $0.id == id && !$0.archived }) else { return false }

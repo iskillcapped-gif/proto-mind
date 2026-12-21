@@ -33,6 +33,8 @@ Starting in 0.90.6, enable **Control PM** in the home chat’s **…** menu. Use
 
 For duplicate names, select the conversation yourself and specify “the open chat”. PM leaves existing drafts alone. If the recipient changes or the connection drops, check the conversation before sending again. Seeing an outgoing message does not establish delivery or a read receipt.
 
+In 0.91.3, you can clarify the recipient or message in the running task. Wait for PM to show that the correction was accepted. WhatsApp delivery is reported only when PM can match a delivery mark to the new outgoing message. If the result is unclear, check the chat before asking again.
+
 These home commands depend on the web clients. Other chats do not inherit the commands. Computer access is configured separately.
 
 ## Design a schedule

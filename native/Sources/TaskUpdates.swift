@@ -118,12 +118,14 @@ extension AppModel {
             setConversationDraft(text, id: conversationID)
             return
         }
+        if state.homeToolsActive { state.messengerTurn.operatorUpdates[update.id] = { true } }
         attachmentLibrary.capture(libraryCandidates(images: update.imageContext ?? [], pdfs: update.pdfContext ?? [], files: update.fileContext ?? [],
                                                     conversation: previous, messageID: sourceID, sentAt: update.createdAt))
         await flushTaskUpdates(execution: state)
     }
 
-    func enqueueVoiceTaskUpdate(_ text: String, execution state: ConversationExecution) throws -> JSONValue {
+    func enqueueVoiceTaskUpdate(_ text: String, execution state: ConversationExecution,
+                                pairedAuthorization: (() -> Bool)? = nil) throws -> JSONValue {
         guard canUpdateTask(state), let sourceID = state.sourceMessageID,
               let index = conversations.firstIndex(where: { $0.id == state.conversationID }),
               let message = conversations[index].messages.firstIndex(where: { $0.id == sourceID }),
@@ -137,6 +139,9 @@ extension AppModel {
         guard persist() else {
             conversations[index] = previous
             throw NativeError.message(L10n.text("Не удалось сохранить уточнение. Оно не отправлено."))
+        }
+        if state.homeToolsActive, !state.homeOnly, let pairedAuthorization {
+            state.messengerTurn.operatorUpdates[update.id] = pairedAuthorization
         }
         Task { await flushTaskUpdates(execution: state) }
         return .object(["status": .string("queued"), "conversation_id": .string(state.conversationID.uuidString),

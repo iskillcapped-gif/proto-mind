@@ -17,6 +17,9 @@ import tarfile
 import tempfile
 import urllib.request
 
+WEB_RESOURCES = ("inline_app.html", "interactive_demo.html", "media_studio.html",
+                 "duck.html", "duck-chirp.wav", "messenger.js", "browser_reference.js")
+
 
 def run(*arguments: str | Path, **kwargs) -> subprocess.CompletedProcess:
     return subprocess.run([str(value) for value in arguments], check=True, **kwargs)
@@ -78,6 +81,10 @@ def source_inventory(root: Path) -> list[Path]:
         if not raw:
             continue
         path = PurePosixPath(raw)
+        # These legacy launchers still work from source, but neither desktop's
+        # bridge imports them. Keep the Swift distribution independent of Qt/Tk.
+        if raw in {"proto_mind/desktop_app.py", "proto_mind/pyside_app.py"}:
+            continue
         allowed = (path.parent in {PurePosixPath("proto_mind"), PurePosixPath("proto_mind/reasoners")}
                    and path.suffix == ".py") or (
             path.parent == PurePosixPath("proto_mind/persona") and path.suffix == ".json") or raw in {
@@ -205,7 +212,7 @@ def package(root: Path, binaries: Path, output: Path, cache: Path, identity: str
         for name in ("ProtoMindNative", "ProtoMindPDF"):
             shutil.copy2(binaries / name, executables / name)
         shutil.copytree(binaries / "SwiftTerm_SwiftTerm.bundle", resources / "SwiftTerm_SwiftTerm.bundle")
-        for name in ("inline_app.html", "interactive_demo.html", "media_studio.html", "duck.html", "duck-chirp.wav", "messenger.js"):
+        for name in WEB_RESOURCES:
             shutil.copy2(root / "proto_mind" / name, resources / name)
         for name in ("studio-atlas.jpg", "studio-pulse.png"):
             shutil.copy2(root / "assets" / name, resources / name)
@@ -264,6 +271,7 @@ def package(root: Path, binaries: Path, output: Path, cache: Path, identity: str
                     "source_commit": run("git", "-C", root, "rev-parse", "HEAD", capture_output=True, text=True).stdout.strip(),
                     "source_dirty": bool(run("git", "-C", root, "status", "--porcelain", "--untracked-files=no", capture_output=True).stdout),
                     "native_source_files": {str(path.relative_to(root)): sha256(path) for path in sorted((root / "native/Sources").glob("*.swift"))},
+                    "web_resources": {name: sha256(resources / name) for name in WEB_RESOURCES},
                     "source_files": {str(path): sha256(root / path) for path in files}, "runtimes": lock,
                     "document_runtime": {"requirements_sha256": sha256(root / "requirements-documents.txt"),
                         "requirements": "Licenses/document-requirements.txt", "packages": "core/document_packages",

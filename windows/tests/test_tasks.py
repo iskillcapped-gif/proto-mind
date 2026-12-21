@@ -1,6 +1,7 @@
 import os
 import time
 import unittest
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -10,6 +11,13 @@ from PySide6.QtWidgets import QApplication
 
 from windows.storage import Model, Profile, Store
 from windows.tasks import Tasks
+
+
+def steer_receipt(payload):
+    return dict(schema="proto_mind.task_update.v1", request_id=payload["request_id"],
+                conversation_id=payload["conversation_id"], message_id=payload["message_id"],
+                status="accepted", text_sha256=sha256(payload["text"].encode()).hexdigest(),
+                attachments=payload.get("attachments"))
 
 
 def dispose(tasks):
@@ -53,7 +61,7 @@ class TaskTests(unittest.TestCase):
         class Pipe:
             @staticmethod
             def request(method, payload, callback):
-                callback({"message_id": payload["message_id"], "status": "accepted"}, None)
+                callback(steer_receipt(payload), None)
 
         self.addCleanup(language.use, language.current)
         language.use("en")
@@ -260,6 +268,67 @@ class TaskTests(unittest.TestCase):
         self.assertFalse(self.store.messages(key))
         self.assertFalse(self.tasks.busy)
 
+    def test_preparation_stop_consumes_no_grant_and_restores_only_its_draft(self):
+        from windows.tests.test_task_flow import Inert
+
+        self.tasks.factory = Inert
+        self.store.set("consent", True)
+        for new_draft in ("", "I started a different draft"):
+            key = self.store.create(model=Model("codex"))
+            self.store.update(key, full=True, draft="Dispatch test")
+            self.tasks.start(key, "Dispatch test")
+            pipe = self.tasks.running[key].pipe
+            self.assertEqual(pipe.requests[-1][0], "agent_access")
+            if new_draft:
+                self.store.update(key, draft=new_draft)
+            self.tasks.stop(key)
+            self.assertNotIn(key, self.tasks.running)
+            pipe.finish({"token":"late"})
+            self.assertEqual([r[0] for r in pipe.requests], ["agent_access"])
+            self.assertEqual(self.store.chat(key).draft, new_draft or "Dispatch test")
+            self.assertEqual(self.store.messages(key)[-1]["status"], "stopped")
+
+    def test_unconfirmed_stop_and_late_steering_never_affect_next_execution(self):
+        from unittest.mock import patch
+        from windows.tests.test_task_flow import Inert
+
+        self.tasks.factory = Inert
+        self.store.set("consent", True)
+        key = self.store.create(model=Model("mock"))
+        self.tasks.start(key, "Original")
+        run = self.tasks.running[key]
+        run.steering, run.control = "ready", True
+        for field in ("request_id", "conversation_id", "message_id", "text_sha256", "attachments", "schema"):
+            self.tasks.steer(key, "Pending reply")
+            result = steer_receipt(run.pipe.requests[-1][1])
+            result[field] = "wrong"
+            run.pipe.finish(result)
+            self.assertEqual(self.store.messages(key)[-1]["pending"], -1)
+            self.assertFalse(run.operator_updates)
+        self.tasks.steer(key, "External text",preserve=True)
+        run.pipe.finish(steer_receipt(run.pipe.requests[-1][1]))
+        self.assertFalse(run.operator_updates)
+        with patch.object(run.pipe, "request", side_effect=RuntimeError("closed")):
+            self.tasks.stop(key)
+        self.assertFalse(run.stopping)
+        self.tasks.stop(key)
+        run.pipe.finish(None)
+        self.assertFalse(run.stopping)
+        run.steering = "ready"
+        self.tasks.steer(key, "Late reply")
+        receipt = steer_receipt(run.pipe.requests[-1][1])
+        callback = run.pipe.pending.pop(run.pipe.requests[-1][2])
+        self.tasks._finish(run, None, {"message": "ended"})
+        run.pipe.pending.clear()
+        self.tasks.start(key, "A new request")
+        self.store.update(key, draft="Keep this")
+        callback(receipt, None)
+        self.assertFalse(run.operator_updates)
+        self.assertEqual(self.store.chat(key).draft, "Keep this")
+        self.assertIsNot(self.tasks.running[key], run)
+        self.tasks.running[key].pipe.pending.clear()
+        self.tasks._finish(self.tasks.running[key], None, {"message":"cleanup"})
+
     def test_dead_worker_no_replay(self):
         key = self.store.create(model=Model("mock"))
         self.tasks.start(key, "not delivered")
@@ -267,6 +336,24 @@ class TaskTests(unittest.TestCase):
         until(lambda: not self.tasks.running)
         self.assertEqual(self.store.messages(key)[-1]["status"], "unknown")
         self.assertEqual(len(self.store.messages(key)), 2)
+
+    def test_invalid_bridge_frame_resolves_every_pending_request_once(self):
+        from unittest.mock import patch
+        from windows.bridge import Bridge
+
+        for payload in (b'{"id":[],"result":{}}', b'{"event":"delta","request_id":{}}',
+                        b'{"id":"a"}', b'{"id":"a","error":"broken"}'):
+            replies = []
+            bridge = Bridge(self.profile)
+            bridge.pending = {k: (lambda value, err, key=k: replies.append((key, value, err))) for k in ("a", "b")}
+            bridge.data.extend(payload + b'\n{"id":"a","result":true}\n')
+            with patch.object(bridge.process, "readAllStandardOutput", return_value=b""):
+                bridge._read()
+                bridge._finished()
+            self.assertEqual([k for k, _, _ in replies], ["a","b"])
+            self.assertTrue(all(val is None and err["unknown"] for _,val,err in replies))
+            self.assertTrue(bridge.shutting)
+            bridge.dispose()
 
     def test_disk_failure_keeps_exact_answer_without_replay(self):
         from sqlite3 import OperationalError

@@ -36,6 +36,7 @@ class Execution:
     steering: str = ""
     pending: int = 0
     sent: bool = False
+    consumes_draft: bool = False
     stopping: bool = False
     done: bool = False
     unsaved: tuple | None = None
@@ -43,6 +44,7 @@ class Execution:
     update_positions: dict = field(default_factory=dict)
     handled_tools: set = field(default_factory=set, repr=False)
     messenger_turn: object | None = field(default=None, repr=False)
+    operator_updates: list = field(default_factory=list, repr=False)
     ancestors: tuple = ()
     pane: int = 0
     media: dict | None = None
@@ -475,6 +477,7 @@ class Tasks(QObject):
             remote_messenger_access=authorized if paired else None,
             restricted=bool(control and not chat.full and not params.get("api_workspace_tools")),
             prompt=text,
+            consumes_draft=not preserve,
             selected=specs(regular),
             video_stop=threading.Event() if videos else None,
             video_status=t("Checking video support", "Проверяю поддержку видео") if videos else "",
@@ -483,7 +486,7 @@ class Tasks(QObject):
         self.started.emit(key)
 
         def dispatch(grant=None, error=None):
-            if self.running.get(key) is not execution:
+            if self.finished or self.running.get(key) is not execution or execution.done or execution.sent:
                 return
             if error or execution.stopping:
                 self._finish(
@@ -493,8 +496,8 @@ class Tasks(QObject):
                 )
                 return
             try:
-                if videos and not current():
-                    raise ValueError(t("Chat changed before sending video.", "Чат изменился до отправки видео."))
+                if not current():
+                    raise ValueError(t("Chat or access changed before sending.", "Чат или доступ изменились до отправки."))
                 if authorized is not None and not authorized():
                     self._finish(
                         execution,
@@ -502,16 +505,16 @@ class Tasks(QObject):
                         dict(message=t("Remote access changed.", "Удалённый доступ изменился.")),
                     )
                     return
-                if grant is not None:
-                    if self.flow.scope(self.store.chat(key)) != execution.scope:
-                        raise ValueError("Access changed before dispatch.")
+                if (chat.full or project) and not text.startswith("/"):
+                    if not isinstance(grant, dict) or not isinstance(grant.get("token"), str) or not grant["token"]:
+                        raise ValueError(t("Access could not be confirmed.", "Не удалось подтвердить доступ."))
                     params.update(access_mode=mode, access_token=grant["token"])
                 execution.sent = True
                 pipe.request(
                     "process", params, lambda data, err: self._finish(execution, data, err), key=turn
                 )
             except Exception as exc:
-                self._finish(execution, None, {"message": str(exc), "unknown": True})
+                self._finish(execution, None, {"message": str(exc), "unknown": execution.sent})
 
         def current():
             now = self.store.chat(key)
@@ -670,17 +673,28 @@ class Tasks(QObject):
         self.show_preview(run, None)
         run.steering = ""
         self.changed.emit(key)
-        if run.sent:
+        if not run.sent:
+            # Grants, model discovery and media preparation may finish later.
+            # Their callbacks check the original execution before dispatch.
+            self._finish(run, None, {"message": "Cancelled before send."})
+        else:
 
             def reported(data, error):
-                if self.running.get(key) is run and (error or not data.get("cancel_requested")):
+                if self.running.get(key) is not run or run.done:
+                    return
+                if error or not isinstance(data, dict) or data.get("cancel_requested") is not True:
                     run.stopping = False
-                    self.warning.emit(key, (error or data).get("message") or data.get("notice", ""))
+                    reason = error if isinstance(error, dict) else data if isinstance(data, dict) else {}
+                    self.warning.emit(key, reason.get("message") or reason.get("notice") or
+                                      t("Stop was not confirmed.", "Остановка не подтверждена."))
                     self.changed.emit(key)
 
-            run.pipe.request("cancel", {"request_id": run.turn}, reported)
+            try:
+                run.pipe.request("cancel", {"request_id": run.turn}, reported)
+            except (RuntimeError, ValueError, OSError):
+                reported(None, None)
 
-    def steer(self, key, text, *, preserve=False):
+    def steer(self, key, text, *, preserve=False, paired_authorization=None):
         run = self.running.get(key)
         if not run or run.stopping or run.done or not run.steering or run.pending:
             raise ValueError(
@@ -689,6 +703,8 @@ class Tasks(QObject):
                     "Модель пока не принимает уточнения. Черновик сохранён.",
                 )
             )
+        if not isinstance(text, str) or not text.strip() or len(text) > 20_000 or "\0" in text:
+            raise ValueError(t("Enter a correction up to 20,000 characters.", "Уточнение должно содержать от 1 до 20 000 символов."))
         if not self.store.get("consent"):
             raise ValueError(t("Cloud processing is off.", "Облачная обработка выключена."))
         chat = self.store.chat(key)
@@ -715,13 +731,24 @@ class Tasks(QObject):
         run.pending = seq
 
         def receipt(data, error):
+            if run.pending != seq or self.finished:
+                return
             run.pending = 0
             ok = (
-                not error
+                not error and isinstance(data, dict)
+                and data.get("schema") == "proto_mind.task_update.v1"
+                and data.get("request_id") == run.turn
+                and data.get("conversation_id") == key
                 and data.get("message_id") == payload["message_id"]
+                and data.get("text_sha256") == sha256(text.encode()).hexdigest()
+                and data.get("attachments") == payload.get("attachments")
                 and data.get("status") == "accepted"
             )
             self.store.delivered(seq, ok)
+            # A late receipt can finish its own history row, never touch a
+            # subsequent turn's draft, grants or attachment selection.
+            if self.running.get(key) is not run or run.done or run.stopping:
+                return
             if not ok:
                 self.warning.emit(
                     key,
@@ -730,8 +757,11 @@ class Tasks(QObject):
                         "Доставка не подтверждена. Перед повтором проверьте чат.",
                     ),
                 )
-            elif not preserve and self.store.chat(key).attachments == chat.attachments:
-                self.store.update(key, attachments=[])
+            else:
+                if run.control and (not preserve or (run.chat.full and paired_authorization is not None)):
+                    run.operator_updates.append((text, paired_authorization))
+                if not preserve and chat.attachments and self.store.chat(key).attachments == chat.attachments:
+                    self.store.update(key, attachments=[])
             if ok and not preserve and chat.attachments:
                 from windows.shelf import remember
 
@@ -766,9 +796,10 @@ class Tasks(QObject):
             if run.chat.model.provider == "acp" and text.startswith("ACP: "):
                 from windows.external_agents import explanation
                 text = explanation(text[5:]) + t(" No automatic retry.", " Автоповтора не было.")
-            if run.video_stop is not None and run.stopping and not run.sent:
+            if run.stopping and not run.sent:
                 status = "stopped"
-                text = t("Stopped before sending video.", "Остановлено до отправки видео.")
+                text = (t("Stopped before sending video.", "Остановлено до отправки видео.")
+                        if run.video_stop is not None else t("Stopped before sending.", "Остановлено до отправки."))
             if error.get("resets_at") and status == "failed" and run.chat.model.provider == "claude":
                 details["resets_at"] = error["resets_at"]
                 details["claude_account"] = error.get("claude_account", "")
@@ -841,7 +872,8 @@ class Tasks(QObject):
         try:
             ok = self.store.finish(chat, turn, status, text, detail=details, unread=not self.visible(chat),
                                    goal=self.flow.goal_progress(run),
-                                   restore=run.chat if run.video_stop is not None and self.flow.scope(self.store.chat(chat)) == run.scope else None,
+                                   restore=run.chat if run.consumes_draft and (not run.sent or run.video_stop is not None)
+                                   and self.flow.scope(self.store.chat(chat)) == run.scope else None,
                                    branched=run.branch and (bool(run.flow.get("features")) or status=="complete"))
         except (sqlite3.Error, OSError, ValueError):
             ok = False

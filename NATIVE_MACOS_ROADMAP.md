@@ -4,6 +4,28 @@ Decision date: 2026-08-31. This is post-contest work for the operator's personal
 
 For the current priority map, see [Current Direction](PROTO_MIND_EVOLUTION_ROADMAP.md). This file preserves release contracts and historical evidence; a limitation or proposal in an older section is scoped to that release.
 
+## Desktop reliability update — Native 0.91.3 (184)
+
+The home chat can match a send request to a confirmed operator correction in
+the same turn. WhatsApp reports an outgoing row separately from a delivery
+mark on that row. A missing receipt never triggers an automatic resend.
+Desktop voice handoffs check the exact page revision and share the bounded
+text reader with the browser tools. Studio can still open healthy takes when
+a different record is damaged or its model is unavailable.
+
+Compound reminder durations and calendar days with a specified local time
+are preserved. Scheduled model calls use provider timeouts. Mac updates select
+an uploaded, nonempty DMG. Windows handles a stop during preparation and
+releases browser profiles before clearing temporary storage.
+
+## Messenger drafts and floating previews — Native 0.91.2 (183), local development
+
+WhatsApp chat selection handles rows that respond to a press on the title.
+Both desktop clients wait for the web editor to render the draft, then verify
+the recipient and text again before a single send action. Existing drafts
+remain untouched. Browser and computer previews float within the transcript
+and can be moved by their title without resizing the conversation.
+
 ## Studio tabs and a roaming Duck — Native 0.91.1 (182)
 
 [Studio](native/MEDIA_STUDIO.md) opens as a side tab with six task-specific editors.

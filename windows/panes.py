@@ -87,24 +87,27 @@ class ToolsHome(QWidget):
     def __init__(self, pane):
         super().__init__()
         self.setWindowTitle(t("Side window ", "Окно ") + str(pane.index))
-        l = box(self, margin=16, gap=18)
+        tight = pane.minimumWidth() < 290
+        l = box(self, margin=7 if tight else 16, gap=12 if tight else 18)
         l.addStretch()
         self.label = text(t("Open in this window", "Открыть в этом окне"), 17, TEXT, True)
         l.addWidget(self.label, 0, Qt.AlignCenter)
         grid = QGridLayout()
-        grid.setSpacing(8)
+        grid.setSpacing(5 if tight else 8)
         for i, (k, (name, title)) in enumerate(tools().items()):
             holder = button(
                 name,
                 title,
                 lambda k=k: pane.new_page(k),
-                label="  " + title,
+                label=(" " if tight else "  ") + title,
                 style="nav",
                 size=40,
                 color=MINT,
+                pixels=14 if tight else 17,
             )
+            dimensions = "font-size:12px; padding:0 3px;" if tight else "font-size:13px; padding:0 6px;"
             holder.setStyleSheet(
-                "QPushButton#nav{background:#20252b; font-size:13px; padding:0 6px;} QPushButton#nav:hover{background:#2b383f;}"
+                "QPushButton#nav{background:#20252b;" + dimensions + "} QPushButton#nav:hover{background:#2b383f;}"
             )
             holder.setMaximumWidth(215)
             if k == "studio":
@@ -132,7 +135,7 @@ class Pane(QFrame):
         self.shown = index == 0
         self.tab_index = 0
         self.pages = {}
-        self.setMinimumSize(290, 205)
+        self.setMinimumSize(host.minimum_pane_width, 205)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setObjectName("dock" if index else "main")
         root = box(self, margin=1 if index else 0)
@@ -267,6 +270,8 @@ class Pane(QFrame):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if not self.index:
+            tiny = event.size().width() < 290
+            self.header.layout().setContentsMargins(5 if tiny else 14, 6, 5 if tiny else 12, 6)
             self.update_cube()
             compact = event.size().width() < 490
             if compact != (not self.update_button.text()):

@@ -93,13 +93,17 @@ extension NativeChecks {
           {"tag_name":"v0.75.9-beta","draft":false,"assets":[]},
           {"tag_name":"v8.0.0","draft":true,"assets":[]},
           {"tag_name":"mobile-99","draft":false,"assets":[]},
-          {"tag_name":"v0.75.11-beta","draft":false,"assets":[{"name":"Proto-Mind-0.75.11-arm64-beta.dmg"}]}
+          {"tag_name":"v0.75.11-beta","draft":false,"assets":[{"name":"Proto-Mind-0.75.11-arm64-beta.dmg","state":"uploaded","size":45382}]},
+          {"tag_name":"v0.75.12","draft":false,"assets":[{"name":"Proto-Mind-0.75.12-Windows-x64-Setup.exe","state":"uploaded","size":1055}]},
+          {"tag_name":"v0.75.13","draft":false,"assets":[{"name":"Proto-Mind-0.75.13-arm64.dmg","state":"starter","size":312}]},
+          {"tag_name":"v0.75.14","draft":false,"assets":[{"name":"Proto-Mind-0.75.14-arm64.dmg","state":"uploaded","size":0}]},
+          {"tag_name":"other","assets":null}
         ]
         """.utf8)
         let release = try PublishedAppRelease.newest(in: data)
         try check(release?.tag == "v0.75.11-beta" && release?.download?.absoluteString ==
                   "https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.75.11-beta/Proto-Mind-0.75.11-arm64-beta.dmg",
-                  "Release check includes public betas, ignores drafts and selects the official installer")
+                  "Later Windows, incomplete, empty or malformed releases never obscure a ready Mac installer")
         try check(release?.compare(to: "0.75.9") == .orderedDescending && release?.compare(to: "0.75.11") == .orderedSame
                   && release?.compare(to: "0.75.12") == .orderedAscending, "Release versions compare numerically in both directions")
         let fallback = try PublishedAppRelease.newest(in: Data(#"[{"tag_name":"v1.0.0","draft":false,"assets":[{"name":"SHA256SUMS"}]}]"#.utf8))

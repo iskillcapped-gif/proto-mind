@@ -147,7 +147,7 @@ class Updates:
 
         def done(release, error):
             self.checking = False
-            if self.closing:
+            if self.closing or (parent is None and not self.store.get("check_updates", True)):
                 return
             if not error:
                 self.present_update(release)

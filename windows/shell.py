@@ -77,9 +77,12 @@ class Desktop(Features, QMainWindow):
         self.terminals = []
         self.setWindowTitle("Proto-Mind")
         self.overlay_sidebar = False
-        self.setMinimumSize(615, 418)
-        self.setAcceptDrops(True)
         area = QGuiApplication.primaryScreen().availableGeometry()
+        # A high display scale can leave fewer than 615 logical pixels even
+        # before restoring the last layout. Reserve the native frame as well.
+        self.setMinimumSize(min(615, max(489, area.width() - 16)), 418)
+        self.minimum_pane_width = min(290, (self.minimumWidth() - 5) // 2)
+        self.setAcceptDrops(True)
         preferred = QRect(
             0,
             0,

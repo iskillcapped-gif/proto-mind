@@ -10,10 +10,19 @@ struct PublishedAppRelease: Equatable {
     var page: URL { Self.repository.appendingPathComponent("releases/tag/" + tag) }
 
     private struct Release: Decodable {
-        struct Asset: Decodable { let name: String }
+        struct Asset: Decodable {
+            let name: String
+            let state: String?
+            let size: Int?
+        }
         let tag_name: String
         let draft: Bool
         let assets: [Asset]
+    }
+
+    private struct Entry: Decodable {
+        let value: Release?
+        init(from decoder: Decoder) { value = try? Release(from: decoder) }
     }
 
     // The cache and GitHub responses supply a tag and an asset flag only.
@@ -28,11 +37,18 @@ struct PublishedAppRelease: Equatable {
 
     /// Only app version tags participate. GitHub's /latest endpoint skips our public betas.
     static func newest(in data: Data) throws -> Self? {
-        try JSONDecoder().decode([Release].self, from: data).compactMap { release -> Self? in
+        let feed = try JSONDecoder().decode([Entry].self, from: data)
+        let releases = feed.compactMap(\.value)
+        guard feed.isEmpty || !releases.isEmpty else { throw URLError(.cannotParseResponse) }
+        return releases.compactMap { release -> Self? in
             guard !release.draft, let candidate = Self(tag: release.tag_name, hasInstaller: true),
                   let name = candidate.download?.lastPathComponent else { return nil }
-            return release.assets.contains { $0.name == name } ? candidate : Self(tag: release.tag_name, hasInstaller: false)
+            let ready = release.assets.contains { $0.name == name && $0.state == "uploaded" && ($0.size ?? 0) > 0 }
+            return ready ? candidate : Self(tag: release.tag_name, hasInstaller: false)
         }.max { lhs, rhs in
+            // A newer Windows-only tag or an unfinished upload must not mask
+            // the latest usable DMG. Keep a release-page fallback if none exist.
+            if (lhs.download == nil) != (rhs.download == nil) { return lhs.download == nil }
             let order = lhs.version.compare(rhs.version, options: .numeric)
             if order == .orderedSame { return lhs.tag.hasSuffix("-beta") && !rhs.tag.hasSuffix("-beta") }
             return order == .orderedAscending

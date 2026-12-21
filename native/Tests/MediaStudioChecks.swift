@@ -99,6 +99,7 @@ extension NativeChecks {
         _ = try await js("db.assets=[];")
         let captures = LaunchConfiguration.argument("--studio-capture")
         if let captures {
+            try FileManager.default.createDirectory(atPath: captures, withIntermediateDirectories: true)
             _ = try await js("""
                 draft.items[0].prompt = 'Ночной океан. Голубые полосы света собираются в куб над волнами.';
                 draft.items[1].prompt = 'Новая идея начинается с одной искры.';

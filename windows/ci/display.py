@@ -11,7 +11,8 @@ from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtGui import QColor, QCursor, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication
 
-from windows import language
+from windows import appearance, language
+from windows.color_settings import WorkspaceColors
 from windows.design import setup
 from windows.media import MediaPreview
 from windows.shell import Desktop
@@ -27,7 +28,11 @@ def run(output):
     setup(app)
     area = app.primaryScreen().availableGeometry()
     errors = []
-    sys.excepthook = lambda *exc: errors.append("".join(traceback.format_exception(*exc)))
+    def report(*exc):
+        errors.append("".join(traceback.format_exception(*exc)))
+        sys.__excepthook__(*exc)
+
+    sys.excepthook = report
 
     def pump():
         for _ in range(9):
@@ -117,6 +122,20 @@ def run(output):
         fits(prefs, "voice-settings")
         prefs.accept()
         pump()
+        colors = normal.settings(normal, "windows")
+        panel_colors = colors.findChild(WorkspaceColors)
+        assert panel_colors is not None
+        if app.platformName() == "windows" or sys.platform == "darwin":
+            # Pass Unicode code points: the PySide QChar overload of inFont()
+            # can report Cyrillic missing even when Qt renders real glyphs.
+            font = panel_colors.caption.fontMetrics()
+            assert all(font.inFontUcs4(ord(c)) for c in "ABCЯабБ"), "Missing GUI font coverage"
+        for hue in (262, 40, 9, None):
+            panel_colors.select(hue)
+            fits(colors, "windows-appearance-" + str(hue))
+            assert panel_colors.rect().contains(panel_colors.buttons[-1].geometry())
+        colors.accept()
+        pump()
         clip = MediaPreview(normal, normal.active_chat(), normal)
         clip.show()
         fits(clip, "clip-small")
@@ -147,6 +166,12 @@ def run(output):
                 pump()
             assert not normal.cube.tips.isVisible() and not normal.isVisible()
             normal.toggle_cube()
+        normal.open_home()
+        appearance.select(store, 262)
+        fits(normal, "windows-pulse")
+        if normal.cube.isVisible():
+            fits(normal.cube, "windows-cube")
+        appearance.select(store, None)
         normal.close()
         pump()
         assert store.get("sidebar") and len(store.get("base_sizes")) == 2

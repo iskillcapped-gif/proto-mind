@@ -217,6 +217,33 @@ class Jobs(unittest.TestCase):
         except ValueError:
             self.skipTest("Media wheel not installed")
 
+    def test_partial_history_and_retired_service_do_not_hide_local_assets(self):
+        self.studio._prepare()
+        folder = self.studio.folder
+        good, partial, retired, clip, bad = (str(uuid4()) for _ in range(5))
+        track = {"model": "retired", "kind": "video"}
+        for key, steps in ((good, [{"asset":clip,"status":"ready"}]), (partial, []),
+                           (retired, [{"remote":"existing","status":"pending"}])):
+            core._write(self.studio._job_path(key),
+                        dict(id=key, created=100, status="pending", plan={"items":[track]}, steps=steps))
+        core._write(folder / ("asset-" + clip + ".json"),
+                    dict(id=clip, created=100, kind="video", name="clip", size=10, ext="mp4", duration=1))
+        (folder / ("asset-" + bad + ".json")).write_bytes(b'{"incomplete"')
+        before = {p.name:p.read_bytes() for p in folder.iterdir()}
+        report = self.studio.state()
+        self.assertEqual(report["unavailable_records"], 2)
+        self.assertEqual([a["id"] for a in report["assets"]], [clip])
+        jobs = {j["id"]:j for j in report["jobs"]}
+        self.assertEqual(set(jobs), {good,retired})
+        self.assertTrue(jobs[retired]["unavailable_model"])
+        self.assertFalse(jobs[retired]["resume_routes"])
+        self.assertNotIn("unavailable_model", jobs[good])
+        self.assertEqual(before, {p.name:p.read_bytes() for p in folder.iterdir()})
+        with patch.object(self.studio, "_advance") as submit:
+            with self.assertRaises(ValueError):
+                self.studio.recover(retired, {})
+            submit.assert_not_called()
+
     def test_wrong_chat_expired_changed_no_credentials(self):
         self.assertFalse((self.profile / core.ROOT).exists())
         q = self.studio.quote(plan(track("omni"), track("fx")), ru=True)

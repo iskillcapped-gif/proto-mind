@@ -16,7 +16,7 @@ from windows.shell import Desktop
 from windows.storage import Model, Profile, Store
 from windows.tests.qt_lifetime import dispose
 from windows.tests.test_task_flow import Inert
-from windows.tests.test_tasks import until
+from windows.tests.test_tasks import steer_receipt, until
 
 
 class HomeTests(unittest.TestCase):
@@ -77,6 +77,53 @@ class HomeTests(unittest.TestCase):
         self.assertEqual(data["call_id"], key)
         self.assertEqual(data["success"], allow, data["error"])
         return data["result"]
+
+    def test_action_preview_floats_without_resizing_the_transcript(self):
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtGui import QImage
+        from PySide6.QtTest import QTest
+        from windows.action_preview import Observation
+
+        self.w.resize(1200, 780)
+        self.w.show()
+        self.start()
+        chat = self.w.active_view()
+        view = chat.view.viewport()
+        until(lambda: view.isVisible() and view.width() > 320)
+        QApplication.processEvents()
+        before = view.size()
+        image = QImage(1024, 640, QImage.Format_RGB32)
+        image.fill(0xff14466c)
+        preview = chat.preview
+        for source in ("tab", "screen"):
+            self.tasks.show_preview(self.run, Observation(source, "Test", "inspect", image))
+            until(lambda: preview.isVisible() and preview.picture.isVisible())
+            self.assertIs(preview.parentWidget(), view)
+            self.assertEqual(view.size(), before)
+            self.assertTrue(view.rect().contains(preview.geometry()))
+            self.assertLess(preview.width(), before.width())
+            self.assertLess(preview.height(), before.height() / 2)
+            self.assertFalse(preview.geometry().contains(QPoint(12, preview.y() + 24)))
+            self.assertGreater(preview.y(), 8)
+            initial = preview.pos()
+            place = QPoint(18, 14)
+            QTest.mousePress(preview, Qt.LeftButton, pos=place)
+            QTest.mouseMove(preview, place + QPoint(-65, -56))
+            QTest.mouseRelease(preview, Qt.LeftButton, pos=place)
+            self.assertLess(preview.x(), initial.x())
+            self.assertLess(preview.y(), initial.y())
+            preview.zoom.click()
+            QApplication.processEvents()
+            self.assertTrue(view.rect().contains(preview.geometry()))
+            self.assertEqual(view.size(), before)
+            preview.fold.click()
+            self.assertFalse(preview.picture.isVisible())
+            self.assertEqual(view.size(), before)
+            preview.fold.click()
+            preview.zoom.click()
+            self.tasks.show_preview(self.run, None)
+            self.assertTrue(preview.isHidden())
+            self.assertEqual(view.size(), before)
 
     def test_messenger_tabs_are_private_and_sends_are_single_use(self):
         from unittest.mock import patch
@@ -170,6 +217,44 @@ class HomeTests(unittest.TestCase):
                                   dialog_id=fresh["dialog_id"],allow=False,**address)
                 self.assertIn("recipient_changed",changed)
                 self.assertEqual(query(page,"outgoing"),1)
+                if service == "whatsapp":
+                    self.assertEqual(query(page, "window.writes"), 1)
+                    query(page, "window.reviseTo='I changed my mind';true")
+                    target = command("pm_messenger_read", chat="Alex", limit=0, **address)
+                    edited = command("pm_messenger_send", request_quote="Send Alex", recipient="Alex",
+                                     text="One more", dialog_id=target["dialog_id"], allow=False, **address)
+                    self.assertIn("draft_changed", edited)
+                    self.assertEqual(query(page, "messageBox.innerText"), "I changed my mind")
+                    query(page, "window.reviseTo=null;messageBox.replaceChildren();window.changeChat=true;true")
+                    target = command("pm_messenger_read", chat=None, limit=0, **address)
+                    changed = command("pm_messenger_send", request_quote="Send Alex", recipient="Alex",
+                                      text="Changed chat", dialog_id=target["dialog_id"], allow=False, **address)
+                    self.assertIn("recipient_changed", changed)
+                    self.assertEqual(query(page, "outgoing"), 1)
+                    self.assertEqual(query(page, "window.writes"), 3)
+                    query(page, "window.changeChat=false;messageBox.replaceChildren();enterChat('Alex');"
+                                "deliveredRow('Thanks','ack');window.rowMode='ack';true")
+                    self.run.steering = str(uuid4())
+                    correction = "Yes, send the reply to Alex now"
+                    self.tasks.steer(self.key, correction)
+                    method, fields, request = self.run.pipe.requests[-1]
+                    self.assertEqual(method, "steer")
+                    current = command("pm_messenger_read", chat=None, limit=0, **address)
+                    self.assertFalse(current["draft_present"])
+                    send = dict(**address, dialog_id=current["dialog_id"], recipient="Alex",text="Thanks",
+                                request_quote=correction)
+                    command("pm_messenger_send", allow=False, **send)
+                    self.run.pipe.pending.pop(request)(steer_receipt(fields), None)
+                    confirmed = command("pm_messenger_send", **send)
+                    self.assertTrue(confirmed["delivery_confirmed"])
+                    self.assertNotIn("messages", confirmed)
+                    self.assertEqual(query(page, "outgoing"), 2)
+                    query(page, "window.rowMode='quote';true")
+                    current = command("pm_messenger_read", chat=None, limit=0, **address)
+                    sent = command("pm_messenger_send", recipient="Alex", text="Next reply",
+                                   request_quote="Send Alex", dialog_id=current["dialog_id"], **address)
+                    self.assertFalse(sent["delivery_confirmed"])
+                    self.assertEqual(query(page, "outgoing"), 3)
                 found = command("pm_messenger_chats",query="Нина",**address)
                 self.assertEqual([row["name"] for row in found["chats"]], ["Нина"])
                 if service == "telegram":

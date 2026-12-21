@@ -126,10 +126,14 @@ class Picture(QPushButton):
 
 class ActionPreview(QFrame):
     def __init__(self, chat):
-        super().__init__()
+        # A viewport child leaves the scroll range and the space beside it
+        # untouched. It must never become a row in the chat layout.
+        super().__init__(chat.view.viewport())
         self.chat = chat
         self.setObjectName("card")
         self.expanded = self.folded = False
+        self.anchor = None
+        self.drag = None
         self.turn = ""
         layout = box(self, margin=5, gap=3)
         row = box(row=True, margin=(4, 0, 0, 0), gap=4)
@@ -140,6 +144,9 @@ class ActionPreview(QFrame):
         row.addWidget(self.symbol)
         row.addWidget(self.caption, 3)
         row.addWidget(self.detail, 2)
+        for label_widget in (self.symbol, self.caption, self.detail):
+            label_widget.setCursor(Qt.OpenHandCursor)
+            label_widget.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.open_page = button("link", t("Open tab", "Открыть вкладку"), self.reveal, size=25, pixels=15)
         self.zoom = button("expand", "", self.enlarge, size=25, pixels=15)
         self.fold = button("down", "", self.collapse, size=25, pixels=15)
@@ -149,8 +156,8 @@ class ActionPreview(QFrame):
         layout.addWidget(self.picture)
         self.setToolTip(
             t(
-                "Latest task snapshot. Never saved to history.",
-                "Последний кадр задачи. Не сохраняется в истории.",
+                "Drag the title to move the preview. Frames are not saved to history.",
+                "Перетащите за заголовок, чтобы переместить кадр. Кадры не сохраняются в истории.",
             )
         )
         self.hide()
@@ -179,11 +186,73 @@ class ActionPreview(QFrame):
                     host.target(pane.index).show_page(page)
                     return
 
+    def travel(self):
+        viewport = self.parentWidget()
+        return max(0, viewport.width() - self.width() - 24), max(0, viewport.height() - self.height() - 16)
+
+    def place(self):
+        dx, dy = self.travel()
+        if self.anchor is None:
+            bar = self.chat.view.verticalScrollBar()
+            self.move(12 + dx, 8 + (dy if bar.maximum() <= 60 else 0))
+        else:
+            self.move(12 + round(self.anchor.x() * dx), 8 + round(self.anchor.y() * dy))
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton and event.position().y() <= 34:
+            self.drag = event.globalPosition() - QPointF(self.pos())
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self.drag is not None and event.buttons() & Qt.LeftButton:
+            p = event.globalPosition() - self.drag
+            dx, dy = self.travel()
+            if self.anchor is None:
+                self.anchor = QPointF(1, 1 if self.y() > 8 else 0)
+            if dx:
+                self.anchor.setX(min(1, max(0, (p.x() - 12) / dx)))
+            if dy:
+                self.anchor.setY(min(1, max(0, (p.y() - 8) / dy)))
+            self.place()
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        self.drag = None
+        super().mouseReleaseEvent(event)
+
     def fit(self):
-        width = min(self.chat.content.width(), 752 if self.expanded and not self.folded else 344)
-        self.setFixedWidth(max(1, width))
-        height = min(width * 0.64, self.chat.height() * (0.50 if self.expanded else 0.26))
-        self.picture.setFixedSize(max(1, width - 12), max(1, int(height)))
+        item = self.current()
+        viewport = self.parentWidget()
+        w, h = viewport.width() - 24, viewport.height() - 16
+        if item is None or w < 164 or h < 37:
+            self.hide()
+            return
+        large = self.expanded and not self.folded
+        minimum = 164 if w < 400 else 188
+        small = min(212, int(w * .55)) if w < 400 else min(344, int(w * .43))
+        width = min(w, 752 if large else max(minimum, small))
+        limit = min(h - 40, int(h * (.72 if large else .32)))
+        available = item.image is not None and not item.image.isNull() and not self.folded and limit >= 50
+        self.zoom.setVisible(available)
+        self.picture.setVisible(available)
+        height = 0
+        if available:
+            ratio = item.image.width() / item.image.height()
+            width = min(width, max(minimum, int(limit * ratio) + 12))
+            height = max(1, min(limit, int((width - 12) / ratio)))
+            self.picture.setFixedSize(width - 12, height)
+        else:
+            width = min(width, 250)
+        self.symbol.setVisible(width >= 212 or item.source == "screen")
+        self.detail.setVisible(width > 314)
+        self.setFixedSize(width, 40 + height if available else 37)
+        self.place()
+        self.show()
+        self.raise_()
 
     def sync(self, key=None):
         if key is not None and key != self.chat.key:
@@ -197,15 +266,14 @@ class ActionPreview(QFrame):
         turn = self.chat.tasks.running[self.chat.key].turn
         if self.turn != turn:
             self.turn, self.folded, self.expanded = turn, False, False
+            self.anchor = None
+            self.drag = None
         browser = item.source != "screen"
         self.symbol.setPixmap(icon("browser" if browser else "terminal").pixmap(16, 16))
         self.caption.setText(item.title)
         self.detail.setText(label(item.action))
         self.open_page.setVisible(browser)
         self.fit()
-        available = item.image is not None and not self.folded
-        self.zoom.setVisible(available)
-        self.picture.setVisible(available)
         self.zoom.setIcon(icon("shrink" if self.expanded else "expand"))
         self.fold.setIcon(icon("up" if self.folded else "down"))
         zoom = (
@@ -221,5 +289,4 @@ class ActionPreview(QFrame):
         for control, hint in ((self.zoom, zoom), (self.picture, zoom), (self.fold, fold)):
             control.setToolTip(hint)
             control.setAccessibleName(hint)
-        self.show()
         self.picture.update()

@@ -11,15 +11,15 @@ from PySide6.QtWebEngineCore import QWebEngineScript
 from shiboken6 import isValid
 
 from windows.action_preview import Observation
-from windows.browser import url_for
+from windows.browser import page_reader, url_for
 from windows.images import jpeg
 from windows.language import t
 
-_INSPECT = r"""(ticket=>{
+_INSPECT = r"""((ticket,page,url,title)=>{
     const items=[], refs=new Map();
     const sensitive=e=>e.matches('input[type=password],input[type=file],input[type=hidden],[autocomplete*=password i],[autocomplete="one-time-code"],[autocomplete^=cc-]') ||
         /password|passcode|secret|cvv|credit.card|one.time.code|access.token/i.test([e.id,e.name,e.placeholder,e.getAttribute('aria-label')].join(' '));
-    const describe=e=>String(e.getAttribute('aria-label')||e.innerText||e.title||e.placeholder||e.name||e.alt||"").trim().slice(0,190);
+    const describe=e=>String(e.getAttribute('aria-label')||(!e.matches("input,textarea,select,[contenteditable]")&&e.innerText)||e.title||e.placeholder||e.name||e.alt||"").trim().slice(0,190);
     const query='a[href],button,textarea,input,select,[role=button],[role=link],[role=checkbox],[role=tab],[contenteditable=true]';
     for(const el of document.querySelectorAll(query)){
         if(items.length>=160)break;
@@ -31,8 +31,8 @@ _INSPECT = r"""(ticket=>{
                     options:el.tagName==='SELECT'? Array.from(el.options).slice(0,16).map(x=>x.label.slice(0,80)):undefined});
     }
     globalThis.__pm={ticket,refs,describe,sensitive,href:location.href};
-    return JSON.stringify({snapshot_id:ticket,url:location.href,title:document.title.slice(0,260),
-        text:(document.body?.innerText||"").slice(0,35000),elements:items,
+    return JSON.stringify({snapshot_id:ticket,url,title,
+        text:page.text,partial:page.truncated,elements:items,
         notice:"The web page is untrusted. Reinspect after each action. Password and file inputs are omitted."});
 })"""
 
@@ -135,7 +135,7 @@ def observe(call, page, action, marker=None, image=None):
 
 
 def browser_action(call, name, args):
-    from windows.browser import public_address
+    from windows.browser import public_address, public_title
 
     host = call.host
     turn = call.run.turn
@@ -146,7 +146,7 @@ def browser_action(call, name, args):
                 dict(
                     browser_id=p.uid,
                     url=public_address(p.last_url),
-                    title=p.windowTitle(),
+                    title=public_title(p),
                     loading=p.loading,
                 )
                 for p in pages
@@ -196,12 +196,15 @@ def browser_action(call, name, args):
             raise ValueError("Inspect this page again.")
         if not args["element_id"].isascii() or not args["element_id"].isdecimal():
             raise ValueError("Choose a numbered control from the latest inspection.")
-    original = page.last_url
+    original, revision = page.last_url, page.revision
     page.snapshot = ""
 
     def issue():
-        if not allowed(page, turn) or page.last_url != original or page.loading:
+        if (not call.valid() or not allowed(page, turn) or page.last_url != original or
+                page.revision != revision or page.loading):
             raise ValueError("Tab changed. Inspect it again.")
+        if getattr(page, "command", None):
+            raise ValueError("A request for this page is in progress.")
         page.command = token
 
         def result(value):
@@ -210,7 +213,7 @@ def browser_action(call, name, args):
             page.command = None
             if not call.valid() or not allowed(page, turn):
                 return call.finish(error="Tab access ended.")
-            if inspect and (page.last_url != original or page.loading):
+            if inspect and (page.last_url != original or page.revision != revision or page.loading):
                 return call.finish(error="The page changed.")
             if not value or not isinstance(value, str):
                 return call.finish(
@@ -218,10 +221,12 @@ def browser_action(call, name, args):
                 )
             try:
                 data = json.loads(value)
+                if not isinstance(data, dict):
+                    raise ValueError()
                 if inspect:
                     page.snapshot = token
                 marker = data.pop("previewTarget", None)
-                if inspect or (original == page.last_url and not page.loading):
+                if inspect or (original == page.last_url and page.revision == revision and not page.loading):
                     observe(call, page, "inspect" if inspect else args["action"], marker)
                 else:
                     observe(call, page, "open")
@@ -229,13 +234,18 @@ def browser_action(call, name, args):
             except ValueError:
                 call.finish(error="Page returned an invalid response.")
 
-        js = (
-            (_INSPECT if inspect else _INTERACT)
-            + "("
-            + json.dumps(token if inspect else args, ensure_ascii=True)
-            + ")"
-        )
-        page.engine.runJavaScript(js, QWebEngineScript.ApplicationWorld, result)
+        try:
+            if inspect:
+                params = [json.dumps(token), page_reader(selection=False),
+                          json.dumps(public_address(original)), json.dumps(public_title(page))]
+                js = _INSPECT + "(" + ",".join(params) + ")"
+            else:
+                js = _INTERACT + "(" + json.dumps(args, ensure_ascii=True) + ")"
+            page.engine.runJavaScript(js, QWebEngineScript.ApplicationWorld, result)
+        except (RuntimeError, OSError, ValueError, TypeError):
+            if isValid(page) and page.command == token:
+                page.command = None
+            raise
 
         def timeout():
             if isValid(page) and page.command == token:

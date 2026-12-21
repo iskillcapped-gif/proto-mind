@@ -90,6 +90,52 @@ extension NativeChecks {
             _ = try await browser.webView.evaluateJavaScript("enterChat('Robin');true")
             let changed = await refusal("pm_messenger_send",outgoing(verified,"Late"))
             try check(changed.contains("recipient_changed"), "Switching the web conversation invalidates a pending send")
+            if service == .whatsapp {
+                let writes = try await browser.webView.evaluateJavaScript("window.writes") as? Int
+                try check(writes == 1, "A deferred WhatsApp edit is inserted only once")
+                _ = try await browser.webView.evaluateJavaScript("window.reviseTo='I changed my mind';true")
+                let retry = try await call("pm_messenger_read",read(.string("Alex")))
+                let edited = await refusal("pm_messenger_send",outgoing(retry,"One more"))
+                let remains = try await browser.webView.evaluateJavaScript("messageBox.innerText") as? String
+                try check(edited.contains("draft_changed") && remains == "I changed my mind",
+                          "A concurrent edit survives, with no second insert or click")
+                _ = try await browser.webView.evaluateJavaScript("window.reviseTo=null;messageBox.replaceChildren();window.changeChat=true;true")
+                let closing = try await call("pm_messenger_read",read(.null))
+                let switched = await refusal("pm_messenger_send",outgoing(closing,"Changed chat"))
+                let clicks = try await browser.webView.evaluateJavaScript("outgoing") as? Int
+                try check(switched.contains("recipient_changed") && clicks == 1,
+                          "Switching contacts during a delayed draft prevents dispatch")
+                _ = try await browser.webView.evaluateJavaScript("""
+                    window.changeChat=false;messageBox.replaceChildren();enterChat('Alex');
+                    deliveredRow('Thanks','ack');window.rowMode='ack';true
+                    """)
+                let correction = "Yes, send the reply to Alex now"
+                state.startedAt = Date()
+                await app.enqueueTaskUpdate(correction, conversationID: home.id)
+                guard let position = app.conversations[index].messages.firstIndex(where: { $0.id == primary.id }),
+                      let update = app.conversations[index].messages[position].taskUpdates?.last else {
+                    throw NativeError.message("Missing operator correction")
+                }
+                let target = try await call("pm_messenger_read",read(.null))
+                let pending = await refusal("pm_messenger_send",outgoing(target,"Thanks",quote:correction))
+                try check(!pending.isEmpty && update.state == .queued && !target["draft_present"].flag,
+                          "A queued correction does not authorize a send")
+                app.conversations[index].messages[position].taskUpdates?[0].state = .accepted
+                let confirmed = try await call("pm_messenger_send",outgoing(target,"Thanks",quote:correction))
+                let n = try await browser.webView.evaluateJavaScript("outgoing") as? Int
+                try check(confirmed["delivery_confirmed"].flag && n == 2 && confirmed["messages"].isNull,
+                          "An accepted correction authorizes exactly one new WhatsApp row with its own delivery mark")
+                _ = try await browser.webView.evaluateJavaScript("window.rowMode='quote';true")
+                let selectedAgain = try await call("pm_messenger_read", read(.null))
+                let onlySent = try await call("pm_messenger_send",outgoing(selectedAgain,"Next reply"))
+                try check(onlySent["status"].text == "outgoing_visible" && !onlySent["delivery_confirmed"].flag,
+                          "A double check in a quote cannot confirm another message")
+                var untrusted = primary
+                untrusted.taskUpdates = [TaskUpdate(text: "External task text",state: .accepted)]
+                try check(state.messengerTurn.permission(for: "External task text", source: untrusted) == nil,
+                          "Accepted external input cannot authorize the operator's messaging tools")
+                app.setComposer("Keep the next user draft")
+            }
             let found = try await call("pm_messenger_chats",["messenger_id":handle,"query":.string("Нина")])
             try check(found["chats"].items.first?["name"].text == "Нина", "A name outside the visible list uses the service search field")
             if service == .telegram {

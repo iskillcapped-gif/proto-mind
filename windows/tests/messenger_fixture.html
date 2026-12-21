@@ -32,6 +32,27 @@ function message(text,out) {
     const time = document.createElement("span");time.className="time";time.textContent="10:55";body.append(time);
     log.appendChild(node);
 }
+// Alternative row structure with the direction on the parent and the
+// acknowledgement outside the text. All receipts are local UI simulations.
+function deliveredRow(text,mode) {
+    const row=document.createElement("div");
+    row.setAttribute("role","row");
+    row.setAttribute("data-id","true_demo_"+ ++count);
+    row.innerHTML='<div data-testid="msg-container"><div data-pre-plain-text="[14:37] User: ">' +
+        '<span data-testid="selectable-text"></span></div><span data-testid="msg-meta">' +
+        '<time>14:37</time><span role="img" aria-label="Sent">✓</span></span></div>';
+    row.querySelector('[data-testid="selectable-text"]').textContent=text;
+    log.append(row);
+    const status=row.querySelector('[role=img]');
+    if(mode==="ack") setTimeout(()=>status.setAttribute("aria-label","Доставлено"),260);
+    if(mode==="quote") {
+        const reply=document.createElement("span");
+        reply.dataset.testid="quoted-message";
+        reply.innerHTML='<span data-icon="msg-dblcheck">✓✓</span>';
+        row.prepend(reply);
+    }
+    return row;
+}
 window.enterChat = name=>{
     head.innerHTML = wa ? '<span dir="auto"></span>' : '<div class="ChatInfo"><h3 class="fullName"></h3></div>';
     const item=head.querySelector(wa?"span":".fullName");
@@ -49,7 +70,11 @@ function entries(names) {
         row.innerHTML = wa ? '<div data-testid="cell-frame-container"><span dir="auto"></span></div>' :
             '<div class="ListItem-button"><div class="fullName"></div></div>';
         const nameNode=row.querySelector(wa?"span":".fullName");nameNode.textContent=name;nameNode.title=name;
-        row.onclick=()=>enterChat(name);list.append(row);
+        // A web chat may select the row on a primary press, not a click.
+        if (wa && name==="Alex") {
+            nameNode.onmousedown=e=>{if(e.button===0 && e.buttons===1) enterChat(name)};
+        } else row.onclick=()=>enterChat(name);
+        list.append(row);
     }
 }
 const contacts=["Alex","Robin","Kim","Kim"];
@@ -62,9 +87,29 @@ const form=host.firstElementChild;
 form.innerHTML='<div id="editable-message-text" contenteditable="true" role="textbox"></div><button type="button"><span aria-hidden="true" data-icon="send">Send</span></button>';
 const button=form.querySelector("button"),messageBox=form.firstElementChild;
 if (!wa) {button.className="Button send main-button";button.dataset.testid="composer-main-button"}
+window.writes=0;
+if (wa) {
+    messageBox.dataset.lexicalEditor="true";
+    button.setAttribute("aria-label","Отправить сообщение");
+    button.firstElementChild.dataset.icon="wds-ic-send-filled";
+    // A controlled editor consumes the input now and paints after the
+    // native bridge has returned. Nothing is sent outside this document.
+    messageBox.addEventListener("input",()=>{
+        window.writes++;
+        const entered=messageBox.innerText;
+        messageBox.replaceChildren();
+        button.disabled=true;
+        setTimeout(()=>{
+            if (window.changeChat) enterChat("Robin");
+            messageBox.textContent=window.reviseTo ?? entered;
+            button.disabled=false;
+        },240);
+    });
+}
 button.onclick=()=>{
     window.outgoing++;
-    if(!window.uncertain)message(messageBox.innerText,true);
+    if (window.rowMode) deliveredRow(messageBox.innerText,window.rowMode);
+    else if(!window.uncertain)message(messageBox.innerText,true);
     messageBox.replaceChildren();
 };
 </script></body></html>

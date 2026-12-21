@@ -40,6 +40,7 @@ EXTRAS = (
     "proto_mind/recall_vectors.LICENSE",
     "proto_mind/inline_app.html",
     "proto_mind/messenger.js",
+    "proto_mind/browser_reference.js",
     "proto_mind/media_studio.html",
     "proto_mind/duck.html",
     "proto_mind/duck-chirp.wav",

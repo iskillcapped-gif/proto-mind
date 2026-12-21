@@ -10,7 +10,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 from PySide6.QtGui import QColor
 
-from windows import appearance, language
+from windows import appearance
 from windows.color_settings import WorkspaceColors
 from windows.design import setup
 from windows.shell import Desktop
@@ -100,16 +100,6 @@ class ColorTests(unittest.TestCase):
         self.assertIsNone(self.store.get(appearance.PREF))
         self.assertTrue(colors.buttons[0].isChecked())
         self.assertFalse(colors.reset.isEnabled())
-        if directory := os.getenv("PM_COLORS_GALLERY"):
-            folder = Path(directory)
-            folder.mkdir(parents=True, exist_ok=True)
-            self.addCleanup(language.use, language.current)
-            for hue in (262, 40, 9, None):
-                colors.select(hue)
-                self.app.processEvents()
-                sheet.grab().save(str(folder / f"windows-appearance-{hue}.png"))
-            colors.select(262)
-            sheet.accept()
-            self.app.processEvents()
-            host.grab().save(str(folder / "windows-pulse.png"))
-            host.cube.grab().save(str(folder / "windows-cube.png"))
+        # Native-font snapshots are produced by windows.ci.display. The
+        # headless Windows plugin has no reliable system-font database.
+        sheet.accept()

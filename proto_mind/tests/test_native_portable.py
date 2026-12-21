@@ -66,7 +66,9 @@ class PortableRuntimeTests(unittest.TestCase):
     def test_packaging_inventory_excludes_even_tracked_personal_data_and_tests(self):
         repo = self.root / "repo"; repo.mkdir()
         subprocess.run(["git", "init", "-q", str(repo)], check=True)
-        names = ["proto_mind/native_bridge.py", "proto_mind/data/identity.json", "proto_mind/tests/test_private.py",
+        excluded = {"proto_mind/data/identity.json", "proto_mind/tests/test_private.py",
+                    "proto_mind/desktop_app.py", "proto_mind/pyside_app.py"}
+        names = ["proto_mind/native_bridge.py", *sorted(excluded),
                  "proto_mind/starter_skills.json", "proto_mind/voice_samples.json",
                  "proto_mind/recall_vectors.bin", "proto_mind/recall_vectors.LICENSE",
                  "proto_mind/persona/brother-0.1.0.json", "scripts/native_github_cli.py"]
@@ -74,7 +76,7 @@ class PortableRuntimeTests(unittest.TestCase):
             path = repo / name; path.parent.mkdir(parents=True, exist_ok=True); path.write_text("fixture")
         subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
         files = source_inventory(repo)
-        self.assertEqual(set(map(str, files)), set(names) - {"proto_mind/data/identity.json", "proto_mind/tests/test_private.py"})
+        self.assertEqual(set(map(str, files)), set(names) - excluded)
 
     def test_library_inventory_excludes_own_id_but_keeps_every_dependency_kind(self):
         commands = """Load command 0

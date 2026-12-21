@@ -59,6 +59,7 @@ final class BridgeClient: ObservableObject {
     private var output: FileHandle?
     private var buffer = Data()
     private var pending: [String: CheckedContinuation<JSONValue, Error>] = [:]
+    private var deadlines: [String: Task<Void, Never>] = [:]
     private var turnRequestID: String?
     private var shuttingDown = false
     private var generation = UUID()
@@ -158,6 +159,15 @@ final class BridgeClient: ObservableObject {
         connected = true
     }
 
+    static func usesShortDeadline(_ method: String, _ params: [String: JSONValue]) -> Bool {
+        // Automation execution has its own provider deadlines (e.g. a 240s
+        // local model). Losing the final receipt here would pause a valid job.
+        if method == "automation", params["op"]?.text == "execute" { return false }
+        return !["process", "studio", "codex_live", "codex_manage", "show_me_apply", "show_me_worktree",
+                 "workspace_worktree", "private_backup_create", "private_backup_restore",
+                 "private_backup_resume", "private_backup_rollback"].contains(method)
+    }
+
     func request(_ method: String, _ params: [String: JSONValue] = [:], id: String = UUID().uuidString, onID: ((String) -> Void)? = nil) async throws -> JSONValue {
         if configuration.isGuest && (method.hasPrefix("personal_archive_") || params["personal_archive"] != nil) {
             throw NativeError.message(L10n.pick("Личный архив недоступен в гостевом окне.", "Personal history is unavailable in a guest window."))
@@ -191,42 +201,66 @@ final class BridgeClient: ObservableObject {
             }
             // A live turn stays pending until the bounded provider finishes or the bridge exits.
             // Timing out only the UI could make an unfinished mutation appear safe to retry.
-            if method != "process" && !["studio", "codex_live", "codex_manage", "show_me_apply", "show_me_worktree", "workspace_worktree", "private_backup_create", "private_backup_restore", "private_backup_resume", "private_backup_rollback"].contains(method) {
-                Task { [weak self] in
-                    try? await Task.sleep(nanoseconds: 120_000_000_000)
-                    guard self?.generation == connection else { return }
-                    self?.input?.discard(id)
-                    self?.pending.removeValue(forKey: id)?.resume(throwing: NativeError.message(L10n.text("Ядро не ответило вовремя. Запрос не был повторён автоматически.")))
+            if Self.usesShortDeadline(method, params) {
+                deadlines[id] = Task { [weak self] in
+                    do { try await Task.sleep(for: .seconds(120)) } catch { return }
+                    guard let self, !Task.isCancelled, self.generation == connection else { return }
+                    self.deadlines.removeValue(forKey: id)
+                    self.input?.discard(id)
+                    self.pending.removeValue(forKey: id)?.resume(throwing: NativeError.message(L10n.text("Ядро не ответило вовремя. Запрос не был повторён автоматически.")))
                 }
             }
         }
     }
 
     private func receive(_ data: Data) {
-        guard !data.isEmpty else { return }
+        guard connected, !data.isEmpty else { return }
         lastActivity = Date()
         buffer.append(data)
-        guard buffer.count <= 8 * 1024 * 1024 else { failAll(L10n.text("Ответ ядра превышает лимит.")); shutdown(); return }
-        while let newline = buffer.firstIndex(of: 10) {
+        let limit = 8 * 1024 * 1024
+        while !buffer.isEmpty {
+            let newline = buffer.firstIndex(of: 10)
+            guard buffer.distance(from: buffer.startIndex, to: newline ?? buffer.endIndex) <= limit else {
+                retireInvalidConnection(L10n.text("Ответ ядра превышает лимит."))
+                return
+            }
+            guard let newline else { return }
             let line = buffer.prefix(upTo: newline)
             buffer.removeSubrange(...newline)
             do {
                 let message = try JSONDecoder().decode(JSONValue.self, from: line)
                 if !message["event"].text.isEmpty { onEvent?(message); continue }
-                if message["id"].text == turnRequestID { turnOutstanding = false; turnRequestID = nil }
-                guard let continuation = pending.removeValue(forKey: message["id"].text) else { continue }
+                guard case .string(let id) = message["id"], case .object(let fields) = message,
+                      fields["result"] != nil || !message["error"].isNull else { throw CocoaError(.coderReadCorrupt) }
+                if id == turnRequestID { turnOutstanding = false; turnRequestID = nil }
+                deadlines.removeValue(forKey: id)?.cancel()
+                guard let continuation = pending.removeValue(forKey: id) else { continue }
                 if !message["error"].isNull {
                     let text = L10n.text(message["error"]["message"].text)
                     if case .number(let resets) = message["error"]["resets_at"], resets.isFinite, resets > 0 {
                         continuation.resume(throwing: ClaudeLimitError(message: text, resetsAt: Date(timeIntervalSince1970: resets)))
                     } else { continuation.resume(throwing: NativeError.message(text)) }
                 } else { continuation.resume(returning: message["result"]) }
-            } catch { failAll(L10n.text("Неверный ответ локального протокола. Автоматический повтор отключён.")) }
+            } catch {
+                retireInvalidConnection(L10n.text("Неверный ответ локального протокола. Автоматический повтор отключён."))
+                return
+            }
         }
+    }
+
+    private func retireInvalidConnection(_ message: String) {
+        // Drain stdout until exit. This connection is unusable, but a future
+        // explicit request can start a new process once this one has closed.
+        input?.close()
+        input = nil
+        buffer.removeAll()
+        failAll(message)
     }
 
     private func failAll(_ message: String) {
         connected = false
+        for timer in deadlines.values { timer.cancel() }
+        deadlines.removeAll()
         if process?.isRunning != true { turnOutstanding = false; turnRequestID = nil }
         let continuations = pending.values
         pending.removeAll()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import stat
 import tempfile
@@ -81,25 +82,61 @@ def _lease(folder):
 
 
 def _history(folder, prefix, n):
-    out = []
+    """Read each receipt independently. Never repair or remove files on open."""
+    out, skipped, candidates = [], 0, []
     if folder.is_dir():
-        for path in sorted(
-            folder.glob(prefix + "-*.json"),
-            key=lambda x: x.stat().st_mtime_ns,
-            reverse=True,
-        ):
+        for path in folder.glob(prefix + "-*.json"):
+            try:
+                candidates.append((path.lstat().st_mtime_ns, path))
+            except OSError:
+                skipped += 1
+        for _, path in sorted(candidates, reverse=True):
             try:
                 item = _read(path)
-                if (
-                    item.get("id")
-                    and path.name == f"{prefix}-{catalog.exact_id(item['id'])}.json"
-                ):
-                    out.append(item)
-            except (ValueError, AttributeError, OSError):
+                if (not isinstance(item, dict) or
+                        path.name != f"{prefix}-{catalog.exact_id(item['id'])}.json" or
+                        not math.isfinite(item["created"])):
+                    raise ValueError("Invalid receipt")
+                if prefix == "job":
+                    _prepare_history_job(item)
+                elif (item["kind"] not in ("audio", "image", "video") or not isinstance(item["name"], str)
+                      or not isinstance(item["ext"], str) or type(item["size"]) is not int
+                      or not math.isfinite(item["duration"])):
+                    raise ValueError("Invalid asset")
+                # A corrupt number or surrogate must not poison the whole response.
+                json.dumps(item, ensure_ascii=False, allow_nan=False).encode()
+                out.append(item)
+            except (ValueError, AttributeError, OSError, TypeError, KeyError, OverflowError, RecursionError):
+                skipped += 1
                 continue
             if len(out) >= n:
                 break
-    return out
+    return out, skipped
+
+
+def _prepare_history_job(job):
+    tracks, steps = job["plan"]["items"], job["steps"]
+    if (not isinstance(tracks, list) or not isinstance(steps, list)
+            or not 1 <= len(tracks) == len(steps) <= catalog.MAX_ITEMS
+            or not isinstance(job["status"], str)):
+        raise ValueError("Incomplete Studio receipt")
+    routes = set()
+    missing = False
+    for track, step in zip(tracks, steps, strict=True):
+        if not isinstance(step, dict) or track["kind"] not in catalog.KINDS or not isinstance(step["status"], str):
+            raise ValueError("Incomplete Studio step")
+        if step.get("asset"):
+            catalog.exact_id(step["asset"])
+        elif step.get("remote") and step["status"] != "failed":
+            model = catalog.MODELS.get(track.get("model"))
+            if model is None:
+                missing = True
+            else:
+                routes.add(model["route"])
+    # Completed clips from a removed provider are still usable locally.
+    job["resume_routes"] = sorted(routes)
+    if missing:
+        job["unavailable_model"] = True
 
 
 def _review(plan, assets, ru):
@@ -213,18 +250,9 @@ class Studio:
         return self.folder / (".part-" + str(uuid4()))
 
     def state(self):
-        jobs = _history(self.folder, "job", 16)
-        for job in jobs:
-            job["resume_routes"] = sorted(
-                {
-                    catalog.MODELS[track["model"]]["route"]
-                    for track, step in zip(job["plan"]["items"], job["steps"])
-                    if not step.get("asset")
-                    and step.get("remote")
-                    and step.get("status") != "failed"
-                }
-            )
-        return {"jobs": jobs, "assets": _history(self.folder, "asset", 120)}
+        jobs, unavailable_jobs = _history(self.folder, "job", 16)
+        assets, unavailable_assets = _history(self.folder, "asset", 120)
+        return {"jobs": jobs, "assets": assets, "unavailable_records": unavailable_jobs + unavailable_assets}
 
     def _job_path(self, identifier):
         return self.folder / ("job-" + catalog.exact_id(identifier) + ".json")
@@ -471,6 +499,10 @@ class Studio:
             job = _read(self._job_path(key))
             if job["id"] != key or job["status"] == "ready":
                 raise ValueError("Check the existing result.")
+            check = dict(job)
+            _prepare_history_job(check)
+            if check.get("unavailable_model"):
+                raise ValueError("This model is no longer available. Check the provider library.")
             return self._advance(job, secrets, submit=False)
 
     def _result(self, outcome, kind, title, *, voiced=False):

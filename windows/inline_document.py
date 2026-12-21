@@ -55,17 +55,19 @@ class InlineDocument:
 
 
 def _fences(lines):
-    marker = ""
+    active = None
     for i, line in enumerate(lines):
         clean = line.strip()
-        if marker:
+        if active is not None:
+            opening, marker, info = active
             if clean.startswith(marker) and not clean.strip(marker[0]):
                 yield opening, i, info
-                marker = ""
+                active = None
         elif match := _FENCE.match(clean):
-            opening, marker = i, match[0]
-            info = clean[len(marker):len(marker) + 96].strip()
-    if marker:
+            length = len(match[0])
+            active = (i, match[0], clean[length:length + 96].strip())
+    if active is not None:
+        opening, _, info = active
         yield opening, None, info
 
 

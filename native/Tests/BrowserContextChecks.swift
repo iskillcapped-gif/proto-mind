@@ -77,7 +77,7 @@ extension NativeChecks {
         browser.webView.loadHTMLString("""
             <html><head><title>Local browser fixture</title></head><body>
             <h1>Project brief</h1><p id="selected">Keep the proposal concise.</p>
-            <div style="display:none">HIDDEN_SENTINEL</div>
+            <div style="display:none">HIDDEN_SENTINEL</div><section style="opacity:0"><span>GHOST_SENTINEL</span></section>
             <textarea>FORM_SENTINEL</textarea><input value="PASSWORD_SENTINEL" type="password">
             <div contenteditable>EDIT_SENTINEL</div><script>window.secret = 'SCRIPT_SENTINEL';</script>
             </body></html>
@@ -103,6 +103,22 @@ extension NativeChecks {
         try check(metadata["pages"].items.contains(where: { $0["browser_id"].text == browser.id.uuidString })
                   && !metadata.pretty.contains("Keep the proposal concise"),
                   "Voice page discovery returns exact tab IDs without reading or forwarding page text")
+        let deep = URL(string: "https://example.invalid/path?session=HIDDEN_SENTINEL#fragment")!
+        try check(NativeBrowserURL.referenceAddress(deep) == "https://example.invalid/path",
+                  "Browser metadata excludes query strings and fragments")
+        let messenger = NativeBrowserTab(store: .nonPersistent(), messenger: .whatsapp)
+        try check(messenger.inventoryAddress == MessengerService.whatsapp.url.absoluteString &&
+                  messenger.inventoryTitle == MessengerService.whatsapp.title,
+                  "Both agent and voice page lists label a messenger by service only")
+        messenger.close()
+        app.liveVoice.listedPages[browser.id] = (browser.navigationRevision - 1, url)
+        var changedRejected = false
+        do {
+            _ = try await app.executeLiveVoiceCall(voiceCall("send_browser_page", ["browser_id": .string(browser.id.uuidString),
+                "conversation_id": .string(main.uuidString), "text": .string("Wrong document")]), session: app.liveVoice.generation)
+        } catch { changedRejected = true }
+        try check(changedRejected && !app.isRunning(main), "Reloading the same address invalidates the previous voice selection")
+        _ = try await app.executeLiveVoiceCall(voiceCall("list_browser_pages"), session: app.liveVoice.generation)
         app.setComposer("Keep the voice-independent draft")
         let result = try await app.executeLiveVoiceCall(voiceCall("send_browser_page", ["browser_id": .string(browser.id.uuidString),
             "conversation_id": .string(main.uuidString), "text": .string("Summarize this selection")]), session: app.liveVoice.generation)

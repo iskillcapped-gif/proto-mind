@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 from urllib.parse import quote_plus, urlsplit, urlunsplit
 from uuid import uuid4
 
@@ -75,6 +76,13 @@ def url_for(raw, *, literal=False):
     return u.toString()
 
 
+@lru_cache(maxsize=2)
+def page_reader(*, selection):
+    from windows.bridge import ROOT
+    reader = (ROOT / "proto_mind" / "browser_reference.js").read_text("utf-8")
+    return "(\n" + reader + "\n)" + ("(12000,true)" if selection else "(35000,false)")
+
+
 def public_address(url):
     u = urlsplit(url)
     return (
@@ -82,6 +90,16 @@ def public_address(url):
         if u.scheme in {"http", "https"} and u.hostname and not u.username and not u.password
         else ""
     )
+
+
+def public_title(page):
+    # Chromium uses the address without its scheme for an untitled document,
+    # and the window caption can already be truncated.
+    title = page.windowTitle()
+    parts = urlsplit(page.last_url)
+    if (parts.query or parts.fragment) and parts.hostname and parts.hostname.casefold() in title.casefold():
+        return public_address(page.last_url)[:200]
+    return title[:200]
 
 
 class BrowserSession:

@@ -1035,6 +1035,8 @@ function jobCard(job){
   if(result)details.append(fileRow(result))
   else if(job.output)details.append(fileActions({id:job.output}))
   if(job.error)details.append(node('p','warn',job.error))
+  if(job.unavailable_model)details.append(node('p','warn',t('This model is no longer available. Check the original service for this take.',
+    'Эта модель больше недоступна. Проверь результат в исходном сервисе.')))
   if(job.status!=='ready'&&!active)details.append(p(t('Check the provider library before another paid take. Checking status never starts a generation.',
     'Перед новым платным дублем проверь библиотеку сервиса. Проверка статуса ничего не перезапускает.')))
   let parts=node('details'),items=group('details')
@@ -1045,13 +1047,13 @@ function jobCard(job){
     const label=tr.asset?currentAsset(tr.asset)?.name:model[tr.model]?.label
     const line=group('item',icon(trackKind(tr)),grow(strong(label||kindName(tr.kind)),small(phase(step.status))))
     if(step.asset)line.append(mini('',()=>post('play',{id:step.asset}),'play',t('Preview track','Открыть дорожку')))
-    if(!tr.asset)line.append(mini(t('Retake','Новый дубль'),()=>openJob(job,i),'refresh'))
+    if(!tr.asset&&model[tr.model])line.append(mini(t('Retake','Новый дубль'),()=>openJob(job,i),'refresh'))
     if(step.library)line.append(mini('Suno',()=>post('site',{route:'suno',link:step.library}),'arrow'))
     items.append(line)
   })
   details.append(parts)
   if(job.steps.some(step=>step.asset))controls.append(mini(t('Edit saved clips','Монтаж из готовых'),()=>openJob(job,null),'edit'))
-  if(!active&&job.status!=='ready'&&(job.steps.some(s=>s.remote&&!s.asset&&s.status!=='failed')||job.steps.every(s=>s.asset)))
+  if(!active&&!job.unavailable_model&&job.status!=='ready'&&(job.steps.some(s=>s.remote&&!s.asset&&s.status!=='failed')||job.steps.every(s=>s.asset)))
     controls.append(mini(t('Check & finish','Проверить и собрать'),()=>action('recover',{id:job.id}),'refresh'))
   if(controls.childElementCount)details.append(controls)
   return details
@@ -1073,6 +1075,9 @@ function assetCard(a){
   return group('card stack',fileRow(a),buttons)
 }
 function library(){
+  if(db.unavailable_records)content.append(node('p','warn',t(
+    'Some library entries could not be read. Their files are still on disk.',
+    'Часть записей не удалось прочитать. Файлы сохранены на диске.')))
   const pick=btn(t('Import','Импорт'),()=>importFile('library'),'upload','tinted mini')
   const tab=segments([['recent',t('Takes','Дубли')],['files',t('Files','Файлы')]],section,key=>{section=key;paint()})
   content.append(group('between',tab,group('actions',pick,mini('',()=>action('reload'),'refresh',t('Refresh','Обновить')))))

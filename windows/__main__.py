@@ -12,24 +12,37 @@ def guest_session():
     # Keep the parent alive until Chromium, provider processes and SQLite have released their files.
     import subprocess
     import tempfile
+    from windows.privacy import cleanup_temporary_profile
 
-    with tempfile.TemporaryDirectory(prefix="pm-guest-") as profile:
+    profile = tempfile.TemporaryDirectory(prefix="pm-guest-")
+    try:
         return subprocess.call([sys.executable, "-X", "utf8", "-B", "-m", "windows",
-                                "--guest-window", "--profile", profile], cwd=Path(__file__).resolve().parents[1])
+                                "--guest-window", "--profile", profile.name], cwd=Path(__file__).resolve().parents[1])
+    finally:
+        cleanup_temporary_profile(profile)
+
+
+def release_web_profiles(window):
+    """Called after pane shutdown and before releasing the profile lock."""
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from shiboken6 import isValid
+
+    # A WebEnginePage must go away before its persistent profile.
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    for session in list(window.web_profiles.values()):
+        if isValid(session.profile):
+            session.profile.deleteLater()
+    window.web_profiles.clear()
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
 
 def maintenance(window, store):
-    from PySide6.QtCore import QCoreApplication, QEvent, QThreadPool
-    from shiboken6 import isValid
+    from PySide6.QtCore import QThreadPool
     from windows.privacy import apply
 
     if not QThreadPool.globalInstance().waitForDone(15000):
         raise RuntimeError("A local operation is still finishing. Review the changes again.")
-    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
-    for session in window.web_profiles.values():
-        if isValid(session.profile):
-            session.profile.deleteLater()
-    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    release_web_profiles(window)
     apply(store, window.maintenance)
 
 
@@ -130,6 +143,8 @@ def main():
         server = listen(window, profile, window.reveal)
         result = app.exec()
         if window.maintenance is None or profile.guest:
+            if window.closing:
+                release_web_profiles(window)
             return result
         server.close()
         server = None

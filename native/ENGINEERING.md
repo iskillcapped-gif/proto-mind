@@ -677,8 +677,11 @@ parent before closing it, including on Stop or failure. A zero exit with the wro
 can be a no-op. Report an unconfirmed release, preserve the saved Full Mac selection and leave the
 shared desktop service running.
 
-`ConversationExecution.preview` holds one in-memory observation. `ActionPreviewView` sits outside
-the transcript in each chat. For Codex, the client requests `live_preview` only with a grant.
+`ConversationExecution.preview` holds one in-memory observation. `ActionPreviewView` floats over
+the transcript viewport. The Windows equivalent is a child of the scroll area's viewport.
+Only the card occupies space over the chat. It starts at the bottom right when messages fit
+and at the top right for longer threads. Dragging the title overrides this placement for the
+current task. For Codex, the client requests `live_preview` only with a grant.
 `native_computer_use.computer_preview` projects signed helper events onto an ephemeral bridge
 channel. Keep it separate from activity and persistence. Claude uses the existing capture JPEG
 and the capture's pixel mapping. Browser actions strip the local target from the provider reply
@@ -706,7 +709,10 @@ frame info.
 shortcuts. Only completed non-messenger web navigations contribute an origin.
 Keep keystrokes, paths and URL parameters out of history and suggestion requests.
 
-`BrowserContext` captures explicit, bounded page or selection text in WebKit's isolated world.
+`BrowserContext` and the Qt client use `proto_mind/browser_reference.js` in isolated worlds.
+Both check the listed page revision even when navigation reuses the address.
+Voice references can use a selection. Full browser inspection enumerates controls
+separately. Keep forms, editable content and hidden text out of page excerpts.
 Revalidate navigation and preserve the URL, partial marker and untrusted-source boundary through
 user messages and steering. Draft handoff preserves text and attachments. Voice captures the exact
 browser and conversation IDs. `WorkspaceAgentBrowser` uses observed elements in the isolated world,
@@ -714,10 +720,20 @@ consumes snapshots on action and rejects stale targets. Manual messenger excerpt
 
 Home messenger tools use `MessengerTools.swift`, `windows/messenger_tools.py`
 and the same bundled `proto_mind/messenger.js` in isolated content worlds.
-They use a fresh handle for the requested side tab. Recheck the active turn,
-selected tab, service origin and current chat before changing a draft or sending.
-A dialog token is consumed once. A visible outgoing bubble is weaker evidence than
-delivery. After uncertain dispatch, keep the operator in charge of any retry.
+They use a fresh handle for the requested side tab. A quote can come from the
+originating instruction or an accepted operator correction on that exact turn.
+Paired authorizations remain live checks and are never restored from history.
+Recheck the active turn, selected tab, service origin and current chat before
+changing a draft or sending.
+A dialog token is consumed once. WhatsApp rows can select on mouse-down. Activate
+the observed title and check the chat header before issuing a dialog token.
+Controlled editors may apply an insertion asynchronously. Issue it once, then
+check the same editor and exact text on two later polls. A changed draft or
+recipient stops the action. Require a single visible send control and never
+fall back to a global Return. A visible outgoing bubble is weaker evidence than
+delivery. WhatsApp may report a delivery mark only for the new matching
+outgoing row. Ignore marks from quoted replies and other messages. After
+uncertain dispatch, keep the operator in charge of any retry.
 The test page in `windows/tests/messenger_fixture.html` uses no network and fakes
 the outbound message locally in both engines.
 

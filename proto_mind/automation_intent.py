@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from datetime import timedelta
+from datetime import date, timedelta
 
 from proto_mind.automation_schedule import WEEKDAYS, civil, calendar_time
 
@@ -18,6 +18,7 @@ N = r"(\d{1,5}|" + "|".join(NUMBER) + ")"
 UNIT = r"(мин(?:ут(?:у|ы)?)?|час(?:а|ов)?|сутки|день|дня|дней|min(?:ute)?s?|hours?|hrs?|days?)"
 REPEAT = re.compile(r"\b(?:кажд(?:ый|ые|ую)|раз\s+в|every|each)\s+(?:" + N + r"\s+)?" + UNIT + r"\b")
 DELAY = re.compile(r"\b(?:через|in|after)\s+(?:" + N + r"\s+)?" + UNIT + r"\b")
+MORE_TIME = re.compile(r"(?:\s*,\s*|\s+)(?:(?:и|and)\s+)?" + N + r"\s+" + UNIT + r"\b")
 DAILY = re.compile(r"\b(?:ежедневно|кажд(?:ый день|ое утро|ый вечер)|раз в день|по утрам|по вечерам|daily|(?:every|each) (?:day|morning|evening))\b")
 DAYS = (r"понедельник(?:ам|и)?", r"вторник(?:ам|и)?", r"сред(?:у|ам|ы|а)", r"четверг(?:ам|и)?",
         r"пятниц(?:у|ам|ы|а)", r"суббот(?:у|ам|ы|а)", r"воскресень(?:е|ям|я)")
@@ -38,10 +39,25 @@ CLOCK = re.compile(r"\b(?:(?:в|к|at)\s+)?(\d{1,2}):(\d{2})\s*(am|pm|утра|�
                    + r")\s*(am|pm|утра|дня|вечера|ночи)?\b")
 
 
-def _minutes(match):
-    number, unit = match.groups()
-    count = int(number) if number and number.isdigit() else NUMBER.get(number, 1)
-    return count * (60 if unit.startswith(("час", "h")) else 1440 if unit.startswith(("д", "с", "d")) else 1)
+def _unit_minutes(unit):
+    return 60 if unit.startswith(("час", "h")) else 1440 if unit.startswith(("д", "с", "d")) else 1
+
+
+def _duration(value, match):
+    """Consume consecutive units, largest first, without scanning the task body."""
+    total, previous = 0, 1441
+    while match:
+        number, unit = match.groups()
+        scale = _unit_minutes(unit)
+        if scale >= previous:
+            break
+        count = int(number) if number and number.isdigit() else NUMBER.get(number, 1)
+        total += count * scale
+        previous = scale
+        if scale == 60 and re.match(r"\s+(?:с половиной|and a half)\b", value[match.end():]):
+            return total + 30
+        match = MORE_TIME.match(value, match.end())
+    return total
 
 
 def parse(text: str, now: int):
@@ -71,6 +87,8 @@ def parse(text: str, now: int):
     if clock:
         h = int(clock[1] or clock[4] or clock[6] or NUMBER[clock[8]])
         suffix = clock[3] or clock[5] or clock[7] or clock[9]
+        if h >= 24 or int(clock[2] or 0) >= 60 or (suffix in {"am", "pm"} and not 1 <= h <= 12):
+            return {}
         if suffix in {"pm", "вечера", "дня"} and h < 12:
             h += 12
         if suffix in {"am", "ночи", "утра"} and h == 12:
@@ -78,7 +96,8 @@ def parse(text: str, now: int):
         at = f"{h:02d}:{clock[2] or '00'}"
     weekly, daily, repeated, delay = WEEKLY.search(value), DAILY.search(value), REPEAT.search(value), DELAY.search(value)
     half_hour = re.search(r"\b(?:через полчаса|(?:in|after) half (?:an )?hour)\b", value)
-    ninety = re.search(r"\b(?:через полтора часа|(?:in|after) (?:an|one) hour and a half)\b", value)
+    ninety = re.search(r"\b(?:через полтора часа|(?:in|after) one and a half hours)\b", value)
+    repeat_ninety = re.search(r"\b(?:каждые полтора часа|every one and a half hours)\b", value)
     reminder = bool(re.search(r"\b(?:напомни(?:те)?|напоминай|remind me)\b", value))
     if BUSINESS.search(value):
         days, weekly = list(WEEKDAYS), True
@@ -87,16 +106,33 @@ def parse(text: str, now: int):
     tomorrow = re.search(r"\b(?:завтра|tomorrow|послезавтра)\b", value)
     today_requested = re.search(r"\b(?:сегодня|today)\b", value)
     iso = re.search(r"\b20\d\d-\d\d-\d\d\b", value)
+    if (not (explicit or reminder or weekly or daily or repeated or delay or tomorrow)
+            and re.search(r"\b(?:был[аио]?|вчера|прошл(?:ый|ую|ые|ом)|yesterday|last|happened)\b", value)):
+        return {}
+    if iso:
+        try:
+            date.fromisoformat(iso[0])
+        except ValueError:
+            return {}
     if daily:
         rule = {"kind": "daily", "at": at}
     elif weekly or (has_day and days and re.match(r"(?:по |кажд|every |each |(?:on )?\w+s\b)", has_day[0])):
         rule = {"kind": "weekly", "at": at, "days": days or [0]}
-    elif repeated or re.search(r"\b(?:каждые полчаса|раз в полчаса|every half (?:an )?hour|ежечасно|hourly)\b", value):
-        rule = {"kind": "interval", "minutes": _minutes(repeated) if repeated else 60 if "hourly" in value or "ежечасно" in value else 30}
+    elif repeated or repeat_ninety or re.search(r"\b(?:каждые полчаса|раз в полчаса|every half (?:an )?hour|ежечасно|hourly)\b", value):
+        minutes = 60 if "hourly" in value or "ежечасно" in value else 30
+        if repeated:
+            minutes = _duration(value, repeated)
+        elif repeat_ninety:
+            minutes = 90
+        rule = {"kind": "interval", "minutes": minutes}
     elif delay or half_hour or ninety:
-        minutes = 90 if ninety else _minutes(delay) if delay else 30
-        then = civil(now + minutes * 60 + 59, zone)
-        rule = {"kind": "once", "date": then.date().isoformat(), "at": then.strftime("%H:%M")}
+        minutes = 90 if ninety else _duration(value, delay) if delay else 30
+        if delay and clock and _unit_minutes(delay[2]) == 1440 and minutes % 1440 == 0:
+            day = today + timedelta(days=minutes // 1440)
+            rule = {"kind": "once", "date": day.isoformat(), "at": at}
+        else:
+            then = civil(now + minutes * 60 + 59, zone)
+            rule = {"kind": "once", "date": then.date().isoformat(), "at": then.strftime("%H:%M")}
     elif tomorrow or iso or days or (today_requested and (clock or explicit or reminder)) or (clock and (explicit or reminder)):
         day = today + timedelta(days=2 if "послезавтра" in value else int(bool(tomorrow)))
         if days:
