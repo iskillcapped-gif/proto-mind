@@ -366,14 +366,17 @@ extension AppModel {
     let text: String
     let access: String
     let deadline: ContinuousClock.Instant
+    let messenger: Bool
     private(set) var accepted: Bool?
 
-    init(destination: String, route: String, text: String, access: String, deadline: ContinuousClock.Instant) {
+    init(destination: String, route: String, text: String, access: String, deadline: ContinuousClock.Instant,
+         messenger: Bool = false) {
         self.destination = destination
         self.route = route
         self.text = text
         self.access = access
         self.deadline = deadline
+        self.messenger = messenger
     }
 
     func resolve(_ answer: Bool) {

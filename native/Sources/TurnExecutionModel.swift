@@ -176,7 +176,8 @@ extension AppModel {
     }
 
     func perform(_ text: String, execution state: ConversationExecution, confirmed: Bool, operatorInput: Bool, useDraft: Bool = true, showMe: ShowMeTurn? = nil, queued: NextTask? = nil, delegatedBy: String? = nil, videoBatch: ChatVideoBatch? = nil,
-                 pairedAuthorization: (() -> Bool)? = nil, authorized: () -> Bool = { true }) async {
+                 pairedAuthorization: (() -> Bool)? = nil, localReply: Bool = false, expectedClaudeAccount: String? = nil,
+                 authorized: () -> Bool = { true }) async {
         var api: JSONValue?
         if !operatorInput, let origin = conversations.first(where: { $0.id == state.conversationID && $0.provider == "api" }) {
             guard let prepared = await prepareAPIRequest(origin, state: state, authorized: authorized) else { return }
@@ -276,11 +277,12 @@ extension AppModel {
             && cloudConsent && conversation.pendingBranch == nil
         let paired = home && !useDraft && queued == nil && showMe == nil && videoBatch == nil
             && grant != nil && pairedAuthorization?() == true
-        let control = home && (useDraft || queued != nil || paired)
+        let control = home && (useDraft || localReply || queued != nil || paired)
         state.remoteMessengerAccess = paired ? pairedAuthorization : nil
         let broad = grant != nil || conversation.provider == "api" && apiWorkspaceToolsAllowed(conversation)
         state.homeToolsActive = control
         state.homeOnly = control && !broad
+        state.messengerTurn.initialReply = control && (localReply || (useDraft && lastChoice(in: conversation) != nil))
         state.workspaceToolCalls = []
         state.workspaceToolsAllowed = !operatorInput && (control || broad)
         state.workspaceToolBinding = workspaceToolBinding(conversation)
@@ -316,7 +318,7 @@ extension AppModel {
             if conversation.id == homeChatID, duck.present, !operatorInput, delegatedBy == nil {
                 params["duck_companion"] = .bool(true)
             }
-            if useDraft, !operatorInput, !providerClient.configuration.isGuest, queued == nil, delegatedBy == nil,
+            if useDraft || localReply, !operatorInput, !providerClient.configuration.isGuest, queued == nil, delegatedBy == nil,
                grant == nil || conversation.id == homeChatID && conversation.provider == "codex",
                project == nil, showMe == nil, videoBatch == nil, skillTask == nil,
                files.isEmpty, images.isEmpty, pdfs.isEmpty, projectNotes.isEmpty, criteria.isEmpty, continuation == nil {
@@ -333,7 +335,7 @@ extension AppModel {
             if conversation.provider == "api" && !operatorInput {
                 guard let api else { throw CancellationError() }
                 params["api_connection"] = api
-                if useDraft && delegatedBy == nil && queued == nil && apiWebEnabled(conversation) {
+                if (useDraft || localReply) && delegatedBy == nil && queued == nil && apiWebEnabled(conversation) {
                     params["api_web"] = .bool(true)
                 }
                 if apiWorkspaceToolsAllowed(conversation) {
@@ -380,7 +382,9 @@ extension AppModel {
             }
             if !operatorInput, conversation.provider == "claude" {
                 params["queue_owner"] = .bool(true)
-                if queued != nil, let ref = queueProof ?? claudeAccount.snapshot?.accountRef, !ref.isEmpty {
+                if let expectedClaudeAccount {
+                    params["expected_claude_account"] = .string(expectedClaudeAccount)
+                } else if queued != nil, let ref = queueProof ?? claudeAccount.snapshot?.accountRef, !ref.isEmpty {
                     params["expected_claude_account"] = .string(ref)
                 }
             }
@@ -514,7 +518,7 @@ extension AppModel {
                                workLog: state.workLog.isNull ? nil : state.workLog, autoSkills: state.autoSkillsReport?.value,
                                limitResetsAt: (error as? ClaudeLimitError)?.resetsAt,
                                limitOrigin: conversation.provider == "claude" && Self.claudeLimitPrefixes.contains(where: error.localizedDescription.hasPrefix)
-                                   ? ClaudeLimitOrigin(workspace: conversation.workspacePath) : nil)
+                                   ? ClaudeLimitOrigin(workspace: conversation.workspacePath, accountRef: state.flow.accountProof) : nil)
             append(failure, to: conversationID)
             showMe?.errorID = failure.id
             if grant != nil { discardAgentGrants(for: conversationID, forgetSelection: false) }
@@ -562,7 +566,7 @@ extension AppModel {
         let saved = persist()
         if !operatorInput { duck.finished(id: conversationID, success: saved && success, cancelled: cancelledForDuck) }
         if !saved { pauseNextTasks(conversationID) }
-        else if state.flow.lease != nil { Task { @MainActor in await runNextTask(state) } }
+        else if state.flow.lease != nil { advanceAfterDelivery(state, source: userMessage.id) }
         showMe?.saved = saved
         telegram.taskEnded(app: self, id: conversationID, source: userMessage.id, saved: saved)
         if selectedID == conversationID {
@@ -594,8 +598,22 @@ extension AppModel {
         stopWorkspaceTools(for: state)
         closeTaskUpdateQueue(execution: state)
         persist()
-        let notice = try await state.client.request("cancel", ["request_id": .string(run)])["notice"]
-        if state.activeRunID == run { state.status = notice.text }
-        return notice
+        do {
+            let result = try await state.client.request("cancel", ["request_id": .string(run)])
+            guard result["cancel_requested"].flag else {
+                throw NativeError.message(L10n.pick("Остановка не подтверждена. Проверьте результат задачи.",
+                                                    "Stop was not confirmed. Check the task result."))
+            }
+            let notice = result["notice"]
+            if executions[state.conversationID] === state, state.activeRunID == run { state.status = notice.text }
+            return notice
+        } catch {
+            // Permit another Stop for this run only. Never reopen tool access or resume the queue.
+            if executions[state.conversationID] === state, state.activeRunID == run {
+                state.flow.cancelled = false
+                state.status = error.localizedDescription
+            }
+            throw error
+        }
     }
 }

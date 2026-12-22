@@ -26,6 +26,7 @@ EXTRA = {
     "integration-bin", "private_backups", "claude-profile", "claude_sessions", "codex-profile",
     "codex-user-home", "codex-accounts", "codex-reset-attempts.json",
     "attachment_library", "ShowMeClips", "ShowMePackets", "automations.bin",
+    "studio-v1", "studio-defaults.json",
 }
 PROTECTED = {"work_sessions", "learning_history", "project_memory", "project_learning",
              "session_spine_identity", "session_spine_store", "session_spine_intents"}
@@ -102,7 +103,9 @@ def managed(root: Path, state: Path, projects: tuple[Path, ...], *, display_stat
                 if not child.name.endswith(".lock") and not child.name.startswith(".pm-removing-"):
                     yield from checked(child)
         else:
-            yield from checked(path, regular=name in NATIVE_FILES or name == "automations.bin")
+            if name == "studio-v1" and os.path.lexists(path):
+                safe_directory(path)
+            yield from checked(path, regular=name in NATIVE_FILES or name in {"automations.bin", "studio-defaults.json"})
     for store in KNOWN_STORES:
         yield from checked(root / store.relative_path, regular=True)
     backups = root / "proto_mind/data/backups"

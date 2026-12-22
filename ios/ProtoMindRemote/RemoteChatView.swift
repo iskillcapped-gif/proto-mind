@@ -18,8 +18,9 @@ struct RemoteChatView: View {
                 HStack(spacing: 6) {
                     Text(chat.model.isEmpty ? chat.provider : chat.model).lineLimit(1)
                     Text("·")
-                    Label(chat.fullAccess ? R("Полный доступ", "Full access") : R("Чат", "Chat"), systemImage: chat.fullAccess ? "desktopcomputer" : "bubble.left")
-                        .foregroundStyle(chat.fullAccess ? .orange : .secondary)
+                    Label(chat.accessLabel, systemImage: chat.accessSymbol)
+                        .foregroundStyle(chat.effectiveMode == "chat" ? Color.secondary : .orange)
+                        .fixedSize(horizontal: false, vertical: true).layoutPriority(1)
                     Spacer()
                 }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 20).padding(.bottom, 10)
             }

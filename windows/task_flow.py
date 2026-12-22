@@ -129,6 +129,8 @@ class TaskFlow:
                 t("Queue plain text for the current chat.", "Добавьте текст для текущего чата без вложений.")
             )
         row = {"id": str(uuid4()), "text": task_text(text)}
+        if self.store.get("reply_draft." + key, False):
+            row["reply"] = True
         queue = self.queue(key)
         if len(queue) >= 32:
             raise ValueError(t("Queue is full.", "Очередь заполнена."))
@@ -136,7 +138,8 @@ class TaskFlow:
             self.store.db.execute(
                 "INSERT OR REPLACE INTO prefs VALUES(?,?)", ("queue." + key, encode([*queue, row]))
             )
-            self.store.db.execute("UPDATE chats SET draft='' WHERE id=? AND draft=?", (key, text))
+            if self.store.db.execute("UPDATE chats SET draft='' WHERE id=? AND draft=?", (key, text)).rowcount:
+                self.store.db.execute("DELETE FROM prefs WHERE key=?", ("reply_draft." + key,))
         if not queue:
             self.leases[key] = (run.scope, run.flow.get("proof"))
         self.tasks.changed.emit(key)
@@ -201,23 +204,53 @@ class TaskFlow:
         if key not in self.leases:
             return
         proof = run.flow.get("proof")
+        queue = self.queue(key)
         if (
             not success
             or run.stopping
+            or run.flow.get("update_unconfirmed")
             or run.scope != self.leases[key][0]
-            or not self.queue(key)
+            or not queue
             or run.chat.model.provider in ("codex", "claude")
             and not proof
         ):
             self.pause(key)
             return
         self.leases[key] = (run.scope, proof)
-        if run.flow.get("pending"):
-            # A separate question can finish after the final answer. Reuse the
-            # bridge only when the last live control has released it.
-            run.flow["next_after_controls"] = self.leases[key]
-        else:
-            QTimer.singleShot(0, lambda: self.launch(key))
+        run.flow["next_after_receipts"] = (self.leases[key], queue[0])
+        self.after_receipts(run)
+
+    def update_settled(self, run, confirmed):
+        key = run.chat.id
+        if not confirmed:
+            run.flow["update_unconfirmed"] = True
+            waiting = run.flow.pop("next_after_receipts", None)
+            if self.tasks.running.get(key) is run or (waiting and self.leases.get(key) is waiting[0]):
+                self.pause(key)
+            return
+        self.after_receipts(run)
+
+    def after_receipts(self, run):
+        # The process reply, live controls and steer replies use separate RPCs.
+        # Whichever finishes last may schedule this exact queue head only once.
+        if run.pending or run.flow.get("pending"):
+            return
+        waiting = run.flow.pop("next_after_receipts", None)
+        if not waiting:
+            return
+        lease, head = waiting
+        key = run.chat.id
+
+        def launch_if_current():
+            if self.tasks.finished or self.leases.get(key) is not lease or key in self.tasks.running:
+                return
+            if self.queue(key)[:1] != [head]:
+                self.pause(key)
+                self.tasks.changed.emit(key)
+                return
+            self.launch(key)
+
+        QTimer.singleShot(0, launch_if_current)
 
     def goal(self, chat):
         data = self.store.get("goal." + chat.id)
@@ -329,12 +362,7 @@ class TaskFlow:
                 else:
                     answer = data["text"] + ("\n…" if data.get("truncated") else "")
                     self.outputs[key] = (action, answer, generation)
-            if (
-                not pending
-                and (lease := run.flow.pop("next_after_controls", None))
-                and self.leases.get(key) is lease
-            ):
-                QTimer.singleShot(0, lambda: self.launch(key))
+            self.after_receipts(run)
             self.tasks.changed.emit(key)
             callback(data, err)
 

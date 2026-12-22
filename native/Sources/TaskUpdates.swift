@@ -107,6 +107,7 @@ extension AppModel {
             error = L10n.pick("Отправьте видео отдельным сообщением после завершения задачи.", "Send video as a new message after this task finishes.")
             return
         }
+        let responding = state.homeToolsActive && (liveChoice(in: state) != nil || !state.currentQuestions.isEmpty)
         let previous = conversations[index]
         let update = TaskUpdate(text: text, fileContext: previous.pendingFiles, imageContext: previous.pendingImages,
                                 pdfContext: previous.pendingPDFs, anchor: state.updateAnchor)
@@ -118,7 +119,8 @@ extension AppModel {
             setConversationDraft(text, id: conversationID)
             return
         }
-        if state.homeToolsActive { state.messengerTurn.operatorUpdates[update.id] = { true } }
+        if responding { state.messengerTurn.replyUpdates.insert(update.id) }
+        else if state.homeToolsActive { state.messengerTurn.operatorUpdates[update.id] = { true } }
         attachmentLibrary.capture(libraryCandidates(images: update.imageContext ?? [], pdfs: update.pdfContext ?? [], files: update.fileContext ?? [],
                                                     conversation: previous, messageID: sourceID, sentAt: update.createdAt))
         await flushTaskUpdates(execution: state)
@@ -166,6 +168,11 @@ extension AppModel {
         state.sendingUpdate = true
         defer {
             state.sendingUpdate = false
+            if let waiting = state.flow.awaitingDelivery {
+                // A newer manual turn may have finished while the old RPC
+                // released this client. Only the waiting turn's own rows count.
+                advanceAfterDelivery(state, source: waiting.source)
+            }
             if state.sourceMessageID != sourceID && state.running { Task { await flushTaskUpdates(execution: state) } }
         }
         while canUpdateTask(state), state.sourceMessageID == sourceID,
@@ -201,7 +208,12 @@ extension AppModel {
                 }
             } catch { /* Delivery is uncertain; never resend a potentially accepted update. */ }
             setTaskUpdateState(delivery, id: update.id, source: sourceID, conversation: conversationID)
-            guard persist() else { return }
+            let saved = persist()
+            if (!saved || delivery != .accepted), executions[conversationID] === state,
+               state.sourceMessageID == sourceID || state.flow.awaitingDelivery?.source == sourceID {
+                pauseNextTasks(conversationID)
+            }
+            guard saved else { return }
         }
     }
 

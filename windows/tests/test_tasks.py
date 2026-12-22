@@ -288,6 +288,26 @@ class TaskTests(unittest.TestCase):
             self.assertEqual(self.store.chat(key).draft, new_draft or "Dispatch test")
             self.assertEqual(self.store.messages(key)[-1]["status"], "stopped")
 
+    def test_bridge_confirms_stop_before_dispatch_without_overwriting_a_new_draft(self):
+        from windows.tests.test_task_flow import Inert
+
+        self.tasks.factory = Inert
+        self.store.set("consent", True)
+        for new in ("", "Newer draft"):
+            key = self.store.create(model=Model("mock"))
+            self.store.update(key, draft="Original")
+            self.tasks.start(key, "Original")
+            run = self.tasks.running[key]
+            self.assertTrue(run.sent)
+            self.tasks.stop(key)
+            if new:
+                self.store.update(key, draft=new)
+            run.pipe.finish({"cancel_requested": True})
+            run.pipe.pending.pop(run.turn)(None, {"cancelled": True, "before_dispatch": True})
+            self.assertNotIn(key, self.tasks.running)
+            self.assertEqual(self.store.chat(key).draft, new or "Original")
+            self.assertEqual(self.store.messages(key)[-1]["status"], "stopped")
+
     def test_unconfirmed_stop_and_late_steering_never_affect_next_execution(self):
         from unittest.mock import patch
         from windows.tests.test_task_flow import Inert
@@ -314,7 +334,7 @@ class TaskTests(unittest.TestCase):
         self.tasks.stop(key)
         run.pipe.finish(None)
         self.assertFalse(run.stopping)
-        run.steering = "ready"
+        self.assertEqual(run.steering, "ready")
         self.tasks.steer(key, "Late reply")
         receipt = steer_receipt(run.pipe.requests[-1][1])
         callback = run.pipe.pending.pop(run.pipe.requests[-1][2])

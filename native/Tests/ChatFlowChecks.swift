@@ -224,6 +224,9 @@ extension NativeChecks {
         await app.enableProjectAccess(id)
         try check(app.accessMode(app.conversations[index]) == "project" && app.agentGrants[id] == nil,
                   "Project access is granted without any full-access capability. \(app.error ?? state.status)")
+        let mobile = try app.mobileTranscript(app.conversations[index], before: nil).chat
+        try check(mobile.accessMode == "project" && !mobile.fullAccess && mobile.accessLabel == R("Правки проекта", "Project edits"),
+                  "The paired device distinguishes project edits from chat and full desktop access")
         let send = Task { @MainActor in await app.submit("Verify the new setting") }
         for _ in 0..<400 {
             if FileManager.default.fileExists(atPath: root.appendingPathComponent("ready").path) && state.updateTarget != nil { break }

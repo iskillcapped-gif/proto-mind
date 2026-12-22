@@ -402,7 +402,9 @@ struct ChatView: View {
                                     VStack(alignment: .leading, spacing: 16) {
                                         MessageView(message: message, model: model, conversationID: id, targetPanel: panel,
                                                     highlight: highlights?.matches.contains(message.id) == true ? highlights?.query ?? "" : "",
-                                                    inlineUpdates: placements.inline[message.id] ?? [], openUpdateImage: openUpdateImage)
+                                                    inlineUpdates: placements.inline[message.id] ?? [], openUpdateImage: openUpdateImage,
+                                                    choice: message.id == messages.last?.id && highlights == nil
+                                                        ? conversation.flatMap { model.finishedChoice(in: $0, messageID: message.id) } : nil)
                                         if let updates = placements.original[message.id] {
                                             TaskUpdatesView(updates: updates, active: false, copy: model.copy, openImage: openUpdateImage)
                                         }
@@ -420,7 +422,7 @@ struct ChatView: View {
                                         .accessibilityLabel(L10n.text("Показать следующие сообщения"))
                                 }
                                 if let state, state.running {
-                                    LiveTurnSection(live: state.live, startedAt: state.startedAt, updates: placements.live,
+                                    LiveTurnSection(model: model, state: state, live: state.live, startedAt: state.startedAt, updates: placements.live,
                                                     copy: model.copy, openLink: openLink, openImage: openUpdateImage) {
                                         if followOutput { scrollToLatest(proxy) }
                                     }
@@ -517,7 +519,10 @@ struct ChatView: View {
                 }
             }
             if let state, state.running ? !state.currentQuestions.isEmpty : state.workspaceQuestions.contains(where: { $0.answer == nil }) {
-                WorkspaceAgentQuestionsView(model: model, state: state, isMain: panel == nil).padding(.horizontal, inset)
+                WorkspaceAgentQuestionsView(model: model, state: state, isMain: panel == nil,
+                                            heightLimit: max(135, container.size.height * 0.44))
+                    .frame(maxWidth: NativeTheme.columnWidth)
+                    .padding(.horizontal, inset)
             }
             if let id = conversationID ?? model.selectedID, let next = model.conversations.first(where: { $0.id == id })?.workspaceContinuation, state?.running != true {
                 HStack {
@@ -609,6 +614,8 @@ struct ChatView: View {
 /// The running turn's live output. It alone observes that output, so streamed text and
 /// work-log rows re-render this section instead of every message of the conversation.
 private struct LiveTurnSection: View {
+    let model: AppModel
+    let state: ConversationExecution
     @ObservedObject var live: LiveTurnOutput
     let startedAt: Date?
     let updates: [TaskUpdate]
@@ -620,9 +627,13 @@ private struct LiveTurnSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             let tail = TaskUpdatePlacement.streamBoundary(updates, log: live.workLog, streaming: !live.stream.isEmpty)
+            let target = model.liveChoice(in: state)
             WorkTimelineView(log: live.workLog, agentReceipt: live.agentReceipt, toolItems: live.agentItems, live: true,
-                             startedAt: startedAt, updates: Array(updates[..<tail]), copyUpdate: copy, openImage: openImage).equatable()
-            if !live.stream.isEmpty {
+                             startedAt: startedAt, updates: Array(updates[..<tail]), copyUpdate: copy, openImage: openImage,
+                             questionEntry: target?.hiddenEntry).equatable()
+            if let target {
+                TextQuestionCard(model: model, target: target)
+            } else if !live.stream.isEmpty {
                 MessageMarkdownView(text: live.stream, copy: copy, openLink: openLink, previewMode: .streaming).equatable()
             }
             if tail < updates.count {
@@ -664,6 +675,7 @@ struct MessageView: View {
     var highlight = ""
     var inlineUpdates: [TaskUpdate] = []
     var openUpdateImage: (JSONValue) -> Void = { _ in }
+    var choice: ChoiceTarget? = nil
     @Environment(\.workspacePresentations) private var presentations
     @State private var showRaw = false
     @State private var showLegacyActions = false
@@ -733,6 +745,8 @@ struct MessageView: View {
                         LimitContinuationRow(app: model, continuations: model.limitContinuations, account: model.claudeAccount,
                                              conversationID: id, message: message)
                     }
+                } else if let choice {
+                    TextQuestionCard(model: model, target: choice)
                 } else {
                     let script = message.role == "assistant" && !message.isError && highlight.isEmpty
                         ? StudioScript.find(message.text) : nil

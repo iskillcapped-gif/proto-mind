@@ -1,9 +1,17 @@
-# Proto-Mind 0.91.3 for macOS — beta
+# Proto-Mind 0.91.6 for macOS — beta
 
 Requires an **Apple Silicon Mac (M1 or newer), macOS 14 or newer**. Intel Macs
 are not supported by this package. The main workflow is available in English and Russian. Choose a language in
 the welcome screen or Settings → Appearance; the interface updates immediately.
 Technical core reports may still contain Russian.
+
+## Before updating
+
+Close the installed app before replacing it in Applications. Keep the original
+Mac Keychain key for protected history. Private backups leave Studio media,
+settings and automations on the device. Export your Studio work separately
+before a full reset. For older Claude limit reports without an account ID,
+check the login and continue the task manually.
 
 ## Install and connect
 
@@ -22,8 +30,8 @@ Open **Pulse** in the sidebar to coordinate multiple chats. For a first
 offline check, open **Automations → Reminder**, review the time and choose
 **Save and enable**. Leave PM running. External ACP agents require separate
 installation and sign-in with their own tools.
-[Examples and privacy](https://github.com/iskillcapped-gif/proto-mind/blob/v0.91.3-beta/AUTOMATIONS.md)
-· [Инструкция](https://github.com/iskillcapped-gif/proto-mind/blob/v0.91.3-beta/AUTOMATIONS_RU.md)
+[Examples and privacy](https://github.com/iskillcapped-gif/proto-mind/blob/v0.91.6-beta/AUTOMATIONS.md)
+· [Инструкция](https://github.com/iskillcapped-gif/proto-mind/blob/v0.91.6-beta/AUTOMATIONS_RU.md)
 
 Python, Codex and the official Claude Code runtime are included. Homebrew, Node,
 Xcode and the source repository
@@ -161,7 +169,7 @@ no account, API key or pre-generated answer.
   with **Audio only** off. In a connected call, press the eye and choose
   a window or screen in the Mac picker. Drag over the preview to narrow
   the area, then press **Share**. Stop video with the orange square.
-  [Privacy and API rates](https://github.com/iskillcapped-gif/proto-mind/blob/v0.91.3-beta/native/LIVE_SCREEN.md)
+  [Privacy and API rates](https://github.com/iskillcapped-gif/proto-mind/blob/v0.91.6-beta/native/LIVE_SCREEN.md)
 - **Manage a task by voice.** With Mac voice, say “Task status” or “Stop the
   task” in the current chat. Give a correction while a supported Codex or
   Claude task is taking updates. The chat’s access and send rules still
@@ -181,7 +189,7 @@ no account, API key or pre-generated answer.
   the conversation. API/local routes do not inherit those screen tools.
 - **Claude:** uses the unmodified Claude Code sign-in and the account's available
   models and usage limits. PM supports one Claude login; multiple ChatGPT
-  accounts remain independent. See [Claude setup](https://github.com/iskillcapped-gif/proto-mind/blob/v0.91.3-beta/CLAUDE_CONNECTION.md).
+  accounts remain independent. See [Claude setup](https://github.com/iskillcapped-gif/proto-mind/blob/v0.91.6-beta/CLAUDE_CONNECTION.md).
 - **Connected tools:** add your own MCP connections in Settings → Connections.
   Enabled services can perform actions on your behalf in authorized tasks.
 - **Saved attachments:** Library → Images / Files keeps copies of sent pictures,
@@ -191,23 +199,23 @@ no account, API key or pre-generated answer.
   extracted export locally. Importing an archive does not enable recall. Review the
   notes and the chats allowed to use them. Shared identity is optional. The index
   sits outside PM chat encryption and private backups.
-  [Privacy and removal](https://github.com/iskillcapped-gif/proto-mind/blob/v0.91.3-beta/LOCAL_DATA.md#chatgpt-archive-and-shared-identity-on-macos)
+  [Privacy and removal](https://github.com/iskillcapped-gif/proto-mind/blob/v0.91.6-beta/LOCAL_DATA.md#chatgpt-archive-and-shared-identity-on-macos)
 - **Desktop character.** Choose Duck under Settings → Appearance. Right-click
   Duck or the cube and choose **Duck antics** to try 15 gestures or change
   the holiday hat. **Let Duck roam** keeps the cube in place. Scrolling
   wakes her after idle sleep.
   Click Duck or choose Wake to end a manual nap. You can return
-  to the cube from the character’s menu. [Duck guide](https://github.com/iskillcapped-gif/proto-mind/blob/v0.91.3-beta/native/DUCK.md)
+  to the cube from the character’s menu. [Duck guide](https://github.com/iskillcapped-gif/proto-mind/blob/v0.91.6-beta/native/DUCK.md)
 - **Media Studio.** Choose **Studio** in either side window. The six workspaces
   cover talking avatars, video, music, voiceovers, sound effects and local editing.
   **+ → Media Studio** in a chat is a shortcut to the same tab. Generating
   new clips or sound uses the connected service and can cost money. Supported API
-  chats can take images and use web tools when enabled. [Setup and limits](https://github.com/iskillcapped-gif/proto-mind/blob/v0.91.3-beta/native/MEDIA_STUDIO.md)
-- **iPad and iPhone preview.** PM Remote 0.3.4 is a separate Xcode project.
+  chats can take images and use web tools when enabled. [Setup and limits](https://github.com/iskillcapped-gif/proto-mind/blob/v0.91.6-beta/native/MEDIA_STUDIO.md)
+- **iPad and iPhone preview.** PM Remote 0.3.5 is a separate Xcode project.
   It requires private Tailscale pairing. Authorize Duck and shared chats separately.
   This DMG contains only the desktop app. A paired device can use messenger
   actions if the shared home chat already has full access and PM controls enabled.
-  See [PM Remote setup](https://github.com/iskillcapped-gif/proto-mind/blob/v0.91.3-beta/ios/README.md).
+  See [PM Remote setup](https://github.com/iskillcapped-gif/proto-mind/blob/v0.91.6-beta/ios/README.md).
 - **GitHub:** connect your own account in Settings → Connections. GitHub CLI
   (`gh`) is currently a separate prerequisite; follow the connection screen.
 - **Local models:** install and run Ollama separately, then select it in

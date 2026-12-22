@@ -255,6 +255,10 @@ final class MobileRemoteModel: ObservableObject {
               !app.operationBusy else { throw MobileHTTPFailure(status: 409, code: "task_unavailable") }
         let execution = app.executions[chat.id]
         let currentRun = execution?.activeRunID
+        let mode = app.mobileAccessMode(chat)
+        if let expected = command.expectedAccessMode, expected != mode {
+            throw MobileHTTPFailure(status: 409, code: "task_changed")
+        }
         guard command.kind == .create || (currentRun == command.expectedRunID && (execution?.running != true || currentRun != nil)),
               command.kind != .stop || execution?.running == true else { throw MobileHTTPFailure(status: 409, code: "task_changed") }
         let now = Date(), currentEpoch = epoch
@@ -269,8 +273,10 @@ final class MobileRemoteModel: ObservableObject {
             guard authorized(device: device, chat: chat.id, epoch: currentEpoch) else { throw MobileHTTPFailure(status: 403, code: "access_changed") }
             switch command.kind {
             case .send:
-                let result = try await app.sendExternalTaskMessage(command.text, id: chat.id, fromPairedDevice: true, authorized: { [weak self] in
-                    self?.authorized(device: device, chat: chat.id, epoch: currentEpoch) == true
+                let result = try await app.sendExternalTaskMessage(command.text, id: chat.id, fromPairedDevice: true, authorized: { [weak self, weak app] in
+                    guard let app, let current = app.conversations.first(where: { $0.id == chat.id }),
+                          app.mobileAccessMode(current) == mode else { return false }
+                    return self?.authorized(device: device, chat: chat.id, epoch: currentEpoch) == true
                 })
                 receipt.status = .accepted; receipt.code = result["status"].text == "preparing" ? "preparing" : "update_queued"
             case .answer:
@@ -318,8 +324,13 @@ private extension ChatMessage {
 }
 
 extension AppModel {
+    func mobileAccessMode(_ chat: Conversation) -> String {
+        executions[chat.id]?.flow.activeLink?.mode ?? accessMode(chat)
+    }
+
     func mobileChat(_ chat: Conversation) -> MobileChat {
         let execution = executions[chat.id]
+        let mode = mobileAccessMode(chat)
         let running = execution?.running == true
         let (status, _) = chat.taskResult(running: running)
         let account = chat.provider == "codex" ? codexAccounts.connection(chat.codexAccountID).name : chat.provider == "claude" ? "Claude Code" : chat.provider == "api" ? "API" : "Local"
@@ -327,9 +338,9 @@ extension AppModel {
             projectID: MobileWire.hash(Data((chat.workspacePath ?? "").utf8)),
             projectName: chat.workspacePath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? L10n.pick("Без проекта", "No project"),
             provider: chat.provider, model: chat.model, effort: chat.reasoningEffort, account: account,
-            fullAccess: hasAgentAccessSelection(chat), status: status, runID: execution?.activeRunID,
+            fullAccess: mode == "full_access", status: status, runID: execution?.activeRunID,
             updatedAt: chat.updatedAt, canUpdate: execution.map { canUpdateTask($0) } ?? false,
-            home: chat.id == homeChatID ? true : nil)
+            home: chat.id == homeChatID ? true : nil, accessMode: mode)
     }
     func mobileTranscript(_ chat: Conversation, before: UUID?) throws -> MobileTranscript {
         let messages = chat.messages.filter(\.visibleOnPhone)

@@ -5,7 +5,7 @@ from copy import deepcopy
 from uuid import UUID, uuid4
 
 from proto_mind.automation_schedule import Invalid, schedule, day_key, next_slot, local_signature, recalculate
-from proto_mind.automation_sources import digest, clip
+from proto_mind.automation_sources import MAX_ITEMS, digest, clip
 
 VERSION = 1
 HISTORY = 30
@@ -94,6 +94,7 @@ def edited(spec, now, owner, folder, prior=None):
         "previous": prior.get("previous", "") if same_input else "",
         "fingerprint": prior.get("fingerprint", "") if same_input else "",
         "seen": prior.get("seen", []) if same_input else [],
+        "deferred": prior.get("deferred", []) if same_input else [],
         "outputs": prior.get("outputs", []) if same_input else [],
         "day": day, "count": prior.get("count", 0) if day == prior.get("day") else 0,
         "location": local_signature(now), "failures": 0,
@@ -107,6 +108,11 @@ def validated(job):
     for key in ("id", "revision"):
         if str(UUID(job[key])) != job[key]:
             raise Invalid("invalid")
+    deferred = job.get("deferred", [])
+    if (not isinstance(deferred, list) or len(deferred) > MAX_ITEMS
+            or any(not isinstance(ref, str) or len(ref) != 64
+                   or any(c not in "0123456789abcdef" for c in ref) for ref in deferred)):
+        raise Invalid("invalid")
     return deepcopy(job)
 
 
@@ -160,6 +166,8 @@ def reserve(job, sample, now):
     if sample.empty or (sample.fingerprint and not sample.seen and spec["economy"]
                         and job["fingerprint"] == sample.fingerprint and not pending["manual"]):
         job["failures"] = 0
+        if sample.empty:
+            job["deferred"] = []
         return close_run(job, "same", now)
     if spec["provider"] != "none":
         day = day_key(now, spec["schedule"]["zone"])
@@ -177,8 +185,14 @@ def complete(job, sample, answer, now, *, quiet=False, path=""):
     spec = job["spec"]
     if not job["pending"] or job["pending"]["state"] != "working":
         raise Invalid("stale")
+    # Only the journal is durable for a raw read. A verified report contains
+    # the entire batch, and a model consumes the entire input before summarizing.
+    if spec["provider"] == "none" and not path and sample.ends:
+        sample = sample.fit_history(MAX_OUTPUT, job["seen"])
+        answer = sample.text.strip()
     job["failures"] = 0
     job["seen"] = list(sample.seen)
+    job["deferred"] = list(sample.deferred) if spec["source"] == "freelancehunt" else []
     job["fingerprint"] = sample.fingerprint
     if quiet:
         return close_run(job, "quiet", now, more=sample.more)

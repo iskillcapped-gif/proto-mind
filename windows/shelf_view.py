@@ -288,11 +288,10 @@ class Shelf(Sheet):
                     )
                     return
                 try:
-                    attach_result(self.host, self.key, path, data, self)
-                except ValueError as exc:
+                    if attach_result(self.host, self.key, path, data, self):
+                        self.accept()
+                except (OSError, ValueError) as exc:
                     warn(self, str(exc))
-                else:
-                    self.accept()
 
             preview(self.host, self.key, path, ready, json.loads(row["pages"]) or None, row["digest"])
         except (OSError, ValueError) as exc:

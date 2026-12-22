@@ -29,7 +29,9 @@ Starting in 0.90.6, enable **Control PM** in the home chat’s **…** menu. Use
 
 - “Open WhatsApp in the first side window.” PM selects the existing tab there or creates one. Opening a tab alone returns no chat content.
 - “Find Alex in Telegram and summarize the last three messages.” Your chosen model receives requested text from the messages currently loaded, up to 50 per observation. Opening a conversation may mark messages as read.
-- “Tell Alex on Telegram I’m on my way.” The home chat can send text without an extra confirmation click. Ask for a draft in PM if you only want suggested wording.
+- “Tell Alex on Telegram I’m on my way.” A direct command can send a message without an extra click. Ask for a draft in PM if you only want suggested wording.
+
+After a clarification, PM shows a separate preview of the messenger, recipient and exact message. Choose **Send** or **Cancel**. A choice or a typed answer in a question card cannot approve a send by itself. The preview expires with the request. On Windows, moving a late reply to the draft keeps it separate from a direct command.
 
 For duplicate names, select the conversation yourself and specify “the open chat”. PM leaves existing drafts alone. If the recipient changes or the connection drops, check the conversation before sending again. Seeing an outgoing message does not establish delivery or a read receipt.
 
@@ -51,6 +53,8 @@ Use a template, ask by voice, or start a message with **/auto**. The local parse
 | Reminder | Choose no model and no source. Choose a time. |
 
 A schedule has one source. Without a model PM returns the data or reminder itself. For filtering or summarization choose ChatGPT through Codex, Claude, a connected API or Ollama. External ACP apps run in chats only. Checks use the instruction, a bounded sample and a short previous result. A feed check is a recent sample and can miss items between runs.
+
+When a list goes straight to history without a model or a report file, PM fits whole entries into the 12,000-character result. Overflow stays eligible for the next check. For Freelancehunt, PM keeps the identifiers of remaining projects as hashes and revisits up to five pages, even when the first page is familiar. Projects can disappear from the public feed between checks. A saved report can contain more entries than its history preview.
 
 Choose a one-time check, a fixed interval from 5 minutes to 30 days, daily time or specific weekdays. Local time follows the computer. For a fixed location, use an IANA name such as **Europe/Kyiv**. The editor previews the next run.
 

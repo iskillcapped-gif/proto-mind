@@ -1,5 +1,12 @@
 # Proto-Mind: Current Direction
 
+## In-task questions and recovery — December 22
+
+**0.91.6** adds reply cards and separates answers from the final review of
+a messenger send. Both desktops handle early cancellation, late correction
+receipts and unfinished scheduled lists. PM Remote 0.3.5 protects existing
+drafts during read failures and shows the access mode of the shared task.
+
 ## Desktop reliability — December 21
 
 **0.91.3** brings the floating browser and computer previews to the public

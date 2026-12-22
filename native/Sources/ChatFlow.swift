@@ -71,7 +71,16 @@ extension Conversation {
 /// Only the texts of queued tasks survive a restart. Authorization, the
 /// current steering target, approval challenges and temporary replies don't.
 struct ChatFlow {
-    var lease: String?
+    var lease: String? {
+        didSet {
+            leaseID = UUID()
+            awaitingDelivery = nil
+        }
+    }
+    private(set) var leaseID = UUID()
+    // This hand-off belongs to a single completed message, not the next
+    // execution that happens to use the same chat and account.
+    var awaitingDelivery: (source: UUID, next: NextTask)?
     var capabilities: Set<String> = []
     var models: [CodexModelOption] = []
     var activeLink: CodexTurnLink?
@@ -250,18 +259,46 @@ extension AppModel {
         guard let chat = conversations.first(where: { $0.id == id && !$0.archived }),
               !chat.nextTasks.isEmpty, !operationBusy, !historyPersistence.blocksSubmission, !store.writeBlocked else { return }
         let state = execution(for: id)
-        guard !state.flow.maintaining else { return }
+        guard !state.flow.maintaining, !state.sendingUpdate || state.running else { return }
         state.flow.lease = queueScope(chat)
         state.flow.queueProof = state.flow.accountProof
         if !state.running { Task { await runNextTask(state) } }
     }
 
+    func advanceAfterDelivery(_ state: ConversationExecution, source: UUID) {
+        let id = state.conversationID
+        guard executions[id] === state, !state.running, state.flow.lease != nil else { return }
+        guard let chat = conversations.first(where: { $0.id == id }), let next = chat.nextTasks.first,
+              let message = chat.messages.first(where: { $0.id == source }),
+              state.flow.awaitingDelivery.map({ $0.source == source && $0.next == next }) ?? true
+        else { pauseNextTasks(id); return }
+        if state.sendingUpdate {
+            state.flow.awaitingDelivery = (source, next)
+            return
+        }
+        state.flow.awaitingDelivery = nil
+        guard (message.taskUpdates ?? []).allSatisfy({ $0.state == .accepted }) else {
+            pauseNextTasks(id)
+            return
+        }
+        let leaseID = state.flow.leaseID
+        Task { @MainActor in
+            guard executions[id] === state, !state.running, state.flow.leaseID == leaseID else { return }
+            guard conversations.first(where: { $0.id == id })?.nextTasks.first == next else {
+                pauseNextTasks(id)
+                return
+            }
+            await runNextTask(state)
+        }
+    }
+
     func runNextTask(_ state: ConversationExecution) async {
         let id = state.conversationID
         guard executions[id] === state, let lease = state.flow.lease, !state.running else { return }
+        let leaseID = state.flow.leaseID
         func eligible(_ chat: Conversation) -> Bool {
             !operationBusy && !state.sendingUpdate && !state.client.turnOutstanding && !chat.archived
-                && state.flow.lease == lease && queueScope(chat) == lease && !historyPersistence.blocksSubmission
+                && state.flow.leaseID == leaseID && state.flow.lease == lease && queueScope(chat) == lease && !historyPersistence.blocksSubmission
                 && !store.writeBlocked && (cloudConsent || !["api", "codex", "claude", "acp"].contains(chat.provider))
                 && !exhaustedGoal(chat)
         }

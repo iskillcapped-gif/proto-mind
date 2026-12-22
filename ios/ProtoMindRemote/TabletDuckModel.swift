@@ -227,7 +227,8 @@ final class TabletDuckModel: ObservableObject {
                 let page = try await model.duckTranscript(id)
                 guard owner == generation, !Task.isCancelled, link == .online else { return }
                 guard page.chat.provider == proposed.provider, page.chat.model == proposed.model,
-                      page.chat.fullAccess == proposed.fullAccess, page.chat.account == proposed.account,
+                      page.chat.effectiveMode == proposed.effectiveMode, page.chat.remoteChatOnly == proposed.remoteChatOnly,
+                      page.chat.account == proposed.account,
                       page.chat.runID == nil, page.chat.status != "running", page.chat.projectID == proposed.projectID
                 else { throw MobileClientError.rejected("task_changed") }
                 var sent = false

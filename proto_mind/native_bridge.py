@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, nullcontext, redirect_stdout
 from proto_mind.native_workspace_tools import WorkspaceTools, home_requested, home_scope
 from proto_mind.native_steering import LiveSteering, SteeringAttachments
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, field, replace
 import hashlib
 import json
 from pathlib import Path
@@ -199,8 +199,6 @@ class NativeOllamaReasoner(OllamaReasoner):
         return local_ollama_request(self.config, path, {**payload, "messages": [messages[0], *self.history, messages[-1]]})
 
     def respond(self, user_input, retrieved_memory, observer_state, correction_hints=None) -> str:
-        if self.before_provider_call:
-            self.before_provider_call()
         hints = correction_hints or []
         prepared = prepare_local_instructions(
             "ollama",
@@ -230,6 +228,8 @@ class NativeOllamaReasoner(OllamaReasoner):
             ],
             "stream": False,
         }
+        if self.before_provider_call:
+            self.before_provider_call()
         try:
             result = self._post("/api/chat", payload)
             content = result.get("message", {}).get("content")
@@ -288,6 +288,22 @@ def describe_input(text: str) -> dict:
             "Only your explicit input is dispatched. Internal command gates still apply."}
 
 
+class _StoppedBeforeDispatch(TurnCancelled):
+    """The main request has not been sent. No inference about prior side work."""
+
+
+@dataclass
+class _ProcessTurn:
+    operator: bool
+    queued_params: dict | None = field(default=None, repr=False)
+    cancelled: threading.Event = field(default_factory=threading.Event)
+    preparing: bool = True
+
+    def check(self):
+        if self.cancelled.is_set():
+            raise _StoppedBeforeDispatch("Stopped before sending the request.")
+
+
 class NativeBackend:
     def __init__(self, project_root: Path, state_dir: Path, *, subscription_factory=CodexSubscription,
                  pdf_helper: Path | None = None, codex_account: str | None = None) -> None:
@@ -319,6 +335,8 @@ class NativeBackend:
         self._native_skill_restore_used = False
         self._native_skill_session = NativeSkillSession()
         self.logger = SessionOperatorLogger.from_project_root(self.root)
+        self._turn_lock = threading.Lock()
+        self._turns: dict[str, _ProcessTurn] = {}
         self.active_request: str | None = None
         self.active_provider: str | None = None
         self.active_api: APITransport | None = None
@@ -562,7 +580,36 @@ class NativeBackend:
             readiness_hash=readiness["activation_fingerprint"],
         )
 
+    def reserve_process(self, request_id: str, params: dict, *, claim: bool = False) -> _ProcessTurn:
+        # The dispatcher can receive Stop while this request is still waiting for its worker.
+        operator = input_text(params).startswith("/")
+        with self._turn_lock:
+            waiting = self._turns.get(request_id)
+            if claim and waiting is not None and waiting.queued_params is params:
+                # Consume the exact in-memory request once, without adding
+                # internal fields to the wire payload or the dispatch API.
+                waiting.queued_params = None
+                return waiting
+            if waiting is not None or request_id == self.active_request:
+                raise ValueError("Duplicate active request ID.")
+            turn = _ProcessTurn(operator, None if claim else params)
+            self._turns[request_id] = turn
+        return turn
+
+    def release_process(self, request_id: str, turn: _ProcessTurn) -> None:
+        with self._turn_lock:
+            if self._turns.get(request_id) is turn:
+                del self._turns[request_id]
+
     def process(self, params: dict, emit: Callable[[dict], None], request_id: str) -> dict:
+        turn = self.reserve_process(request_id, params, claim=True)
+        try:
+            turn.check()
+            return self._process(params, emit, request_id, turn)
+        finally:
+            self.release_process(request_id, turn)
+
+    def _process(self, params: dict, emit: Callable[[dict], None], request_id: str, turn: _ProcessTurn) -> dict:
         from proto_mind.native_agent_contract import requested_contract_version
         agent_contract_version = requested_contract_version(params)
         tools_version = params.get("workspace_tools_version", 0)
@@ -723,6 +770,7 @@ class NativeBackend:
                                        operator=description["operator"], history=history, claude_ref=claude_ref,
                                        resumed=bool(history and not provider_history))
         def revalidate_knowledge():
+            turn.check()
             if (recollections or personal.personality) and personal_context() != personal:
                 raise WorkSessionError("Personal memory changed before sending. Review the current selection.")
             if project_recall is not None:
@@ -735,12 +783,19 @@ class NativeBackend:
                 auto_skills.revalidate()
             if agent_workspace is not None:
                 self.agent_grants.validate(session_id, self.agent_workspace(params), params.get("access_token"), mode=mode)
+            turn.check()
+        def before_provider():
+            revalidate_knowledge()
+            with self._turn_lock:
+                turn.check()
+                turn.preparing = False
         control = home_requested(params, provider=provider, mode=mode, operator=description["operator"])
         if mode == "full_access" and bool(tools_version) != (agent_contract_version == 3):
             raise ValueError("Workspace tools require an explicit v3 agent contract.")
         provider_thread = (self.subscription.thread_status(session_id, logical_workspace, mode=mode, **({"workspace_tools": True} if tools_version else {}), **({"control": control} if control else {}))
                            if provider == "codex" and not description["operator"] else None)
         provider_history = ([] if provider_thread and provider_thread["linked"] else history)
+        turn.check()
         if not self.busy.acquire(blocking=False):
             raise ValueError("Another turn is already running.")
         lifecycle = ExitStack()
@@ -777,6 +832,7 @@ class NativeBackend:
                         contract=claude_session_contract(full_access=mode == "full_access",
                                                          workspace_tools=mode == "full_access" and bool(tools_version), control=control))
                     provider_history, provider_thread = claude_plan.history, claude_plan.public()
+                turn.check()
                 personal = personal_context()
                 recollections = personal.notes
                 continuation = params.get("continuation")
@@ -784,6 +840,7 @@ class NativeBackend:
                     prepared = self.work_sessions.continuation(continuation, session_id, workspace)
                     if prepared["sources"]:
                         self.workspace(params).context_files(prepared["sources"])
+                turn.check()
                 work_session = lifecycle.enter_context(self.work_sessions.begin(
                     run_id=params.get("run_id", str(uuid4())), conversation_id=session_id, text=text,
                     provider=provider, model=model, effort=reasoning_effort, mode=mode,
@@ -794,7 +851,9 @@ class NativeBackend:
                         images=[image.metadata for image in images], pdfs=[pdf.metadata for pdf in pdfs],
                         provider_thread=provider_thread, knowledge_context=knowledge_metadata(project_notes, skill_task, recall=recall_report))))
             if provider == "codex" and not description["operator"]:
+                turn.check()
                 self.subscription.prepare_turn()
+                turn.check()
                 if "expected_codex_account" in params and (not self.subscription.account()["connected"]
                         or not self.subscription.account_key or self.subscription.account_key != params["expected_codex_account"]):
                     raise ValueError("Codex account changed. Queued dispatch cancelled.")
@@ -840,11 +899,14 @@ class NativeBackend:
                     live_preview=(sys.platform == "darwin" and provider == "codex" and mode == "full_access"
                                   and params.get("live_preview") is True))
                 self.subscription.workspace_tools = self.workspace_tools
-            self.active_request, self.active_provider = request_id, provider if not description["operator"] else "operator"
+            with self._turn_lock:
+                turn.check()
+                self.active_request, self.active_provider = request_id, provider if not description["operator"] else "operator"
             if self.closing.is_set():
                 raise ValueError("Native disconnected before processing; no new work started.")
             if videos:
                 def checkpoint():
+                    turn.check()
                     if self.closing.is_set() or (isinstance(self.subscription, CodexSubscription)
                                                  and self.subscription.cancelled.is_set()):
                         raise TurnCancelled("Stopped before sending video.")
@@ -880,6 +942,7 @@ class NativeBackend:
                 config = ProtoMindConfig.from_env(self.root / "proto_mind")
                 if (provider == "codex" or policy) and params.get("auto_skills") is True and skill_task is None:
                     auto_skills = AutoSkills(self.root, conversation=session_id, workspace=logical_workspace, text=text, mode=mode)
+                    turn.check()
                     if policy or params.get("local_skill_selection") is True:
                         auto_skills.select_local(text=text, emit=activity)
                     else:
@@ -927,7 +990,7 @@ class NativeBackend:
                         project_notes=project_notes,
                         project_notes_automatic=project_recall is not None,
                         project_note_history_boundary="auto_project_recall" in params,
-                        skill_task=skill_task, before_provider_call=revalidate_knowledge,
+                        skill_task=skill_task, before_provider_call=before_provider,
                         auto_skill_guidance=guidance,
                     )
                 elif provider in {"api", "acp"}:
@@ -944,10 +1007,11 @@ class NativeBackend:
                     coordinator.reasoner = reasoner_type(self.active_api, model, history,
                         lambda delta: emit({"event": "answer_delta", "request_id": request_id, "delta": delta}),
                         files=files, criteria=criteria, pdfs=pdfs, project_notes=project_notes,
-                        skill_task=skill_task, before_provider_call=revalidate_knowledge)
+                        skill_task=skill_task, before_provider_call=before_provider)
                 elif provider == "claude":
                     self.active_claude = ClaudeTransport(self.state_dir, workspace=agent_workspace,
-                        full_access=mode == "full_access", effort=reasoning_effort, images=images, session_plan=claude_plan)
+                        full_access=mode == "full_access", effort=reasoning_effort, images=images, session_plan=claude_plan,
+                        expected_account=params.get("expected_claude_account"))
                     self.active_claude.workspace_tools = self.workspace_tools
                     self.active_claude.on_activity = activity
                     self.active_claude.on_progress = progress
@@ -956,7 +1020,7 @@ class NativeBackend:
                     coordinator.reasoner = NativeClaudeReasoner(self.active_claude, model, history,
                         lambda delta: emit({"event": "answer_delta", "request_id": request_id, "delta": delta}),
                         files=files, criteria=criteria, pdfs=pdfs, project_notes=project_notes,
-                        skill_task=skill_task, before_provider_call=revalidate_knowledge)
+                        skill_task=skill_task, before_provider_call=before_provider)
                 elif provider == "ollama":
                     url = urlparse(config.ollama_url)
                     if url.scheme != "http" or url.hostname not in {"localhost", "127.0.0.1", "::1"}:
@@ -969,7 +1033,7 @@ class NativeBackend:
                         pdfs,
                         persona_activation=persona_activation,
                         project_notes=project_notes,
-                        skill_task=skill_task, before_provider_call=revalidate_knowledge,
+                        skill_task=skill_task, before_provider_call=before_provider,
                     )
                 else:
                     coordinator.reasoner = MockReasoner()
@@ -986,6 +1050,10 @@ class NativeBackend:
                     raise WorkSessionError("Workspace changed before dispatch. Choose and inspect the folder again.")
                 revalidate_knowledge()
                 work_session.dispatch()
+            with self._turn_lock:
+                turn.check()
+                if provider == "mock":
+                    turn.preparing = False
             output = process_interactive_input_with_envelope(
                 text, coordinator=coordinator, session_logger=self.logger, project_root=self.root,
                 hygiene=MemoryHygiene(coordinator.memory_keeper.store),
@@ -1083,6 +1151,9 @@ class NativeBackend:
             lifecycle.__exit__(*sys.exc_info())
             raise
         finally:
+            with self._turn_lock:
+                self.active_request = self.active_provider = None
+                turn.preparing = False
             try:
                 lifecycle.close()
             finally:
@@ -1101,7 +1172,6 @@ class NativeBackend:
                         rpc.workspace_tools = None
                     self.workspace_tools = None
                     self.subscription.workspace_tools = None
-                self.active_request = self.active_provider = None
                 self.active_api = None
                 self.active_claude = None
                 self.busy.release()
@@ -1862,6 +1932,17 @@ class NativeBackend:
         raise ValueError("Unknown native bridge method.")
 
     def cancel(self, request_id: str) -> dict:
+        # Keep the shared Codex transport bound to this ID through interrupt().
+        with self._turn_lock:
+            turn = self._turns.get(request_id)
+            if turn and not turn.operator and turn.preparing:
+                turn.cancelled.set()
+                if request_id == self.active_request:
+                    self._cancel_active(request_id)
+                return {"cancel_requested": True, "notice": "Stop requested before sending."}
+            return self._cancel_active(request_id)
+
+    def _cancel_active(self, request_id: str) -> dict:
         if request_id != self.active_request:
             return {"cancel_requested": False, "notice": "No matching active turn."}
         if self.workspace_tools is not None: self.workspace_tools.cancel()
@@ -1891,10 +1972,14 @@ class NativeBackend:
         self.subscription.close()
 
     def disconnect(self) -> None:
+        self.closing.set()
+        with self._turn_lock:
+            for turn in self._turns.values():
+                if turn.preparing and not turn.operator:
+                    turn.cancelled.set()
         self.claude_metadata.close()
         self.work_sessions.archive_index.close()
         if self.active_claude: self.active_claude.cancel()
-        self.closing.set()
         self.mcp_session.close()
         if self.workspace_tools is not None: self.workspace_tools.cancel()
         if self.active_api: self.active_api.cancel()
@@ -1912,18 +1997,27 @@ def serve(backend: NativeBackend, source, destination) -> None:
             destination.write(json.dumps(value, ensure_ascii=False, allow_nan=False) + "\n")
             destination.flush()
 
-    def run(message: dict) -> None:
+    def run(message: dict, turn=None) -> None:
         request_id = message["id"]
         try:
             # stdout redirection is process-wide. The account-only reader has
             # no console output and must not nest a redirect from another thread.
             with (nullcontext() if message["method"] in {"account_limits", "account_usage", "claude_metadata", "steer", "codex_live"} | ATTACHMENT_READ_METHODS else redirect_stdout(sys.stderr)):
-                result = backend.dispatch(message["method"], message.get("params", {}), emit, request_id)
+                try:
+                    result = backend.dispatch(message["method"], message.get("params", {}), emit, request_id)
+                finally:
+                    # Dispatch can fail before entering process(), e.g. after a restore.
+                    if turn is not None:
+                        backend.release_process(request_id, turn)
             emit({"id": request_id, "result": result})
         except Exception as exc:
             # Never copy protocol payloads, prompts, credentials, or tracebacks into the UI.
             safe = str(exc) if isinstance(exc, (ValueError, RuntimeError)) else "Native bridge operation failed. No automatic retry."
             error = {"message": safe[:600]}
+            if isinstance(exc, TurnCancelled):
+                error["cancelled"] = True
+                if isinstance(exc, _StoppedBeforeDispatch):
+                    error["before_dispatch"] = True
             # A usage limit carries its renewal time, so PM can offer to continue then.
             if isinstance(exc, ClaudeLimitReached):
                 error["resets_at"] = exc.resets_at
@@ -1962,7 +2056,14 @@ def serve(backend: NativeBackend, source, destination) -> None:
                 else:
                     target = (attachment_executor if message["method"] in ATTACHMENT_READ_METHODS else
                               {"account_limits": limits_executor, "account_usage": limits_executor, "claude_metadata": claude_executor, "steer": steering_executor, "codex_live": live_executor}.get(message["method"], executor))
-                    target.submit(run, message)
+                    turn = (backend.reserve_process(request_id, message.get("params", {}))
+                            if message["method"] == "process" and hasattr(backend, "reserve_process") else None)
+                    try:
+                        target.submit(run, message, turn)
+                    except RuntimeError:
+                        if turn is not None:
+                            backend.release_process(request_id, turn)
+                        raise ValueError("Native worker unavailable.") from None
             except (ValueError, TypeError) as exc:
                 emit({"id": request_id, "error": {"message": str(exc)[:200]}})
     backend.close()

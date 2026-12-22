@@ -4,6 +4,7 @@ import SwiftUI
 
 extension NativeChecks {
     @MainActor static func workspaceAgentTools(fixture: URL, python: URL, root: URL) async throws {
+        try await clarificationChecks(fixture: fixture, python: python, root: root)
         try await chatFlowChecks(fixture: fixture, python: python, root: root)
         try await actionPreviewChecks(fixture: fixture, python: python, root: root)
         let configuration = LaunchConfiguration(projectRoot: fixture, python: python, stateDirectory: root.appendingPathComponent("agent-workspace"))
@@ -24,7 +25,10 @@ extension NativeChecks {
         try check(projects["projects"].items.contains { $0["path"].text == fixture.path }, "Workspace tools list exact known projects")
         let question = try await app.executeWorkspaceTool("pm_ask_user", args: .object(["question": .string("Which format?"), "options": .array([.string("PDF"),.string("Word")])]), state: state, request: "request-a")
         try check(state.workspaceQuestions.count == 1 && question["status"].text == "pending", "A question leaves the tool channel free for independent work")
-        state.workspaceQuestions[0].answer = "Word"
+        let askedQuestion = state.workspaceQuestions[0]
+        try app.recordDesktopAnswer("Word", question: askedQuestion, state: state)
+        do { try app.recordDesktopAnswer("PDF", question: askedQuestion, state: state); try check(false, "No second answer") }
+        catch { try check(state.workspaceQuestions[0].answer == "Word", "An answered workspace card cannot be replayed") }
         let reply = try await app.executeWorkspaceTool("pm_question_result", args: .object(["question_id": question["question_id"]]), state: state, request: "request-a")
         try check(reply["answer"].text == "Word", "Question answers remain bound to their source turn")
         let child = try await app.executeWorkspaceTool("pm_create_task", args: .object(["title": .string("Independent review"), "project_path": .string(fixture.path)]), state: state, request: "request-a")
@@ -191,7 +195,16 @@ extension NativeChecks {
         let url = URL(string:"https://workspace-fixture.invalid/")!
         browser.webView.loadHTMLString("""
         <html><body><p id="status">Before</p><button onclick="document.querySelector('#status').textContent='After'">Apply</button>
-        <input id="name" placeholder="Name"><input type="password" value="SECRET_SENTINEL"><textarea>PRIVATE_SENTINEL</textarea></body></html>
+        <input id="name" placeholder="Name"><input type="password" value="SECRET_SENTINEL"><textarea>PRIVATE_SENTINEL</textarea>
+        <select id="country" aria-label="Country" oninput="document.querySelector('#status').textContent='Input'"
+            onchange="document.querySelector('#status').textContent+=' '+this.value">
+          <option value="us">United States</option><option value="ua">Украина</option>
+          <option value="x">Same</option><option value="y">Same</option>
+          <option value="off" disabled>BLOCKED_SENTINEL</option>
+          <optgroup disabled><option value="no">DISABLED_SENTINEL</option></optgroup>
+          <option value="hidden" hidden>HIDDEN_SENTINEL</option>
+          <option value="secret-SENTINEL">Public name</option>
+        </select></body></html>
         """, baseURL:url)
         let deadline = Date().addingTimeInterval(15)
         while (browser.webView.isLoading || browser.webView.url != url) && Date() < deadline {
@@ -208,6 +221,35 @@ extension NativeChecks {
         try check(after["text"].text.contains("After"), "Agent browser performs an observed action and can verify its outcome")
         do { _ = try await browser.agentAction(args); try check(false,"Stale snapshot must fail") }
         catch { try check(true,"Browser rejects targets from a previous inspection") }
+        func selectArgs(_ page: JSONValue, _ value: String) throws -> JSONValue {
+            guard let menu = page["elements"].items.first(where: { $0["label"].text == "Country" }) else {
+                throw NativeError.message("Missing fixture select")
+            }
+            return .object(["snapshot_id": page["snapshot_id"], "element_id": menu["id"],
+                            "action": .string("select"), "text": .string(value)])
+        }
+        let menu = after["elements"].items.first { $0["tag"].text == "select" }
+        try check(menu?["options"].items.contains(where: { $0["label"].text == "Украина" && $0["value"].text == "ua" }) == true,
+                  "Browser inspection returns available labels and short codes without exposing the selected state")
+        for value in ["Украина", "us"] {
+            let page = try await browser.agentInspect()
+            _ = try await browser.agentAction(selectArgs(page, value))
+            let updated = try await browser.agentInspect()
+            try check(updated["text"].text.contains(value == "us" ? "Input us" : "Input ua"),
+                      "Selecting by a unique label or code emits input then change")
+        }
+        for value in ["Same", "off", "no", "hidden", "Украина", "x"] {
+            let page = try await browser.agentInspect()
+            if value == "Украина" {
+                _ = try await browser.agentScript("document.querySelector('option[value=ua]').value='changed'; return {};", arguments: [:])
+            } else if value == "x" {
+                _ = try await browser.agentScript("document.querySelector('option[value=x]').style.display='none'; return {};", arguments: [:])
+            }
+            let args = try selectArgs(page, value)
+            var rejected = false
+            do { _ = try await browser.agentAction(args) } catch { rejected = true }
+            try check(rejected, "Ambiguous, hidden, disabled or changed choices cannot be selected (\(value))")
+        }
         browser.close()
         do { _ = try await browser.agentInspect(); try check(false,"Closed browser must fail") }
         catch { try check(true,"Closed browser cannot be operated") }

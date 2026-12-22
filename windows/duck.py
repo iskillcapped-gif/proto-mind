@@ -27,6 +27,7 @@ from windows import language
 from windows.bridge import ROOT
 from windows.design import SOFT, text
 from windows.language import t
+from windows.storage import question_open
 
 STYLES = ("cube", "sphere", "duck")
 SOUNDS = ("silent", "chirp", "voice")
@@ -722,7 +723,7 @@ class DesktopDuck(QObject):
             self.waiting = any(
                 run.flow.get("approval")
                 or any(
-                    not q.get("answer") and q.get("turn") == run.turn
+                    question_open(q) and q.get("turn") == run.turn
                     for q in self.store.get("questions." + key, [])
                 )
                 for key, run in running.items()

@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import WebKit
 
 extension NativeChecks {
@@ -139,12 +140,52 @@ extension NativeChecks {
             let found = try await call("pm_messenger_chats",["messenger_id":handle,"query":.string("Нина")])
             try check(found["chats"].items.first?["name"].text == "Нина", "A name outside the visible list uses the service search field")
             if service == .telegram {
+                let question = try await call("pm_ask_user", ["question": .string("Send this?"),
+                                                              "options": .array([.string("Send now"), .string("Not now")])])
+                guard let prompt = state.currentQuestions.first else { throw NativeError.message("No question") }
+                try check(state.messengerTurn.permission(for: "Send now", source: primary) == nil,
+                          "A suggested answer cannot approve a message")
+                try app.recordDesktopAnswer("Не отправляй Анне", question: prompt, state: state)
+                let result = try await call("pm_question_result", ["question_id": question["question_id"]])
+                let fresh = try await call("pm_messenger_read", read(.string("Alex")))
+                let denial = await refusal("pm_messenger_send", outgoing(fresh, "Blocked", quote: "отправляй Анне"))
+                try check(result["answer"].text == "Не отправляй Анне" && denial.contains("Not sent") &&
+                          state.messengerTurn.permission(for: "Не отправляй Анне", source: primary) == nil &&
+                          state.pendingHomeAssignments.isEmpty, "Neither a refusal nor its affirmative substring is an authorization")
+                let decline = Task { @MainActor in
+                    await refusal("pm_messenger_send", outgoing(fresh, "Do not dispatch", quote: "Не отправляй Анне"))
+                }
+                try await awaitMessenger { !state.pendingHomeAssignments.isEmpty }
+                let review = state.pendingHomeAssignments.first!
+                if let folder = LaunchConfiguration.argument("--clarification-gallery") {
+                    let directory = URL(fileURLWithPath: folder, isDirectory: true)
+                    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                    let example = HomeAssignment(destination: "Алексей", route: "Telegram", text: "Привет! Я уже в пути.",
+                                                 access: "Отправить сообщение?", deadline: review.deadline, messenger: true)
+                    let previous = L10n.language
+                    defer { L10n.language = previous }
+                    L10n.language = .russian
+                    try await galleryRender(HomeAssignmentCard(offer: example).padding(14), size: NSSize(width: 452, height: 238),
+                                            dark: true, to: directory.appendingPathComponent("approval-mac.png"))
+                }
+                try check(review.messenger && review.destination == "Alex" && review.route == "Telegram" &&
+                          review.text == "Do not dispatch", "A separate approval names the exact service, recipient and message")
+                review.resolve(false); review.resolve(true)
+                let declined = await decline.value
+                let unchanged = try await browser.webView.evaluateJavaScript("outgoing") as? Int
+                try check(declined.contains("declined") && unchanged == 1 && state.pendingHomeAssignments.isEmpty,
+                          "Decline is final and makes no outgoing click")
                 _ = try await browser.webView.evaluateJavaScript("""
                     window.uncertain=true;enterChat('Alex');
                     document.querySelector('.controls button').addEventListener('click',()=>enterChat('Robin'));true
                     """)
                 let current = try await call("pm_messenger_read", read(.null))
-                let lost = await refusal("pm_messenger_send", outgoing(current,"Signal"))
+                let proposal = Task { @MainActor in await refusal("pm_messenger_send", outgoing(current,"Signal")) }
+                try await awaitMessenger { !state.pendingHomeAssignments.isEmpty }
+                try check(state.pendingHomeAssignments.first?.text == "Signal" && review.accepted == false,
+                          "A different message needs its own one-time confirmation")
+                state.pendingHomeAssignments.first?.resolve(true)
+                let lost = await proposal.value
                 try check(lost.contains("unknown") && state.messengerTurn.uncertain,
                           "An interrupted send reports uncertainty after one dispatch")
                 _ = try await browser.webView.evaluateJavaScript("enterChat('Alex');true")

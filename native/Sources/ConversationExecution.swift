@@ -36,6 +36,7 @@ final class ConversationExecution: ObservableObject {
         TaskUpdateAnchor(log: workLog, streaming: !stream.isEmpty || !pendingStream.isEmpty)
     }
     private var pendingStream = ""
+    var streamIsCurrent: Bool { pendingStream.isEmpty }
     private var streamFlush: Task<Void, Never>?
     @Published private var statusKey = "Готов"
     var status: String {
@@ -76,6 +77,10 @@ final class ConversationExecution: ObservableObject {
     var activeRunID: String? { running ? (requestID ?? preparationID) : nil }
 
     func beginPreparation() -> String {
+        if flow.awaitingDelivery != nil {
+            flow.lease = nil
+            flow.queueProof = nil
+        }
         let id = UUID().uuidString
         preparationID = id
         running = true

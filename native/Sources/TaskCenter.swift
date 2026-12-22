@@ -45,7 +45,9 @@ struct TaskCenterEntry: Identifiable {
             let state = app.executions[chat.id]
             let questions = state?.currentQuestions ?? []
             let phase: Phase, status: String
-            if !questions.isEmpty {
+            if state?.pendingHomeAssignments.first?.messenger == true {
+                phase = .question; status = L10n.pick("Подтвердите отправку", "Review message")
+            } else if !questions.isEmpty {
                 phase = .question; status = L10n.pick("Ждёт ответа", "Needs your reply")
             } else if let state, state.running {
                 if queue.owner?.conversation == chat.id || state.agentItems.contains(where: {
@@ -172,7 +174,7 @@ struct TaskCenterView: View {
                         Button {
                             guard let state = app.executions[row.id] else { return }
                             do {
-                                try app.recordCurrentAnswer(option, questionID: item.id, request: item.requestID, state: state)
+                                try app.recordDesktopAnswer(option, question: item, state: state)
                                 failure = nil
                             } catch { failure = error.localizedDescription }
                         } label: { Text(verbatim: option).lineLimit(2).frame(maxWidth: .infinity) }

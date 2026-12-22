@@ -6,6 +6,7 @@ struct LocalDataCatalog {
     var history: Int64 = 0
     var checkpoints: Int64 = 0
     var attachments: Int64 = 0
+    var studio: Int64 = 0
     var copies: Int64 = 0
     var logs: Int64 = 0
     var memory: Int64 = 0
@@ -14,10 +15,10 @@ struct LocalDataCatalog {
     var limited = false
 
     var total: Int64 {
-        history + checkpoints + attachments + copies + logs + memory + accounts.values.reduce(0, +)
+        history + checkpoints + attachments + copies + logs + memory + studio + accounts.values.reduce(0, +)
     }
 
-    static func scan(_ config: LaunchConfiguration) -> Self {
+    static func scan(_ config: LaunchConfiguration, studioOnly: Bool = false) -> Self {
         var result = Self()
         let state = config.stateDirectory
         let manager = FileManager.default
@@ -49,6 +50,8 @@ struct LocalDataCatalog {
                 return sum + size(path)
             }
         }
+        result.studio = total(["studio-v1", "studio-defaults.json"])
+        if studioOnly { return result }
         result.history = total(["chat_objects", "conversations.json", ".history-protection"])
         result.checkpoints = total(["history_backups"])
         result.attachments = total(["attachment_library"])
@@ -141,6 +144,8 @@ struct LocalImpact: Equatable {
     var files = Set<String>()
     var names = [String]()
     var sites = 0
+    var studioBytes: Int64 = 0
+    var studioEstimateLimited = false
     var previewID: Data?
 
     @MainActor
@@ -150,6 +155,11 @@ struct LocalImpact: Equatable {
         var impact = Self()
         switch action {
         case .reset, .login, .protect:
+            if action == .reset {
+                let usage = await Task.detached { LocalDataCatalog.scan(config, studioOnly: true) }.value
+                impact.studioBytes = usage.studio
+                impact.studioEstimateLimited = usage.limited
+            }
             let affected = app.currentHistoryArchive.conversations.filter { action.login?.owns($0) ?? true }
             impact.previewID = app.store.baseline
             impact.chats = Set(affected.map(\.id))

@@ -28,6 +28,7 @@ from windows.design import (
 )
 from windows.language import label, t
 from windows.renewal import when
+from windows.storage import question_open
 
 
 def overview(host):
@@ -35,7 +36,7 @@ def overview(host):
     pending = tasks.renewals.pending
     questions = {}
     for entry in host.store.db.execute("SELECT key,value FROM prefs WHERE key LIKE 'questions.%'"):
-        question = next((q for q in json.loads(entry["value"]) if not q.get("answer")), None)
+        question = next((q for q in json.loads(entry["value"]) if question_open(q)), None)
         if question:
             questions[entry["key"].split(".", 1)[1]] = question
     rows = []

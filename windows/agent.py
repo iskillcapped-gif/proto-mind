@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from PySide6.QtCore import QObject, QTimer
 from PySide6.QtGui import QImage
-from PySide6.QtWidgets import QComboBox, QPlainTextEdit
+from PySide6.QtWidgets import QPlainTextEdit
 from shiboken6 import isValid
 
 from proto_mind.native_mcp import MCPSession
@@ -29,6 +29,7 @@ from windows.connections import config
 from windows.design import GOLD, MINT, Background, Sheet, button, text
 from windows.files import preview
 from windows.language import provider_name, t
+from windows.storage import DATABASE_ERRORS, question_open
 from windows.workflows import checked_file
 
 CATALOGUE = {**CATALOG, **COMPUTER_CATALOG, **{s["name"]: s for s in (CLIP_FRAME, RECORD_REPLAY)}}
@@ -36,9 +37,9 @@ CATALOGUE = {**CATALOG, **COMPUTER_CATALOG, **{s["name"]: s for s in (CLIP_FRAME
 
 def pending_note(store, key):
     rows = store.get("questions." + key, [])
-    pending = [q for q in rows if not q.get("answer")]
+    pending = [q for q in rows if question_open(q)]
     if pending:
-        return ("question", pending[0])
+        return ("question", pending[-1])
     repair = store.get("repair." + key)
     if repair:
         return ("repair", {"text": repair["source_project"]})
@@ -85,63 +86,92 @@ def inbox(host, key, parent):
     kind, row = note
     question = kind == "question"
     dialog = Sheet(parent, t("Question", "Вопрос") if question else t("Next step", "Следующий шаг"), 505, 344)
-    label = QPlainTextEdit(row["text"])
-    label.setReadOnly(True)
-    dialog.body.addWidget(label, 1)
-    answer = QPlainTextEdit()
-    if question:
-        if row["options"]:
-            options = QComboBox()
-            options.addItem(t("Select or write your answer…", "Выберите вариант или напишите ответ…"))
-            for option in row["options"]:
-                options.addItem(option)
-            options.currentIndexChanged.connect(
-                lambda i: answer.setPlainText(options.itemText(i) if i else "")
-            )
-            dialog.body.addWidget(options)
-        answer.setMaximumHeight(94)
-        dialog.body.addWidget(answer)
+    if not question:
+        label = QPlainTextEdit(row["text"])
+        label.setReadOnly(True)
+        dialog.body.addWidget(label, 1)
 
     def dismiss():
-        if question:
-            name = "questions." + key
-            host.store.set(name, [x for x in host.store.get(name, []) if x["id"] != row["id"]])
-        elif host.store.get("continue." + key) == row:
-            host.store.set("continue." + key, None)
-        host.chat_changed(key)
+        try:
+            if question:
+                if host.store.take_question(key, row):
+                    drafts.discard(prompt)
+            elif host.store.get("continue." + key) == row:
+                host.store.set("continue." + key, None)
+            host.chat_changed(key)
+        except DATABASE_ERRORS:
+            host.toast(t("Could not save the change.", "Изменение не сохранилось."), dialog)
+            return
         dialog.accept()
 
     caption = t("Dismiss", "Убрать")
     dialog.body.addWidget(button("close", caption, dismiss, label=" " + caption, style="compact", size=24))
 
-    def submit():
-        if question:
-            value = answer.toPlainText().strip()
-            if not value or len(value) > 8000:
-                return
+    if question:
+        from windows.clarifications import Prompt, ReplyCard, record_answer, shared_drafts
+        from windows.design import scroll
+        prompt = Prompt(key, row["turn"], "tool", row["id"], row["text"], tuple(row["options"]))
+        drafts = shared_drafts(host)
+
+        def live():
             run = host.tasks.running.get(key)
-            name = "questions." + key
-            saved = host.store.get(name, [])
-            q = next((item for item in saved if item["id"] == row["id"] and not item["answer"]), None)
-            if not q:
-                return dialog.reject()
-            if not run or run.turn != row["turn"] or run.stopping:
-                host.insert(key, row["text"] + "\n" + value)
-                host.toast(
-                    t("Task ended. Answer added to draft.", "Задача завершена. Ответ добавлен в черновик."),
-                    parent,
-                )
-                return dismiss()
-            q["answer"] = value
-            host.store.set(name, saved)
-            host.chat_changed(key)
-            dialog.accept()
-        elif host.store.get("continue." + key) == row:
+            return bool(run and run.turn == row["turn"] and not run.done and not run.stopping)
+
+        earlier = not live()
+
+        def refresh():
+            nonlocal earlier
+            if not earlier and not live():
+                earlier = True
+                card.mark_earlier()
+
+        def answer(target, value):
+            try:
+                if not earlier and not live():
+                    # The click was for the live tool. Let the operator see the
+                    # new action and explicitly choose to insert into the draft.
+                    refresh()
+                    return False
+                if not earlier:
+                    record_answer(host, target, value)
+                    dialog.accept()
+                elif not live() and host.store.take_question(key, row, reply=value):
+                    dialog.accept()
+                    try:
+                        host.chat_changed(key)
+                        host.toast(t("Answer added to draft.", "Ответ добавлен в черновик."), parent)
+                    except DATABASE_ERRORS:
+                        host.toast(t("Draft saved. Reopen this chat.", "Черновик сохранён. Откройте чат заново."), parent)
+                else:
+                    host.toast(t("This question has closed.", "Вопрос уже закрыт."), dialog)
+                    return False
+                return True
+            except (ValueError, RuntimeError, OSError) as exc:
+                host.toast(str(exc), dialog)
+                return False
+
+        card = ReplyCard(prompt, drafts, answer)
+        if earlier:
+            card.mark_earlier()
+        else:
+            timer = QTimer(dialog, interval=200)
+            timer.timeout.connect(refresh)
+            timer.start()
+        from windows.design import panel
+        frame, stack = panel()
+        stack.addWidget(card)
+        stack.addStretch()
+        dialog.body.addWidget(scroll(frame), 1)
+        dialog.resize(514, min(518, 274 + 47 * len(prompt.options) + 20 * (len(prompt.question) // 48)))
+        dialog.show()
+        return
+
+    def submit():
+        if host.store.get("continue." + key) == row:
             host.insert(key, row["text"])
             dismiss()
 
-    title = t("Answer", "Ответить") if question else t("Add to draft", "В черновик")
-    dialog.buttons(title, submit)
+    dialog.buttons(t("Add to draft", "В черновик"), submit)
     dialog.show()
 
 
@@ -193,11 +223,12 @@ class Invocation:
         except (OSError, ValueError, KeyError, RuntimeError, TypeError, IndexError) as exc:
             self.finish(error=str(exc) or "Check tool result before retrying.")
 
-    def confirm(self, title, message, action):
+    def confirm(self, title, message, action, *, send_to=None):
         if self.window is not None:
             raise ValueError("Already awaiting approval.")
-        d = self.window = Sheet(self.host.find_parent(self.key), title, 510, 375)
-        d.body.addWidget(text(self.chat.title or t("New chat", "Новый чат"), 14, MINT, wrap=True))
+        height = min(405, 237 + 18 * (message.count("\n") + len(message) // 48)) if send_to else 375
+        d = self.window = Sheet(self.host.find_parent(self.key), title, 510, height)
+        d.body.addWidget(text(send_to or self.chat.title or t("New chat", "Новый чат"), 14, MINT, wrap=True))
         details = QPlainTextEdit(message)
         details.setReadOnly(True)
         d.body.addWidget(details, 1)
@@ -211,11 +242,13 @@ class Invocation:
         )
 
         def accept():
+            if self.window is not d or self.finished:
+                return
             self.window = None
             d.accept()
             self.perform(action)
 
-        d.buttons(t("Allow once", "Разрешить один раз"), accept)
+        d.buttons(t("Send", "Отправить") if send_to else t("Allow once", "Разрешить один раз"), accept)
         d.rejected.connect(lambda: self.finish(error="Action not approved."))
         d.show()
 
@@ -365,19 +398,23 @@ class Workspace(QObject):
             question = args["question"].strip()
             key = "questions." + chat.id
             saved = self.store.get(key, [])
-            if not question or len(question) > 2000 or sum(1 for q in saved if not q["answer"]) >= 3:
+            pending = [q for q in saved if question_open(q)]
+            if len(pending) >= 60:
+                raise ValueError("Resolve or dismiss earlier questions first.")
+            if not question or len(question) > 2000 or sum(q["turn"] == c.run.turn for q in pending) >= 3:
                 raise ValueError("At most three concise questions can be pending.")
             uid = str(uuid4())
             row = dict(
                 id=uid,
                 turn=c.run.turn,
                 text=question,
-                options=list(dict.fromkeys(args["options"])),
+                options=list(dict.fromkeys(option.strip() for option in args["options"] if option.strip())),
                 answer=None,
             )
             self.store.set(
-                key, ([q for q in saved if q["answer"]][-40:] + [q for q in saved if not q["answer"]] + [row])
+                key, ([q for q in saved if not question_open(q)][-40:] + pending + [row])
             )
+            c.run.clarified = True
             self.host.chat_changed(chat.id)
             self.host.toast(t("Assistant has a question · ", "У помощника есть вопрос · ") + chat.title[:60])
             self.host.notify(chat.id, "question")
@@ -389,7 +426,7 @@ class Workspace(QObject):
                     (
                         x
                         for x in self.store.get("questions." + chat.id, [])
-                        if x["id"] == args["question_id"] and x["turn"] == c.run.turn
+                        if x["id"] == args["question_id"] and x["turn"] == c.run.turn and not x.get("closed")
                     ),
                     None,
                 )

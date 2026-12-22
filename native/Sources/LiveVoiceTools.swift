@@ -143,13 +143,17 @@ extension AppModel {
 
     /// Voice and paired remote input use the same execution and never consume an editor draft.
     func sendExternalTaskMessage(_ supplied: String, id: UUID, macVoice: Bool = false, delegatedBy: String? = nil,
-                                 fromPairedDevice: Bool = false,
+                                 fromPairedDevice: Bool = false, expectedClaudeAccount: String? = nil,
                                  authorized: @escaping () -> Bool = { true },
                                  finished: ((JSONValue) -> Void)? = nil) async throws -> JSONValue {
         let text = supplied.trimmingCharacters(in: .whitespacesAndNewlines)
         guard authorized(), !text.isEmpty, text.unicodeScalars.count <= 20_000, !text.contains("\0"),
               !historyPersistence.blocksSubmission, !store.writeBlocked else { throw NativeError.message(L10n.text("Сообщение пустое, слишком большое или история требует восстановления.")) }
         let state = execution(for: id)
+        if let expectedClaudeAccount {
+            guard !state.running, NativeTurnReceipt.isHash(expectedClaudeAccount),
+                  conversations.contains(where: { $0.id == id && $0.provider == "claude" }) else { throw CancellationError() }
+        }
         if state.running {
             if delegatedBy != nil && conversations.first(where: { $0.id == id })?.provider == "codex" {
                 throw NativeError.message(L10n.pick("Чат занят. Повторите передачу после ответа.", "Wait for the receiving chat to finish before delegating."))
@@ -186,6 +190,7 @@ extension AppModel {
                 }
                 await perform(text, execution: state, confirmed: false, operatorInput: false, useDraft: false,
                               delegatedBy: delegatedBy, pairedAuthorization: fromPairedDevice ? authorized : nil,
+                              expectedClaudeAccount: expectedClaudeAccount,
                               authorized: permitted)
                 if var result = try? liveVoiceTaskStatus(id) {
                     if conversations.first(where: { $0.id == id })?.messages.last?.id == lastMessageBefore {

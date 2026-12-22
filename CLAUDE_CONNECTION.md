@@ -113,6 +113,11 @@ continuation PM sends without a new message, and only after that click; if it
 meets the limit again, PM waits for the next announced renewal, at most three
 sends per click.
 
+Native 0.91.6 records the interrupted account's opaque identifier with the
+limit report. The timer requires fresh quota information for that account.
+The bridge and Claude transport check the account again before dispatch.
+For older reports without an identifier, check the login and continue manually.
+
 A short-lived metadata worker runs the unmodified CLI without a model query or
 tools. It reads initialization data and the pinned CLI's `get_usage` control
 command; Python's SDK currently has no public wrapper for that command. The

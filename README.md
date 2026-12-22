@@ -10,15 +10,15 @@ jump in a screen recording and checks the total. Try the same
 [eight-second clip](https://virencore.com/assets/show-me/seat-picker.mp4)
 in **+ → Show Me → Analyze clip**. [Walkthrough and privacy notes](native/SHOW_ME.md).
 
-## Download 0.91.3
+## Download 0.91.6
 
 | Platform | Package | First launch |
 | --- | --- | --- |
-| macOS 14+ · Apple Silicon | [Mac beta · DMG](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.91.3-beta/Proto-Mind-0.91.3-arm64-beta.dmg) | [Mac instructions](INSTALL_MACOS.md) · Ad-hoc signed, without Apple notarization |
-| Windows x64 | [Windows preview · EXE](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.91.3-beta/Proto-Mind-0.91.3-Windows-x64-Setup.exe) | [Windows instructions](windows/README.md) · [Первый запуск](windows/START_RU.md) · Unsigned |
+| macOS 14+ · Apple Silicon | [Mac beta · DMG](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.91.6-beta/Proto-Mind-0.91.6-arm64-beta.dmg) | [Mac instructions](INSTALL_MACOS.md) · Ad-hoc signed, without Apple notarization |
+| Windows x64 | [Windows preview · EXE](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.91.6-beta/Proto-Mind-0.91.6-Windows-x64-Setup.exe) | [Windows instructions](windows/README.md) · [Первый запуск](windows/START_RU.md) · Unsigned |
 
-[Checksums for both installers](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.91.3-beta/SHA256SUMS)
-· [Release notes](https://github.com/iskillcapped-gif/proto-mind/releases/tag/v0.91.3-beta)
+[Checksums for both installers](https://github.com/iskillcapped-gif/proto-mind/releases/download/v0.91.6-beta/SHA256SUMS)
+· [Release notes](https://github.com/iskillcapped-gif/proto-mind/releases/tag/v0.91.6-beta)
 · [Send private feedback](https://virencore.com/feedback/) · [Оставить отзыв](https://virencore.com/ru/feedback/)
 
 Both packages include their own runtimes and use per-user profiles. The Windows
@@ -27,20 +27,22 @@ x64. Physical microphone and speaker testing on a personal PC is still pending.
 The [portable Mac installation](native/Distribution/README.md) keeps the
 development profile separate.
 
-## What changed in 0.91.3
+## What changed in 0.91.6
 
-- Drag a browser or computer preview by its title. The rest of the chat stays
-  visible and scrollable. Collapse the preview when you need more room.
-- In the [home chat](AUTOMATIONS.md#whatsapp-and-telegram-in-the-home-chat),
-  clarify a request while the task is running. PM waits for the messenger
-  editor to show your text and checks the recipient again before sending.
-  WhatsApp delivery requires a matching status on the new message.
-- Try “Remind me in one hour and 30 minutes” or “Remind me in two days at
-  9 AM”. Check the proposed time before enabling the reminder.
-- Open [Studio](native/MEDIA_STUDIO.md) even if one local receipt is damaged.
-  Saved clips stay usable when their original model is unavailable.
-- Windows fits narrower displays and keeps new drafts when preparation is
-  cancelled. Mac update checks skip incomplete installer uploads.
+- **Answer inside the task.** When PM has a question, pick a suggested reply
+  or write your own. Your regular draft stays in the editor. A clarification
+  that leads to a [messenger send](AUTOMATIONS.md#whatsapp-and-telegram-in-the-home-chat)
+  gets its own recipient and message preview.
+- **Stop during preparation.** Cancel before the main request goes out.
+  Queued tasks wait for late correction receipts and pause if delivery is uncertain.
+- **Keep the remaining results.** Scheduled lists fit whole items into history.
+  Freelancehunt checks can return to unfinished pages.
+- **Recover local work.** Mac private backups support protected histories.
+  [Studio files and schedules](LOCAL_DATA.md#studio-data-and-mac-backups)
+  stay on the device. Export Studio work before a full reset on either desktop.
+- **Check access from your phone.** [PM Remote 0.3.5](ios/README.md) distinguishes
+  project edits from chat and full access. It protects drafts if a local file
+  cannot be read. Windows reports stopped and unconfirmed outcomes on the phone.
 
 ## Work with Duck and Pulse
 
@@ -60,7 +62,7 @@ and at ten she falls asleep. Scrolling counts even if the pointer stays still.
 Click once to wake Duck and toggle the workspace, or choose **Wake** to leave
 your windows in place. [Try Duck on the web](https://virencore.com/#duck)
 
-Open **Duck** in [PM Remote 0.3.4](ios/README.md) for iPad or iPhone. Move the
+Open **Duck** in [PM Remote 0.3.5](ios/README.md) for iPad or iPhone. Move the
 character between a paired computer and the tablet with a separate, optional
 animation stream. Shared chats support reviewed voice messages and on-device
 reading of the new reply. [Как подключить Уточку](native/DUCK.md)
@@ -195,7 +197,7 @@ For current development guidance, see [`AGENTS.md`](AGENTS.md). The [current pri
 
 ## Native macOS Direction
 
-The current desktop release is **Native 0.91.3 / PM Remote 0.3.4 Preview**, built with SwiftUI/AppKit over the existing Python cognitive core. Models can work with PM projects, conversations, browser pages, documents and explicitly connected services. This development line is separate from the earlier submitted Build Week baseline.
+The current desktop release is **Native 0.91.6 / PM Remote 0.3.5 Preview**, built with SwiftUI/AppKit over the existing Python cognitive core. Models can work with PM projects, conversations, browser pages, documents and explicitly connected services. This development line is separate from the earlier submitted Build Week baseline.
 
 **[Project memory and experience](native/LEARNING.md)** lets you
 choose **Review first** or **Automatic** under Settings → Memory. A new chat

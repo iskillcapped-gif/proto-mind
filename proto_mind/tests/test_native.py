@@ -330,6 +330,87 @@ class NativeBridgeTests(unittest.TestCase):
                 self.process(provider="ollama")
         self.assertEqual(self.files(), {})
 
+    def test_stdio_stop_during_preparation_and_while_queued_is_bound_to_the_turn(self):
+        incoming, outgoing = queue.Queue(), queue.Queue()
+        preparing, release = threading.Event(), threading.Event()
+        subscription = self.backend.subscription
+        prepare = subscription.prepare_turn
+
+        def wait_in_preparation():
+            preparing.set()
+            if not release.wait(5):
+                raise AssertionError("Test gate timed out")
+            prepare()  # clears the transport's own cancellation flag
+
+        class Source:
+            def readline(self, limit):
+                return incoming.get(timeout=10)
+
+        class Destination:
+            def write(self, line):
+                row = json.loads(line)
+                if "id" in row:
+                    outgoing.put(row)
+
+            def flush(self):
+                pass
+
+        def send(rid, method="process", **params):
+            incoming.put(json.dumps({"id": rid, "method": method, "params": params}) + "\n")
+
+        def process(rid):
+            send(rid, **self.params(rid, provider="codex", cloud_consent=True))
+
+        with patch.object(subscription, "prepare_turn", wait_in_preparation):
+            worker = threading.Thread(target=bridge.serve, args=(self.backend, Source(), Destination()))
+            worker.start()
+            try:
+                process("preparing")
+                self.assertTrue(preparing.wait(5))
+                process("queued")
+                process("next")
+                for target, accepted in (("unknown", False), ("queued", True), ("preparing", True)):
+                    send("stop-" + target, "cancel", request_id=target)
+                    row = outgoing.get(timeout=5)
+                    self.assertEqual(row["id"], "stop-" + target)
+                    self.assertIs(row["result"]["cancel_requested"], accepted)
+                release.set()
+                for rid in ("preparing", "queued"):
+                    row = outgoing.get(timeout=5)
+                    self.assertEqual(row["id"], rid)
+                    self.assertIn("Stopped before sending", row["error"]["message"])
+                    self.assertTrue(row["error"]["cancelled"] and row["error"]["before_dispatch"])
+                row = outgoing.get(timeout=5)
+                self.assertEqual(row["id"], "next")
+                self.assertIn("result", row)
+                self.assertEqual(len(subscription.calls), 1)
+                self.assertIn("next", subscription.calls[0][0])
+                self.assertFalse(subscription.interrupted)
+                self.assertFalse(self.backend.cancel("preparing")["cancel_requested"])
+            finally:
+                incoming.put("")
+                release.set()
+                worker.join(8)
+                self.assertFalse(worker.is_alive())
+        self.assertFalse(self.backend._turns)
+
+    def test_stop_during_final_revalidation_prevents_provider_and_releases_id(self):
+        original = bridge.process_interactive_input_with_envelope
+
+        def stop_then_process(*args, **kwargs):
+            self.assertTrue(self.backend.cancel("request")["cancel_requested"])
+            return original(*args, **kwargs)
+
+        with patch.object(bridge, "process_interactive_input_with_envelope", stop_then_process):
+            with self.assertRaises(codex.TurnCancelled):
+                self.process("Do not send", provider="codex", cloud_consent=True)
+        self.assertEqual(self.backend.subscription.calls, [])
+        self.process("Next", provider="codex", cloud_consent=True)
+        self.assertEqual(len(self.backend.subscription.calls), 1)
+        with self.assertRaises(ValueError):
+            self.process("Bad input", provider="unknown")
+        self.assertFalse(self.backend.cancel("request")["cancel_requested"])
+
     def test_cancel_never_kills_operator_operation(self):
         self.backend.active_request, self.backend.active_provider = "current", "operator"
         self.assertFalse(self.backend.cancel("current")["cancel_requested"])

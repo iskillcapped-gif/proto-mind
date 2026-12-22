@@ -1,7 +1,7 @@
 """Bounded, read-only inputs for a single approved automation. No browser profile or cookies."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from email import policy
 from email.parser import BytesHeaderParser
 import hashlib
@@ -192,9 +192,23 @@ class Sample:
     seen: tuple[str, ...] = ()
     empty: bool = False
     more: bool = False
+    # End offsets are transient. The first len(ends) IDs in seen correspond
+    # one-for-one to these complete entries; older IDs follow them.
+    ends: tuple[int, ...] = ()
+    deferred: tuple[str, ...] = ()
+
+    def fit_history(self, maximum, old):
+        if not self.ends or self.ends[-1] <= maximum:
+            return self
+        count = sum(end <= maximum for end in self.ends)
+        if not count:
+            raise Invalid("size")
+        return replace(self, text=self.text[:self.ends[count - 1]], ends=self.ends[:count],
+                       seen=(self.seen[:count] + tuple(old))[:MAX_SEEN],
+                       deferred=self.seen[count:len(self.ends)] + self.deferred, more=True)
 
 
-def entries(rows, old):
+def entries(rows, old, *, deferred=()):
     known = set(old)
     fresh = []
     ids = []
@@ -205,16 +219,21 @@ def entries(rows, old):
         ids.append(ref)
         if ref not in known:
             fresh.append((ref, clip(text, 2500)))
-    # Advance only the IDs actually delivered. Leave any overflow for later runs.
-    sent, lines, size = [], [], 0
+    # Serve a previously started page before newly arrived rows can crowd it out.
+    if deferred:
+        order = {ref: index for index, ref in enumerate(deferred)}
+        fresh.sort(key=lambda item: order.get(item[0], len(order)))
+    sent, lines, ends, size = [], [], [], 0
     for ref, line in fresh:
-        if size + len(line) + 2 > MAX_SAMPLE:
+        size += len(line) + (2 if lines else 0)
+        if size > MAX_SAMPLE:
             break
         lines.append(line)
         sent.append(ref)
-        size += len(line) + 2
+        ends.append(size)
     return Sample("\n\n".join(lines), digest("\n".join(ids)), tuple((sent + list(old))[:MAX_SEEN]),
-                  empty=not lines, more=len(sent) < len(fresh))
+                  empty=not lines, more=len(sent) < len(fresh), ends=tuple(ends),
+                  deferred=tuple(ref for ref, _ in fresh[len(sent):]))
 
 
 def _feed(data, url, old):
@@ -246,21 +265,24 @@ def _feed(data, url, old):
     return entries(rows, old)
 
 
-def freelancehunt(old):
+def freelancehunt(old, *, deferred=()):
     """Public project summaries only. No account cookies, bids or client profiles."""
     known, rows = set(old), []
+    outstanding = set(deferred)
+    overlap = False
     root = "https://api.freelancehunt.com/v2/projects"
     for page in range(1, 6 if known else 2):
         url = root if page == 1 else f"{root}?page[number]={page}"
         payload = json.loads(download(url)[0])
         if not isinstance(payload.get("data"), list):
             raise Invalid("content")
-        overlap = False
         for row in payload["data"][:50]:
             if row.get("type") != "project" or not str(row.get("id", "")).isdigit():
                 raise Invalid("content")
             key = str(row["id"])
-            overlap |= digest(key) in known
+            ref = digest(key)
+            overlap |= ref in known
+            outstanding.discard(ref)
             info = row["attributes"]
             link = row["links"]["self"]["web"]
             if web_url(link).hostname != "freelancehunt.com":
@@ -270,14 +292,14 @@ def freelancehunt(old):
             rows.append((key, f"{info['name'][:220]} · {info.get('published_at', '')}\n{link[:380]}\n"
                          f"{skills[:200]} · {budget.get('amount', '')} {budget.get('currency', '')}\n"
                          f"{str(info.get('description') or '')[:1200]}"))
-        if overlap or not payload.get("links", {}).get("next"):
+        if (overlap and not outstanding) or not payload.get("links", {}).get("next"):
             break
-    return entries(rows, old)
+    return entries(rows, old, deferred=deferred)
 
 
-def web_sample(spec, old):
+def web_sample(spec, old, *, deferred=()):
     if spec["source"] == "freelancehunt":
-        return freelancehunt(old)
+        return freelancehunt(old, deferred=deferred)
     if spec["source"] == "github":
         repo = spec["target"]
         data, _, _ = download(f"https://api.github.com/repos/{repo}/commits?per_page=50")
@@ -338,7 +360,7 @@ def mail_sample(spec, old, password):
     return entries(rows, old)
 
 
-def read_source(spec, reader, old, password=""):
+def read_source(spec, reader, old, password="", *, deferred=()):
     kind = spec["source"]
     if kind == "none":
         return Sample("")
@@ -349,4 +371,4 @@ def read_source(spec, reader, old, password=""):
         return Sample(item["preview"], item["sha256"])
     if kind == "mail":
         return mail_sample(spec, old, password)
-    return web_sample(spec, old)
+    return web_sample(spec, old, deferred=deferred)

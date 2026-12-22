@@ -402,8 +402,8 @@ private struct DuckMessageBar: View {
                 if let chat {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(chat.title).font(.headline).lineLimit(1)
-                        Text([chat.model, chat.fullAccess ? R("Полный доступ", "Full access") : R("Чат", "Chat")].filter { !$0.isEmpty }.joined(separator: " · "))
-                            .foregroundStyle(chat.fullAccess ? Color.orange : .secondary).lineLimit(2)
+                        Text([chat.model, chat.accessLabel].filter { !$0.isEmpty }.joined(separator: " · "))
+                            .foregroundStyle(chat.effectiveMode == "chat" ? Color.secondary : .orange).fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 Spacer()

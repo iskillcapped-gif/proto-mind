@@ -4,9 +4,10 @@ final class MobileTestStorage: RemotePersistence {
     var paired: RemoteConnection? = RemoteConnection(endpoint: "https://mac.example.ts.net", deviceID: UUID(), token: String(repeating: "a", count: 64))
     var state = RemoteLocalState()
     var fails = false
+    var unreadable = false
     func connection() throws -> RemoteConnection? { paired }
     func save(connection: RemoteConnection?) throws { if fails { throw MobileClientError.disconnected }; paired = connection }
-    func load() throws -> RemoteLocalState { state }
+    func load() throws -> RemoteLocalState { if unreadable { throw MobileClientError.disconnected }; return state }
     func save(state: RemoteLocalState) throws { if fails { throw MobileClientError.disconnected }; self.state = state }
 }
 
@@ -48,9 +49,19 @@ extension NativeChecks {
                   "A lost phone reply keeps the draft and exact command ID")
         await model.submit(kind: .send, chat: transport.chat, text: "Keep this thought")
         try check(transport.posted.count == 1, "An unresolved command cannot be resent by a second tap")
+        let other = UUID()
+        storage.state.drafts[other.uuidString] = "Other chat"
+        storage.unreadable = true
         let restarted = RemoteModel(transport: transport, persistence: storage)
         await restarted.refresh()
-        try check(transport.posted.count == 1 && restarted.local.pending == nil && restarted.draft(transport.chat.id).isEmpty,
+        restarted.setDraft("Replace", id: other)
+        restarted.disconnect()
+        try check(!restarted.storageReady && !restarted.canSend && storage.paired != nil &&
+                  storage.state.pending?.id == transport.posted.first?.id && storage.state.drafts[other.uuidString] == "Other chat",
+                  "An unreadable phone profile blocks edits and preserves the original pending receipt")
+        storage.unreadable = false
+        await restarted.refresh()
+        try check(transport.posted.count == 1 && restarted.local.pending == nil && restarted.draft(transport.chat.id).isEmpty && restarted.draft(other) == "Other chat",
                   "After app restart the phone reconciles a receipt with GET and never repeats POST")
         storage.fails = true
         await restarted.submit(kind: .send, chat: transport.chat, text: "Cannot save")

@@ -23,8 +23,8 @@ struct PrivateBackupView: View {
                                     symbol: "checkmark.circle")
                         Divider()
                         SettingsRow(title: L10n.pick("Хранятся отдельно", "Stored separately"),
-                                    detail: L10n.pick("Входы, ключи сервисов, история провайдеров, исходные вложения, записи Show Me и файлы проектов.",
-                                                      "Sign-ins, service keys, provider history, original attachments, Show Me recordings and project files."),
+                                    detail: L10n.pick("В архив не входят входы, ключи, сеансы провайдеров, автоматизации, библиотека и настройки Студии, исходные вложения, записи Show Me и файлы проектов.",
+                                                      "Sign-ins, keys, provider sessions, automations, the Studio library and settings, original attachments, Show Me recordings and project files stay outside the archive."),
                                     symbol: "folder", symbolColor: .secondary)
                     }.panelCard()
                     Text(L10n.pick("Копия содержит личные данные. Для защиты от поломки Mac сохраните её на другом диске.",

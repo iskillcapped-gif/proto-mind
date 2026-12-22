@@ -2,6 +2,19 @@ import XCTest
 @testable import ProtoMindRemote
 
 final class RemoteStorageTests: XCTestCase {
+    func testAccessModeLabelsAndLegacyChatDecoding() throws {
+        var chat = QuestionFixture().chat
+        let legacy = try MobileWire.decoder().decode(MobileChat.self, from: MobileWire.encoder().encode(chat))
+        XCTAssertEqual(legacy.effectiveMode, "chat")
+        chat.accessMode = "project"
+        let project = try MobileWire.decoder().decode(MobileChat.self, from: MobileWire.encoder().encode(chat))
+        XCTAssertEqual(project.accessLabel, R("Правки проекта", "Project edits"))
+        chat.remoteChatOnly = true
+        XCTAssertNotEqual(chat.accessLabel, project.accessLabel)
+        chat.accessMode = "full_access"
+        XCTAssertEqual(chat.accessLabel, R("Полный доступ", "Full access"))
+    }
+
     func testAnswerBindsChatRunAndQuestion() throws {
         let question = UUID()
         var answer = MobileCommand(id: UUID(), conversationID: UUID(), kind: .answer, text: "PDF",
@@ -52,6 +65,45 @@ final class RemoteStorageTests: XCTestCase {
         let file = directory.appendingPathComponent("drafts.json")
         try Data("broken".utf8).write(to: file)
         XCTAssertThrowsError(try storage.load())
+    }
+
+    @MainActor func testUnreadableFileCannotBeOverwrittenByAnEmptyProfile() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("pm-read-" + UUID().uuidString)
+        let store = RemoteStorage(directory: directory, service: "pm-test-" + UUID().uuidString)
+        defer {
+            try? store.save(connection: nil)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        XCTAssertTrue(try store.load().drafts.isEmpty)
+        let transport = QuestionFixture()
+        let id = transport.chat.id, other = UUID()
+        let pending = MobileCommand(id: UUID(), conversationID: id, kind: .send, text: "Pending",
+                                    expectedRunID: "live", createdAt: Date())
+        let state = RemoteLocalState(drafts: [id.uuidString: "Pending", other.uuidString: "Separate"], pending: pending)
+        try store.save(connection: transport.connection())
+        try store.save(state: state)
+        let url = directory.appendingPathComponent("drafts.json")
+        let saved = try Data(contentsOf: url)
+        let unreadable = Data("broken".utf8)
+        try unreadable.write(to: url)
+        let model = RemoteModel(transport: transport, persistence: store)
+        await model.refresh()
+        model.setDraft("Overwrite", id: other)
+        model.acknowledgeUncertain()
+        model.disconnect()
+        await model.submit(kind: .send, chat: transport.chat, text: "No")
+        XCTAssertFalse(model.storageReady)
+        XCTAssertFalse(model.canSend)
+        XCTAssertEqual(model.error, RemoteModel.message("storage_unreadable"))
+        XCTAssertEqual(try Data(contentsOf: url), unreadable)
+        XCTAssertEqual(try store.connection(), try transport.connection())
+        try saved.write(to: url)
+        await model.refresh()
+        XCTAssertTrue(model.storageReady && model.connected)
+        XCTAssertEqual(model.local.drafts, state.drafts)
+        XCTAssertEqual(model.local.pending?.fingerprint, pending.fingerprint)
+        XCTAssertFalse(model.canSend)
+        XCTAssertTrue(transport.sent.isEmpty)
     }
 
     func testDraftFileProtectionOnPhysicalDevice() throws {

@@ -111,10 +111,12 @@ def authentication_command(state: Path, operation: str) -> dict:
 
 
 class ClaudeTransport:
-    def __init__(self, state: Path, *, workspace: Path | None, full_access: bool, effort="", images=(), session_plan=None):
+    def __init__(self, state: Path, *, workspace: Path | None, full_access: bool, effort="", images=(),
+                 session_plan=None, expected_account=None):
         self.state, self.workspace, self.full_access = state, workspace, full_access
         self.effort, self.images = effort, images
         self.session_plan = session_plan
+        self.expected_account = expected_account
         self.usage = None
         self.undelivered_updates = []
         self.workspace_tools = None
@@ -171,6 +173,10 @@ class ClaudeTransport:
         account = status(self.state)
         if not account["connected"]:
             raise ValueError("Sign in through Claude Code in Settings → Connections first.")
+        if self.expected_account is not None:
+            from proto_mind.native_claude_metadata import account_ref
+            if not account.get("email") or account_ref(account) != self.expected_account:
+                raise ValueError("Claude account changed before dispatch. No task was sent.")
         if automation_owner is not None:
             from proto_mind.native_claude_metadata import account_ref
             if (not automation_owner or account_ref(account) != automation_owner or self.full_access

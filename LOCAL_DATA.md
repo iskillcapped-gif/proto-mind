@@ -94,6 +94,19 @@ A long recording can use several requests. The composer shows the count.
    100 recent entries with local filenames, dates, sizes and status. The list
    omits source URLs. Private Windows tabs keep their list in memory only.
 
+## Studio data and Mac backups
+
+The Mac private backup includes the history protection marker. Restoring
+protected history still requires the corresponding Keychain key. Keep a
+separate export of any work you need outside PM.
+
+Studio jobs, local media, results and settings stay on this device. Mac
+private backups also exclude schedules and their credentials. Restoring a
+private backup leaves these stores in place. Before a full reset on either
+desktop, check the Studio size in the confirmation window and export any
+results you need. The reset removes the Studio stores inside PM. Original
+files and exports saved outside PM remain where you put them.
+
 ## Choose how much to remove
 
 | Action | Effect |

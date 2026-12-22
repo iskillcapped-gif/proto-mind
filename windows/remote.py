@@ -18,7 +18,7 @@ from PySide6.QtCore import QObject, Signal
 from proto_mind.native_chat_history import _decode, _uuid
 from windows.language import provider_name, t
 from windows.private_http import DuckFeed, Loopback, Refused
-from windows.storage import encode
+from windows.storage import encode, question_open
 
 LIMIT = 100000
 
@@ -58,6 +58,19 @@ def seal(store, chat):
     )
 
 
+def outcome_notice(status):
+    # A stored notice can contain provider diagnostics, filenames or partial output.
+    # Never return the raw payload to the phone, including through the parts endpoint.
+    if status == "stopped":
+        return t("Task stopped. Check any changes before retrying.",
+                 "Задача остановлена. Проверьте изменения перед повтором.")
+    if status == "failed":
+        return t("Task failed. Review the details on your PC before retrying.",
+                 "Задача завершилась с ошибкой. Перед повтором проверьте подробности на ПК.")
+    return t("Outcome unconfirmed. Check the task and any files on your PC before retrying.",
+             "Результат не подтверждён. Перед повтором проверьте задачу и файлы на ПК.")
+
+
 def validate_command(data):
     if not isinstance(data, dict) or set(data) - {
         "id",
@@ -67,8 +80,11 @@ def validate_command(data):
         "createdAt",
         "expectedRunID",
         "questionID",
+        "expectedAccessMode",
     }:
         raise ValueError("command")
+    if "expectedAccessMode" in data and data["expectedAccessMode"] not in ("chat", "project", "full_access"):
+        raise ValueError("access mode")
     uid, key = _uuid(data["id"]), _uuid(data["conversationID"])
     kind, text = data["kind"], data["text"]
     when = data["createdAt"]
@@ -324,6 +340,7 @@ class Companion(QObject):
             else "idle"
         )
         model = chat.model
+        mode = run.mode if active else self.tasks.flow.mode(chat)
         account = self.store.get("accounts", {}).get(model.account) or provider_name(model.provider)
         return dict(
             id=key,
@@ -334,7 +351,11 @@ class Companion(QObject):
             model=model.model,
             effort=model.effort,
             account=account,
-            fullAccess=chat.full,
+            fullAccess=mode == "full_access",
+            accessMode=mode,
+            # Windows grants project edits to local launches only. A phone can
+            # steer an active project task but cannot start a new one in that mode.
+            **({"remoteChatOnly": True} if not active and mode == "project" else {}),
             status=status,
             runID=run.turn if active else None,
             updatedAt=stamp(row["updated"]),
@@ -345,7 +366,7 @@ class Companion(QObject):
     def resolve(self, key, uid):
         namespace = UUID(key)
         for (seq,) in self.store.db.execute(
-            "SELECT seq FROM messages WHERE chat=? AND role IN ('user','assistant') ORDER BY seq DESC", (key,)
+            "SELECT seq FROM messages WHERE chat=? AND role IN ('user','assistant','notice') ORDER BY seq DESC", (key,)
         ):
             if str(uuid5(namespace, str(seq))) == uid:
                 return seq
@@ -355,15 +376,18 @@ class Companion(QObject):
         key = chat.id
         maxseq = self.resolve(key, _uuid(before)) if before else 9223372036854775807
         rows = self.store.db.execute(
-            """SELECT seq,text,role,time,pending FROM messages WHERE chat=? AND seq<?
-                    AND role IN ('user','assistant') ORDER BY seq DESC LIMIT 31""",
+            """SELECT m.seq, CASE WHEN m.role!='notice' THEN m.text END AS text, m.role, m.time, m.pending, t.status
+               FROM messages m LEFT JOIN turns t ON t.id=m.turn AND t.chat=m.chat
+               WHERE m.chat=? AND m.seq<? AND m.role IN ('user','assistant','notice')
+               ORDER BY m.seq DESC LIMIT 31""",
             (key, maxseq),
         )
         items = []
         remaining = 250000
         cursor = None
         for r in rows:
-            line = r["text"]
+            notice = r["role"] == "notice"
+            line = outcome_notice(r["status"]) if notice else r["text"]
             if len(items) >= 30 or min(len(line), LIMIT) > remaining:
                 cursor = items[-1]["id"]
                 break
@@ -372,10 +396,10 @@ class Companion(QObject):
             items.append(
                 dict(
                     id=str(uuid5(UUID(key), str(r["seq"]))),
-                    role=r["role"],
+                    role="report" if notice else r["role"],
                     createdAt=stamp(r["time"]),
                     text=line[:LIMIT],
-                    isError=bool(r["pending"]),
+                    isError=notice or bool(r["pending"]),
                     truncated=short,
                     updates=[],
                     updatesTruncated=False,
@@ -388,7 +412,7 @@ class Companion(QObject):
         questions = [
             dict(id=x["id"], text=x["text"], options=x["options"])
             for x in self.store.get("questions." + key, [])
-            if run and run.turn == x["turn"] and not (run.done or run.stopping or x["answer"])
+            if run and run.turn == x["turn"] and not (run.done or run.stopping) and question_open(x)
         ]
         return dict(
             chat=summary,
@@ -403,9 +427,12 @@ class Companion(QObject):
     def part(self, key, mid, index):
         self.chat(key)
         seq = self.resolve(key, mid)
-        line = self.store.db.execute(
-            "SELECT text FROM messages WHERE chat=? AND seq=?", (key, seq)
-        ).fetchone()[0]
+        row = self.store.db.execute(
+            "SELECT text FROM messages WHERE chat=? AND seq=? AND role IN ('user','assistant')", (key, seq)
+        ).fetchone()
+        if not row:
+            raise Refused(409, "history_changed")
+        line = row[0]
         if index < 1 or index * LIMIT >= len(line):
             raise ValueError("part")
         return dict(
@@ -443,6 +470,8 @@ class Companion(QObject):
         chat = self.chat(key)
         run = self.tasks.running.get(key)
         active = run and not (run.done or run.stopping)
+        if "expectedAccessMode" in data and data["expectedAccessMode"] != (run.mode if active else self.tasks.flow.mode(chat)):
+            raise Refused(409, "task_changed")
         if kind != "create" and (
             (run.turn if run else None) != expected
             or (run and not active)
@@ -495,7 +524,7 @@ class Companion(QObject):
                 qid = _uuid(data["questionID"])
                 rows = self.store.get("questions." + key, [])
                 q = next(
-                    (x for x in rows if x["id"] == qid and x["turn"] == expected and not x["answer"]), None
+                    (x for x in rows if x["id"] == qid and x["turn"] == expected and question_open(x)), None
                 )
                 if not q:
                     raise Refused(409, "question_closed")

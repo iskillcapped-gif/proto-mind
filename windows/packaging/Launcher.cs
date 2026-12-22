@@ -9,7 +9,7 @@ using System.Threading;
 [assembly: AssemblyTitle("Proto-Mind")]
 [assembly: AssemblyCompany("VIRENCORE")]
 [assembly: AssemblyDescription("Proto-Mind desktop workspace")]
-[assembly: AssemblyVersion("0.91.3.0")]
+[assembly: AssemblyVersion("0.91.6.0")]
 
 static class Launcher {
     static string Quote(string input) {

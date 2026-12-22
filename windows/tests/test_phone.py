@@ -38,6 +38,7 @@ class Phones(unittest.TestCase):
         self.host = QObject()
         self.addCleanup(dispose, self.host)
         self.host.tasks = Mock(running={})
+        self.host.tasks.flow.mode.return_value = "chat"
         self.host.chat_changed = Mock()
         self.host.refresh_nav = Mock()
         self.host.closing = False
@@ -161,12 +162,99 @@ class Phones(unittest.TestCase):
         self.assertTrue(self.conn.chat(created.id))
         self.assertNotIn(self.token, encode(self.db.get("phone.devices")))
 
+    def test_phone_stop_during_bridge_preflight_is_reported_as_stopped(self):
+        from windows.bridge import Bridge
+        from windows.remote import outcome_notice
+        from windows.tasks import Tasks
+        from windows.tests.test_tasks import dispose as dispose_tasks, until
+
+        class GatedBridge(Bridge):
+            def __init__(self, *args):
+                super().__init__(*args)
+                args = self.process.arguments()
+                index = args.index("-m")
+                args[index:index + 2] = ["-c", """
+from proto_mind import native_bridge as bridge
+original = bridge.NativeBackend._process
+def gated(self, params, emit, request_id, turn):
+    (self.state_dir / "test-preparing").touch()
+    if not turn.cancelled.wait(15):
+        raise RuntimeError("Test gate timed out")
+    return original(self, params, emit, request_id, turn)
+bridge.NativeBackend._process = gated
+bridge.main()
+"""]
+                self.process.setArguments(args)
+
+        self.approved()
+        tasks = Tasks(self.db)
+        self.addCleanup(dispose_tasks, tasks)
+        self.host.tasks = self.conn.tasks = tasks
+        tasks.factory = GatedBridge
+        self.db.update(self.key, draft="Test preparation")
+        tasks.start(self.key, "Test preparation")
+        run = tasks.running[self.key]
+        until(lambda: (self.db.profile.state / "test-preparing").exists())
+        self.assertTrue(run.sent)
+        response = self.conn.execute(self.device, self.command(kind="stop", text="", expectedRunID=run.turn))
+        self.assertEqual(response["code"], "stop_requested")
+        until(lambda: self.key not in tasks.running)
+        page = self.conn.transcript(self.db.chat(self.key), None)
+        self.assertEqual(page["messages"][-1]["role"], "report")
+        self.assertEqual(page["messages"][-1]["text"], outcome_notice("stopped"))
+        self.assertEqual(self.db.chat(self.key).draft, "Test preparation")
+
+    def test_access_describes_current_task_without_granting_remote_project_edits(self):
+        self.approved()
+        chat = self.db.chat(self.key)
+        self.assertEqual(self.conn.listing(chat)["accessMode"], "chat")
+        self.host.tasks.flow.mode.return_value = "project"
+        shown = self.conn.listing(chat)
+        self.assertEqual(shown["accessMode"], "project")
+        self.assertTrue(shown["remoteChatOnly"])
+        self.assertFalse(shown["fullAccess"])
+        with self.assertRaises(Refused):
+            self.conn.execute(self.device, self.command(expectedAccessMode="chat"))
+        self.host.tasks.start.assert_not_called()
+        self.conn.execute(self.device, self.command(expectedAccessMode="project"))
+        self.assertTrue(self.host.tasks.start.call_args.kwargs["chat_only"])
+        self.host.tasks.flow.mode.return_value = "full_access"
+        self.assertTrue(self.conn.listing(chat)["fullAccess"])
+        self.assertEqual(self.conn.listing(chat)["accessMode"], "full_access")
+
+    def test_terminal_notices_are_safe_paginated_and_never_downloadable(self):
+        from windows.remote import LIMIT, outcome_notice
+
+        self.approved()
+        self.assertEqual(len({outcome_notice(status) for status in ("failed", "stopped", "unknown")}), 3)
+        for i in range(17):
+            chat = self.db.chat(self.key)
+            turn = self.db.begin(chat, f"Question {i}")
+            status = ("failed", "stopped", "unknown")[i % 3]
+            self.assertTrue(self.db.finish(self.key, turn, status, "private diagnostics" + "x" * LIMIT))
+        newest = self.conn.transcript(chat, None)
+        self.assertEqual(newest["chat"]["status"], "needs_attention")
+        older = self.conn.transcript(chat, newest["before"])
+        all_rows = older["messages"] + newest["messages"]
+        self.assertEqual(len({r["id"] for r in all_rows}), 34)
+        self.assertNotIn("private diagnostics", encode(all_rows))
+        for i, row in enumerate(all_rows[1::2]):
+            self.assertEqual(row["role"], "report")
+            self.assertTrue(row["isError"])
+            self.assertFalse(row["truncated"])
+            self.assertEqual(row["text"], outcome_notice(("failed", "stopped", "unknown")[i % 3]))
+        notice = all_rows[-1]["id"]
+        self.assertEqual(self.conn.transcript(chat, notice)["messages"][-1]["text"], "Question 16")
+        with self.assertRaises(Refused):
+            self.conn.part(self.key, notice, 1)
+
     def test_stop_and_question(self):
         self.approved()
         turn = str(uuid4())
         run = SimpleNamespace(
             turn=turn,
             chat=self.db.chat(self.key),
+            mode="project",
             text="partial",
             done=False,
             unsaved=None,
@@ -180,6 +268,8 @@ class Phones(unittest.TestCase):
         self.db.set(name, [dict(id=question, turn=turn, text="Which?", options=["a"], answer=None)])
         result = self.conn.transcript(run.chat, None)
         self.assertTrue(result["chat"]["canUpdate"])
+        self.assertEqual(result["chat"]["accessMode"], "project")
+        self.assertNotIn("remoteChatOnly", result["chat"])
         self.assertEqual(result["questions"][0]["id"], question)
         reply = self.command(kind="answer", text="a", expectedRunID=turn, questionID=question)
         self.assertEqual(self.conn.execute(self.device, reply)["code"], "answer_saved")

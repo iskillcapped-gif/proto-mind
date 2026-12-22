@@ -30,8 +30,9 @@ final class RemoteStorage: RemotePersistence {
     }
     func load() throws -> RemoteLocalState {
         let url = directory.appendingPathComponent("drafts.json")
-        guard FileManager.default.fileExists(atPath: url.path) else { return RemoteLocalState() }
-        let data = try Data(contentsOf: url)
+        let data: Data
+        do { data = try Data(contentsOf: url) }
+        catch CocoaError.fileReadNoSuchFile { return RemoteLocalState() }
         guard data.count <= 8_000_000 else { throw MobileClientError.disconnected }
         return try MobileWire.decoder().decode(RemoteLocalState.self, from: data)
     }

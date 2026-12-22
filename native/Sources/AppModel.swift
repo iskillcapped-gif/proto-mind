@@ -81,6 +81,7 @@ final class AppModel: ObservableObject {
     let projectLayouts: ProjectLayouts
     let projectWindows: ProjectWindowMemory
     @Published var questionDestination: UUID?
+    let clarificationDrafts = ClarificationDrafts()
     let chatFind = ChatFindModel()
     private var attentionObservation: AnyCancellable?
     let sidebarProjectOrder: SidebarProjectOrder

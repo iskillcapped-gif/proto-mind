@@ -77,22 +77,37 @@ struct ClaudeAccountSnapshot: Decodable {
 
     func clear() { generation = UUID(); snapshot = nil; error = nil; lastAttempt = nil }
     func refresh(app: AppModel, minimumInterval: TimeInterval = 60, now: Date = .now) async {
+        _ = await read(app: app, minimumInterval: minimumInterval, now: now)
+    }
+
+    /// An automatic send needs the result of this read, never a cached UI snapshot.
+    func verifyContinuation(app: AppModel, account: String) async -> ClaudeAccountSnapshot? {
+        guard let current = await read(app: app, minimumInterval: 0, now: .now),
+              current.connected, !current.email.isEmpty, current.accountRef == account,
+              current.limitsAvailable, !current.limitsAreStale(at: .now),
+              current.windows.contains(where: { $0.remainingPercent != nil }) else { return nil }
+        return current
+    }
+
+    private func read(app: AppModel, minimumInterval: TimeInterval, now: Date) async -> ClaudeAccountSnapshot? {
         guard !refreshing, !app.claudeAuthenticating, !app.privateBackupRestartRequired,
-              minimumInterval <= 0 || (lastAttempt.map({ now.timeIntervalSince($0) >= minimumInterval || now < $0 }) ?? true) else { return }
+              minimumInterval <= 0 || (lastAttempt.map({ now.timeIntervalSince($0) >= minimumInterval || now < $0 }) ?? true) else { return nil }
         let expected = generation
         lastAttempt = now; refreshing = true
         defer { refreshing = false }
         do {
             var value = try ClaudeAccountSnapshot.parse(try await request(app))
-            guard expected == generation, !app.claudeAuthenticating, !app.privateBackupRestartRequired else { return }
+            guard expected == generation, !app.claudeAuthenticating, !app.privateBackupRestartRequired else { return nil }
             if let previous = snapshot, value.connected, !value.accountRef.isEmpty, value.accountRef == previous.accountRef {
                 if !value.modelsError.isEmpty { value.models = previous.models; value.modelsUpdatedAt = previous.modelsUpdatedAt }
                 if !value.limitsError.isEmpty { value.windows = previous.windows; value.limitsUpdatedAt = previous.limitsUpdatedAt }
             }
             snapshot = value; error = nil
+            return value
         } catch {
-            guard expected == generation else { return }
+            guard expected == generation else { return nil }
             self.error = L10n.pick("Не удалось обновить данные Claude.", "Could not refresh Claude account data.")
+            return nil
         }
     }
     func label(for selection: String) -> String {

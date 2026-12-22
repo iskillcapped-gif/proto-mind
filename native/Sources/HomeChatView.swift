@@ -233,15 +233,31 @@ struct HomeAssignmentCard: View {
     @State private var answered = false
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label(offer.destination, systemImage: "arrowshape.turn.up.right").fontWeight(.semibold).lineLimit(1)
-            Text(offer.route).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-            Text(offer.access).font(.callout).foregroundStyle(.orange)
-            ScrollView { Text(verbatim: offer.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
-                .frame(minHeight: 26, maxHeight: 78)
+            if offer.messenger {
+                Label(offer.route + " · " + offer.access, systemImage: "paperplane")
+                    .fontWeight(.semibold).foregroundStyle(NativeTheme.accent)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(verbatim: offer.destination).fontWeight(.medium)
+                        Divider()
+                        Text(verbatim: offer.text).textSelection(.enabled)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }.frame(minHeight: 50, maxHeight: 120).scrollBounceBehavior(.basedOnSize)
+            } else {
+                Label(offer.destination, systemImage: "arrowshape.turn.up.right").fontWeight(.semibold).lineLimit(1)
+                Text(offer.route).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                Text(offer.access).font(.callout).foregroundStyle(.orange)
+                ScrollView { Text(verbatim: offer.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+                    .frame(minHeight: 26, maxHeight: 78)
+            }
             HStack {
                 Spacer()
-                Button(L10n.pick("Отклонить", "Decline")) { answered = true; offer.resolve(false) }
-                Button(L10n.pick("Передать один раз", "Send once")) { answered = true; offer.resolve(true) }
+                Button(offer.messenger ? L10n.pick("Отмена", "Cancel") : L10n.pick("Отклонить", "Decline")) {
+                    answered = true; offer.resolve(false)
+                }
+                Button(offer.messenger ? L10n.pick("Отправить", "Send") : L10n.pick("Передать один раз", "Send once")) {
+                    answered = true; offer.resolve(true)
+                }
                     .buttonStyle(.borderedProminent)
             }.disabled(answered)
         }.font(.callout).padding(12).frame(maxWidth: .infinity, alignment: .leading)

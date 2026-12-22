@@ -60,6 +60,29 @@ class MemoryIntentTests(unittest.TestCase):
         selected = self.keeper.retrieve(Observer().analyze("Что используем сейчас для хранения памяти?"))
         self.assertFalse(any(r.context_scope == "project-b" for r in selected))
 
+    def test_returning_to_a_decision_appends_a_version_without_breaking_history(self):
+        a = "Теперь используем SQLite вместо PostgreSQL для хранения памяти."
+        b = "Теперь используем PostgreSQL вместо SQLite для хранения памяти."
+        old = self.coordinator.handle(a).memory_summary.stored_record_id
+        self.keeper.context_scope = "project-b"
+        neighbor = self.coordinator.handle(b).memory_summary.stored_record_id
+        self.keeper.context_scope = "project-a"
+        first, second, third, same = [self.coordinator.handle(text).memory_summary for text in [a, b, a, a]]
+        self.assertIn(first.stored_record_id, second.superseded_record_ids)
+        self.assertIn(second.stored_record_id, third.superseded_record_ids)
+        self.assertNotEqual(first.stored_record_id, third.stored_record_id)
+        self.assertEqual(same.stored_record_id, third.stored_record_id)
+        self.assertEqual(same.superseded_record_ids, [])
+        for load in (self.store.load_working_memory, self.store.load_persistent_memory):
+            records = load()
+            versions = [r for r in records if r.context_scope == "project-a"]
+            self.assertEqual([r.content for r in versions], [a, b, a])
+            self.assertEqual([r.active for r in versions], [False, False, True])
+            self.assertEqual([r.superseded_by for r in versions[:2]], [second.stored_record_id, third.stored_record_id])
+            self.assertTrue(all(r.active for r in records if r.context_scope != "project-a"))
+        working = {r.id: r for r in self.store.load_working_memory()}
+        self.assertTrue(working[old].active and working[neighbor].active)
+
     def test_long_paste_is_not_captured_as_one_memory(self):
         for text in ["Мы решили использовать SQLite для заказов. " + "Подробности отчёта. " * 1200,
                      "Ключевой вывод: " + "строка журнала\n" * 1500]:

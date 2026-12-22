@@ -126,7 +126,7 @@ def exchange(transport, payload, responses, on_delta):
             delta=''
             if responses:
                 kind=event.get('type')
-                if kind=='response.output_text.delta': delta=event.get('delta','')
+                if kind in {'response.output_text.delta', 'response.refusal.delta'}: delta=event.get('delta','')
                 elif kind=='response.output_item.done':
                     item=event.get('item')
                     if not isinstance(item,dict): raise ValueError('Invalid output item')

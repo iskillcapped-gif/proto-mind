@@ -78,6 +78,311 @@ class HomeTests(unittest.TestCase):
         self.assertEqual(data["success"], allow, data["error"])
         return data["result"]
 
+    def test_live_question_buttons_preserve_editor_and_single_delivery(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        self.start()
+        self.w.resize(1160, 790)
+        self.w.show()
+        chat = self.w.active_view()
+        original = "Leave this ordinary draft alone"
+        self.store.update(self.key, draft=original)
+        self.run.text = "How should we proceed?\n- Save a copy\n- Review later"
+        self.run.steering = str(uuid4())
+        self.w.chat_changed(self.key)
+        chat.tick()
+        self.assertEqual(len(chat.questions.prompts), 1)
+        card = chat.questions.stack.itemAt(0).widget()
+        self.assertFalse(card.send.isEnabled())
+        card.options[1][0].click()
+        self.assertEqual(card.entry.text(), "Review later")
+        self.assertFalse(self.run.pending)
+        self.assertEqual(self.run.pipe.requests[-1][0], "process")
+        card.entry.setText("Review it tomorrow")
+        self.assertFalse(card.options[1][0].isChecked())
+        chat.tick()
+        self.assertIs(card, chat.questions.stack.itemAt(0).widget())
+        QTest.keyClick(card.entry, Qt.Key_Return)
+        method, params, _ = self.run.pipe.requests[-1]
+        self.assertEqual(method, "steer")
+        self.assertEqual(params["text"], "Review it tomorrow")
+        self.assertNotIn("attachments", params)
+        self.run.pipe.finish(steer_receipt(params))
+        self.assertEqual(self.store.chat(self.key).draft, original)
+        self.assertEqual(self.run.operator_updates, [])
+        self.assertIn("Review it tomorrow", self.run.reply_references)
+        self.assertFalse(chat.questions.prompts)
+        self.assertEqual(self.store.chat(self.other).draft, "Keep my original draft")
+        self.assertEqual(sum(method == "steer" for method, *_ in self.run.pipe.requests), 1)
+
+    def test_native_question_uses_tool_reply_without_steering(self):
+        self.start()
+        view = self.w.active_view()
+        self.run.steering = str(uuid4())
+        self.run.text = "Which format?\n- PDF\n- Word"
+        q = self.command("pm_ask_user", question="Which format?", options=["PDF", "Word"])
+        self.assertEqual(len(view.questions.prompts), 1)
+        card = view.questions.stack.itemAt(0).widget()
+        self.assertEqual(card.prompt.kind, "tool")
+        card.options[0][0].click()
+        self.assertEqual(card.entry.text(), "PDF")
+        card.entry.setText("Use both formats")
+        card.send.click()
+        self.assertEqual(self.command("pm_question_result", question_id=q["question_id"]),
+                         {"status": "answered", "answer": "Use both formats"})
+        self.assertEqual(self.run.operator_updates, [])
+        self.assertIn("Use both formats", self.run.reply_references)
+        self.assertFalse(view.questions.prompts)
+        self.assertNotIn("steer", [name for name, *_ in self.run.pipe.requests])
+
+    def test_final_choices_start_a_local_request_without_consuming_attachments(self):
+        chat = self.store.chat(self.key)
+        turn = self.store.begin(chat, "Prepare a note")
+        self.store.finish(self.key, turn, "complete", "Send for review?\n1. Share after editing\n2. Keep a draft")
+        self.store.update(self.key, draft="Unrelated text")
+        self.w.chat_changed(self.key)
+        view = self.w.active_view()
+        card = view.questions.stack.itemAt(0).widget()
+        self.assertEqual(card.prompt.kind, "finished")
+        card.entry.setText("Keep just the local copy")
+        card.send.click()
+        self.run = self.tasks.running[self.key]
+        _, params, _ = self.run.pipe.requests[-1]
+        self.assertEqual(params["text"], "Keep just the local copy")
+        self.assertTrue(params["pm_control"])
+        self.assertTrue(self.run.initial_reply)
+        self.assertNotIn("delegated_input", params)
+        self.assertEqual(self.store.chat(self.key).draft, "Unrelated text")
+        self.assertFalse(view.questions.prompts)
+
+    def test_only_meaningful_choices_render(self):
+        from windows.clarifications import parse_choices
+        self.assertEqual(parse_choices("**Куда?**\r\n\r\n1. **В папку**\r\n2. Сюда"),
+                         ("Куда?", ("В папку", "Сюда")))
+        self.assertEqual(parse_choices("Question?\n• Yes\n• No")[1], ("Yes", "No"))
+        self.assertEqual(parse_choices("Files?\n- src/**/tests/**/*.py\n- **/all/**")[1],
+                         ("src/**/tests/**/*.py", "**/all/**"))
+        for bad in ("Done.\n- A\n- B", "> Quote?\n- A\n- B", "Test?\n- /exit\n- B", "Test?\n- A",
+                    "Test?\n- A\n- A", "Test?\n- A\n- B\nExtra", "Test?\n1. A\n3. B", "Test?\n- [A](url)\n- B"):
+            self.assertIsNone(parse_choices(bad))
+
+    def test_same_turn_duplicate_stays_closed_but_old_questions_do_not_mask_new_ones(self):
+        from windows.clarifications import current_questions
+
+        chat = self.store.chat(self.key)
+        old = self.store.begin(chat, "First request")
+        msg = "What format?\n- PDF\n- Word"
+        self.store.finish(self.key, old, "complete", msg)
+        row = dict(id=str(uuid4()), turn=old, text="What format?", options=["PDF", "Word"], answer="PDF")
+        self.store.set("questions." + self.key, [row])
+        self.assertFalse(current_questions(self.store, chat, None))
+        row["answer"] = None
+        self.store.set("questions." + self.key, [row])
+        self.assertFalse(current_questions(self.store, chat, None))
+        new = self.store.begin(self.store.chat(self.key), "New request")
+        self.store.finish(self.key, new, "complete", msg)
+        self.assertEqual(current_questions(self.store, chat, None)[0].turn, new)
+        self.store.set("questions." + self.key, [dict(row, turn=new, options=["Yes", "No"])])
+        self.assertEqual(current_questions(self.store, chat, None)[0].options, ("PDF", "Word"))
+
+    def test_choice_refresh_clears_selections_and_keeps_manual_drafts(self):
+        from windows.clarifications import Prompt, ReplyCard, ReplyDrafts
+
+        drafts = ReplyDrafts()
+        stream = Prompt("chat", "turn", "stream", "token", "Proceed?", ("Send", "Cancel"))
+        changed = Prompt("chat", "turn", "stream", "token", "Proceed?", ("Send only after review", "Cancel"))
+        closed = Prompt("chat", "turn", "finished", "seq", "Proceed?", changed.options)
+        first = ReplyCard(stream, drafts, lambda *_: False)
+        first.options[0][0].click()
+        self.assertEqual(drafts.read(stream), ("Send", True))
+        second = ReplyCard(changed, drafts, lambda *_: False)
+        self.assertEqual(drafts.read(stream), ("", False))
+        self.assertFalse(second.send.isEnabled())
+        first.entry.setText("Send")
+        self.assertEqual(drafts.read(closed), ("Send", False))
+        note = Prompt("chat", "turn", "commentary", "item-one", "Proceed?", stream.options)
+        drafts.write(note, "Send", selected=True)
+        other = Prompt("chat", "turn", "commentary", "item-two", "Proceed?", stream.options)
+        self.assertEqual(drafts.read(other), ("", False))
+        self.assertEqual(drafts.read(closed), ("Send", False))
+        first.deleteLater()
+        second.deleteLater()
+
+    def test_late_reply_survives_dialog_switch_and_atomic_draft_failure(self):
+        from windows.agent import inbox
+        from windows.clarifications import ReplyCard
+
+        self.start()
+        self.store.update(self.key, draft="Separate draft")
+        view = self.w.active_view()
+        self.command("pm_ask_user", question="Which format?", options=["PDF", "Word"])
+        inline = view.questions.stack.itemAt(0).widget()
+        inline.entry.setText("Both files")
+        inbox(self.w, self.key, view)
+        dialog = view.findChild(Sheet)
+        card = dialog.findChild(ReplyCard)
+        self.assertEqual(card.entry.text(), "Both files")
+        card.entry.setText("Both files please")
+        self.assertEqual(inline.entry.text(), "Both files please")
+        self.run.pipe.pending.pop(self.run.turn)(None, {"message": "Stopped synthetic task"})
+        until(lambda: not self.tasks.running)
+        until(lambda: card.send.icon().isNull())
+        self.assertEqual(card.entry.text(), "Both files please")
+        self.assertTrue(card.send.text())
+        self.store.db.execute("""
+            CREATE TEMP TRIGGER refuse_draft_cleanup BEFORE UPDATE OF value ON prefs
+            WHEN old.key LIKE 'questions.%'
+            BEGIN SELECT RAISE(ABORT,'synthetic error'); END;
+        """)
+        card.send.click()
+        self.assertTrue(card.isEnabled() and not card.submitted)
+        self.assertEqual(card.entry.text(), "Both files please")
+        self.assertEqual(self.store.chat(self.key).draft, "Separate draft")
+        self.assertEqual(len(self.store.get("questions." + self.key)), 1)
+        self.store.db.execute("DROP TRIGGER refuse_draft_cleanup")
+        card.send.click()
+        self.assertEqual(self.store.chat(self.key).draft, "Separate draft\n\nWhich format?\nBoth files please")
+        self.assertTrue(self.store.get("questions." + self.key)[0]["closed"])
+        self.assertTrue(self.store.get("reply_draft." + self.key))
+        self.assertFalse(self.tasks.running)
+        # The inert pipe has no server to acknowledge the earlier tool result.
+        self.run.pipe.pending.clear()
+        view.send(detect_schedule=False)
+        self.assertTrue(self.tasks.running[self.key].initial_reply)
+        self.assertFalse(self.store.get("reply_draft." + self.key))
+
+    def test_closed_question_reopens_with_inline_reply(self):
+        from windows.agent import inbox
+        from windows.clarifications import ReplyCard
+        self.start()
+        self.command("pm_ask_user", question="When?", options=["Now", "Later"])
+        view = self.w.active_view()
+        view.questions.stack.itemAt(0).widget().entry.setText("Tomorrow")
+        self.run.pipe.pending.pop(self.run.turn)(None, {"message": "Stopped synthetic task"})
+        until(lambda: not self.tasks.running)
+        inbox(self.w, self.key, view)
+        card = view.findChild(Sheet).findChild(ReplyCard)
+        self.assertEqual(card.entry.text(), "Tomorrow")
+        self.assertTrue(card.send.text())
+        card.send.click()
+        self.assertIn("Tomorrow", self.store.chat(self.key).draft)
+
+    def test_database_error_before_submission_can_be_edited_and_retried(self):
+        import sqlite3
+        from unittest.mock import patch
+        self.start()
+        self.command("pm_ask_user", question="When?", options=["Now", "Later"])
+        area = self.w.active_view().questions
+        card = area.stack.itemAt(0).widget()
+        card.entry.setText("Later")
+        with patch.object(self.store, "set", side_effect=sqlite3.OperationalError("disk full")):
+            card.send.click()
+        self.assertTrue(card.isEnabled() and not card.submitted and not card.error.isHidden())
+        self.assertEqual(card.entry.text(), "Later")
+        self.assertFalse(self.store.get("questions." + self.key)[0]["answer"])
+        card.entry.setText("Tomorrow")
+        card.send.click()
+        self.assertEqual(self.store.get("questions." + self.key)[0]["answer"], "Tomorrow")
+        self.run.steering = str(uuid4())
+        self.run.text = "How?\n- Short\n- Long"
+        self.w.chat_changed(self.key)
+        card = area.stack.itemAt(0).widget()
+        card.entry.setText("Long")
+        with patch.object(self.store, "steer", side_effect=sqlite3.OperationalError("disk full")):
+            card.send.click()
+        self.assertTrue(card.isEnabled() and not card.submitted)
+        self.assertEqual(card.entry.text(), "Long")
+        self.assertFalse(self.run.pending)
+        self.assertFalse(any(k == "steer" for k, *_ in self.run.pipe.requests))
+        card.send.click()
+        method, data, _ = self.run.pipe.requests[-1]
+        self.assertEqual(method, "steer")
+        changes = []
+        self.tasks.changed.connect(changes.append)
+        with patch.object(self.store, "delivered", side_effect=sqlite3.OperationalError("disk full")):
+            self.run.pipe.finish(steer_receipt(data))
+        self.assertFalse(self.run.pending)
+        self.assertIn(self.key, changes)
+        self.assertEqual(self.store.messages(self.key)[-1]["pending"], -1)
+        self.assertEqual(sum(k == "steer" for k, *_ in self.run.pipe.requests), 1)
+        self.assertNotIn("Long", self.run.reply_references)
+        self.assertFalse(area.prompts)
+
+    def test_dismissed_or_quoted_questions_do_not_return_as_fresh_choices(self):
+        from windows.agent import pending_note
+        from windows.clarifications import current_questions
+        for reply in (None, "Only keep a draft"):
+            turn = self.store.begin(self.store.chat(self.key), "Plan")
+            self.store.finish(self.key, turn, "complete", "Send to Alex?\n- Yes\n- No")
+            row = dict(turn=turn, id=str(uuid4()), text="Send to Alex?", options=["Yes", "No"], answer=None)
+            self.store.set("questions." + self.key, [row])
+            self.assertTrue(self.store.take_question(self.key, row, reply=reply))
+            self.assertFalse(self.store.take_question(self.key, row, reply=reply))
+            self.assertFalse(current_questions(self.store, self.store.chat(self.key), None))
+            self.assertFalse(pending_note(self.store, self.key))
+            self.assertEqual(bool(self.store.get("reply_draft." + self.key)), reply is not None)
+        self.store.update(self.key, draft="")
+        self.assertFalse(self.store.get("reply_draft." + self.key))
+        self.start()
+        self.assertFalse(self.run.initial_reply, "A closed textual echo is not a new clarification")
+
+    def test_undo_restores_the_question_origin_only_for_its_own_chat_and_text(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QKeySequence
+        from PySide6.QtTest import QTest
+
+        row = dict(turn=str(uuid4()), id=str(uuid4()), text="Send to Alex?", options=[], answer=None)
+        self.store.set("questions." + self.key, [row])
+        self.store.take_question(self.key, row, reply="Do not send to Alex")
+        original = self.store.chat(self.key).draft
+        self.store.update(self.key, draft=original + " today")
+        self.store.update(self.key, draft="")
+        self.store.update(self.key, draft="An unrelated direct request")
+        self.assertFalse(self.store.get("reply_draft." + self.key))
+        self.store.update(self.other, draft=original)
+        self.assertFalse(self.store.get("reply_draft." + self.other))
+        self.store.update(self.key, draft=original + " today")
+        self.assertTrue(self.store.get("reply_draft." + self.key))
+        self.store.update(self.key, draft="")
+        self.store.update(self.key, draft=original)
+        self.w.chat_changed(self.key)
+        editor = self.w.active_view().input
+        editor.selectAll()
+        QTest.keyClick(editor, Qt.Key_Backspace)
+        self.assertEqual(self.store.chat(self.key).draft, "")
+        self.assertFalse(self.store.get("reply_draft." + self.key))
+        QTest.keySequence(editor, QKeySequence(QKeySequence.StandardKey.Undo))
+        self.assertEqual(self.store.chat(self.key).draft, original)
+        self.assertTrue(self.store.get("reply_draft." + self.key))
+        self.tasks.start(self.key, original)
+        self.run = self.tasks.running[self.key]
+        self.assertTrue(self.run.initial_reply)
+
+    def test_queued_answer_keeps_its_origin_and_does_not_taint_a_new_draft(self):
+        self.start()
+        row = dict(turn=str(uuid4()), id=str(uuid4()), text="Send?", options=[], answer=None)
+        self.store.set("questions." + self.key, [row])
+        self.assertTrue(self.store.take_question(self.key, row, reply="No"))
+        value = self.store.chat(self.key).draft
+        self.tasks.flow.enqueue(self.key, value)
+        self.assertTrue(self.tasks.flow.queue(self.key)[0].get("reply"))
+        self.assertFalse(self.store.get("reply_draft." + self.key))
+
+    def test_final_reply_does_not_disappear_on_failed_store_begin(self):
+        import sqlite3
+        from unittest.mock import patch
+        turn = self.store.begin(self.store.chat(self.key), "Test")
+        self.store.finish(self.key, turn, "complete", "Which?\n- First\n- Last")
+        self.w.chat_changed(self.key)
+        card = self.w.active_view().questions.stack.itemAt(0).widget()
+        card.entry.setText("Second")
+        with patch.object(self.store, "begin", side_effect=sqlite3.OperationalError("disk full")):
+            card.send.click()
+        self.assertTrue(card.isEnabled() and not card.submitted)
+        self.assertEqual(card.entry.text(), "Second")
+        self.assertFalse(self.tasks.running)
+
     def test_action_preview_floats_without_resizing_the_transcript(self):
         from PySide6.QtCore import QPoint, Qt
         from PySide6.QtGui import QImage
@@ -124,6 +429,58 @@ class HomeTests(unittest.TestCase):
             self.tasks.show_preview(self.run, None)
             self.assertTrue(preview.isHidden())
             self.assertEqual(view.size(), before)
+
+    def test_browser_select_requires_unique_current_visible_choice(self):
+        import json
+        from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineScript
+        from PySide6.QtWebEngineWidgets import QWebEngineView
+        from windows.webtools import _INSPECT, _INTERACT, page_reader
+
+        # tearDown closes the desktop before addCleanup runs. Keep this
+        # off-the-record profile alive until its separate view is disposed.
+        profile = QWebEngineProfile()
+        view = QWebEngineView()
+        self.addCleanup(dispose, profile)
+        self.addCleanup(dispose, view)
+        page = QWebEnginePage(profile, view)
+        view.setPage(page)
+        loaded = []
+        page.loadFinished.connect(loaded.append)
+        view.resize(720, 480)
+        view.show()
+        page.setHtml("""<select aria-label="Country" oninput="document.title='input'"
+                     onchange="document.title+=' '+this.value">
+                     <option value="us">United States</option><option value="ua">Украина</option>
+                     <option value="x">Same</option><option value="y">Same</option>
+                     <optgroup disabled><option value="block">DISABLED_SENTINEL</option></optgroup>
+                     <option hidden value="hide">HIDDEN_SENTINEL</option>
+                     <option value="secret-SENTINEL">Public name</option></select>""")
+        until(lambda: loaded)
+        self.assertTrue(loaded[0])
+
+        def evaluate(script):
+            result = []
+            page.runJavaScript(script, QWebEngineScript.ApplicationWorld, result.append)
+            until(lambda: result)
+            return result[0]
+
+        for value in ("Украина", "us", "Same", "block", "hide", "x", "y"):
+            raw = evaluate(_INSPECT + '("ticket",' + page_reader(selection=False) + ',"","")')
+            self.assertNotIn("SENTINEL", raw)
+            menu = json.loads(raw)["elements"][0]
+            self.assertIn({"label": "Украина", "value": "ua"}, menu["choices"])
+            if value == "x":
+                evaluate("document.querySelector('option[value=x]').label='Changed'")
+            if value == "y":
+                evaluate("document.querySelector('option[value=y]').style.display='none'")
+            result = evaluate(_INTERACT + "(" + json.dumps(dict(
+                element_id=menu["element_id"], snapshot_id="ticket", action="select", text=value)) + ")")
+            if value in ("Украина", "us"):
+                self.assertTrue(json.loads(result)["performed"])
+                self.assertEqual(evaluate("document.title"), "input ua" if value == "Украина" else "input us")
+            else:
+                self.assertFalse(result)
+                self.assertEqual(evaluate("document.title"), "input us")
 
     def test_messenger_tabs_are_private_and_sends_are_single_use(self):
         from unittest.mock import patch
@@ -258,12 +615,33 @@ class HomeTests(unittest.TestCase):
                 found = command("pm_messenger_chats",query="Нина",**address)
                 self.assertEqual([row["name"] for row in found["chats"]], ["Нина"])
                 if service == "telegram":
+                    from PySide6.QtWidgets import QPlainTextEdit
+                    command("pm_ask_user", question="Send a message?", options=["Yes", "No"])
+                    card = self.w.panes[0].chat.questions.stack.itemAt(0).widget()
+                    card.entry.setText("Не отправляй Анне")
+                    card.send.click()
+                    choice = command("pm_messenger_read", chat="Alex", limit=0, **address)
+                    args = dict(**address, dialog_id=choice["dialog_id"], recipient="Alex", text="Do not dispatch")
+                    denied = command("pm_messenger_send", request_quote="отправляй Анне", allow=False, **args)
+                    self.assertIn("Not sent", denied)
+                    review = self.command("pm_messenger_send", pending=True, request_quote="Не отправляй Анне", **args)
+                    self.assertIsNotNone(review.window)
+                    self.assertEqual(review.window.findChild(QPlainTextEdit).toPlainText(), args["text"])
+                    self.assertEqual(query(page, "outgoing"), 1)
+                    review.window.reject()
+                    self.assertTrue(review.finished)
+                    self.assertEqual(query(page, "outgoing"), 1)
                     # No delivery evidence survives a switch just after the click.
                     query(page, "window.uncertain=true;enterChat('Alex');"
                                 "document.querySelector('.controls button').addEventListener('click',()=>enterChat('Robin'));true")
                     selected = command("pm_messenger_read",chat=None,limit=0,**address)
-                    unconfirmed = command("pm_messenger_send",request_quote="Send Alex",recipient="Alex",
-                                          text="Signal",dialog_id=selected["dialog_id"],allow=False,**address)
+                    pending = self.command("pm_messenger_send",request_quote="Send Alex",recipient="Alex",
+                                           text="Signal",dialog_id=selected["dialog_id"],pending=True,**address)
+                    self.assertEqual(pending.window.findChild(QPlainTextEdit).toPlainText(), "Signal")
+                    pending.window.acceptButton.click()
+                    until(lambda: pending.finished)
+                    unconfirmed = next(d["error"] for name, d, _ in self.run.pipe.requests
+                                       if name == "workspace_tool_result" and d["call_id"] == pending.invocation)
                     self.assertIn("unknown",unconfirmed)
                     self.assertTrue(self.run.messenger_turn.uncertain)
                     query(page,"enterChat('Alex');true")

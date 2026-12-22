@@ -19,6 +19,35 @@ class APIToolTests(unittest.TestCase):
         transport.workspace_tools = Calls(result)
         return transport
 
+    def test_refusal_text_streams_once_with_or_without_tools(self):
+        chunks = ["Не могу ", "выполнить запрос."]
+        events = [{"type": "response.refusal.delta", "delta": chunk} for chunk in chunks]
+        events += [{"type": "response.refusal.done", "refusal": "".join(chunks)},
+                   {"type": "response.completed", "response": {"status": "completed", "output": [
+                       {"type": "message", "content": [{"type": "refusal", "refusal": "".join(chunks)}]}]}}]
+        for tools in (True, False):
+            for completed in (True, False):
+                with self.subTest(tools=tools, completed=completed), patch("http.client.HTTPConnection") as connect:
+                    transport = self.transport()
+                    calls = transport.workspace_tools
+                    if not tools:
+                        transport.workspace_tools = None
+                    http = connect.return_value
+                    response = http.getresponse.return_value
+                    response.status = 200
+                    stream = events if completed else events[:-1]
+                    response.readline.side_effect = [b"data: " + json.dumps(e).encode() + b"\n" for e in stream] + [b""]
+                    deltas = []
+                    if completed:
+                        self.assertEqual(transport.answer("m", "i", [], "p", deltas.append), "".join(chunks))
+                    else:
+                        with self.assertRaises(RuntimeError):
+                            transport.answer("m", "i", [], "p", deltas.append)
+                    self.assertEqual(deltas, chunks)
+                    http.request.assert_called_once()
+                    self.assertEqual(calls.calls, [])
+                    self.assertFalse(transport.connection["key"])
+
     def test_responses_real_stream_preserves_reasoning_and_image_provenance(self):
         requests = []
         class Handler(BaseHTTPRequestHandler):

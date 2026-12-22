@@ -47,6 +47,12 @@ def reset_paths(root, projects):
     from windows.language_packs import PACKS
 
     result = list(DATABASE_FILES) + ["web"]
+    for name, directory in (("studio-v1", True), ("studio-defaults.json", False)):
+        relative = "state/" + name
+        managed = _checked(root, relative, projects)
+        if managed.exists() and not (managed.is_dir() if directory else managed.is_file()):
+            raise ValueError("Unexpected Studio storage type. No files were removed.")
+        result.append(relative)
     result.extend("core/" + spec.relative_path for spec in KNOWN_STORES)
     result.extend("Speech/" + pack.name for pack in PACKS.values())
     result.extend(account_paths("claude", ""))
@@ -90,6 +96,10 @@ def byte_count(path):
     return 0
 
 
+def studio_size(profile):
+    return sum(byte_count(profile.state / name) for name in ("studio-v1", "studio-defaults.json"))
+
+
 def sizes(profile):
     root = profile.root
     result = dict(database=sum(byte_count(root / p) for p in DATABASE_FILES),
@@ -99,7 +109,8 @@ def sizes(profile):
                   recordings=byte_count(root / "Replays"),
                   memory=byte_count(profile.core / "proto_mind/data"),
                   speech=byte_count(root / "Speech"))
-    result["accounts"] = max(0, byte_count(profile.state) - result["logs"] - result["backups"]) + byte_count(profile.secrets)
+    result["studio"] = studio_size(profile)
+    result["accounts"] = max(0, byte_count(profile.state) - result["logs"] - result["backups"] - result["studio"]) + byte_count(profile.secrets)
     result["total"] = sum(result.values()) + byte_count(root / "clipboard")
     result["disk_accounts"] = disk_accounts(root)
     return result
@@ -135,6 +146,7 @@ class Plan:
     records: tuple = ()
     listed: int = 0
     revision: bytes = b""
+    studio_bytes: int = 0
 
 
 def _folders(store):
@@ -186,7 +198,8 @@ def preview(store, kind, provider="", account="", delete_chats=False):
     elif kind == "copies":
         records = tuple(store.db.execute("SELECT digest FROM file_copies ORDER BY digest").fetchall())
         records = tuple(row[0] for row in records)
-    return Plan(kind, provider, account, delete_chats, ids, label, messages, _folders(store), records, listed, revision)
+    return Plan(kind, provider, account, delete_chats, ids, label, messages, _folders(store), records, listed, revision,
+                studio_size(store.profile) if kind == "reset" else 0)
 
 
 def matches(raw, provider, account):
@@ -296,7 +309,7 @@ def _forget_profile(store, plan):
         _set(db, "default_model", asdict(Model("mock")))
     store._unshare(set(plan.chats))
     for chat in plan.chats:
-        db.executemany("DELETE FROM prefs WHERE key=?", [(s + chat,) for s in ("queue.", "goal.", "branch.", "plan.", "continue.", "repair.", "questions.", "replay.")])
+        db.executemany("DELETE FROM prefs WHERE key=?", [(s + chat,) for s in ("queue.", "goal.", "branch.", "plan.", "continue.", "repair.", "questions.", "reply_draft.", "replay.")])
         if plan.delete_chats:
             db.execute("DELETE FROM prefs WHERE key LIKE 'history.imported.%' AND value=?", (encode(chat),))
             db.execute("DELETE FROM messages WHERE chat=?", (chat,))

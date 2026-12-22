@@ -88,6 +88,23 @@ extension AppModel {
 
     private func installRestoredHistory(_ archive: ChatArchive) {
         draftSave?.cancel(); dirtyDraft = false
+        // Both entry points prohibit active turns and pending updates. Once the
+        // restore has succeeded, even a matching chat UUID can name a different
+        // account, workspace or question set. Retire the old clients as a unit.
+        limitContinuations.cancelAll()
+        videoImports.values.forEach { $0.cancel() }
+        videoImports.removeAll()
+        restoringAgentAccess.values.forEach { $0.cancel() }
+        restoringAgentAccess.removeAll()
+        for state in executions.values {
+            state.observation = nil
+            state.client.onEvent = nil
+            stopWorkspaceTools(for: state)
+            state.client.shutdown()
+        }
+        executions.removeAll()
+        projectNoteSelections.removeAll()
+        preparedSkillTasks.removeAll()
         discardAgentGrants(); invalidateSessionSpinePilot()
         pendingAction = nil; imagePreview = nil; pdfPreview = nil; attachmentDropPreview = nil
         showWorkSessions = false; showConversationHistory = false; showContextDesk = false; showInspector = false
@@ -99,7 +116,10 @@ extension AppModel {
         historyPersistence = HistoryPersistenceState(); error = nil
         restoreComposer(); resetWorkSessionPages(); resetWorkspaceView()
         // select() also closes source-bound inspectors and invalidates their requests.
-        if let selectedID { select(selectedID) }
+        if let selectedID {
+            _ = execution(for: selectedID)
+            select(selectedID)
+        }
         status = L10n.text("История восстановлена")
     }
 

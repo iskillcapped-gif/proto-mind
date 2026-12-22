@@ -22,7 +22,15 @@ struct RemoteRootView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if model.connection == nil { RemotePairView(model: model, link: $pairingLink) }
+                if !model.storageReady {
+                    ContentUnavailableView {
+                        Label(R("Данные недоступны", "Local data unavailable"), systemImage: "lock.doc")
+                    } description: {
+                        Text(RemoteModel.message("storage_unreadable"))
+                    } actions: {
+                        Button(R("Повторить загрузку", "Retry loading")) { Task { await model.refresh() } }
+                    }
+                } else if model.connection == nil { RemotePairView(model: model, link: $pairingLink) }
                 else { chats }
             }
             .navigationTitle(model.connection == nil ? "" : "Proto-Mind")
@@ -30,6 +38,7 @@ struct RemoteRootView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { duck = true } label: { Label(R("Уточка", "Duck"), systemImage: "bird.fill").labelStyle(.titleAndIcon) }
                         .accessibilityIdentifier("openDuck")
+                        .disabled(!model.storageReady)
                 }
                 if model.connection != nil {
                     ToolbarItem(placement: .topBarTrailing) {

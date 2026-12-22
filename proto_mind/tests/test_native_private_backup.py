@@ -20,6 +20,9 @@ class PrivateBackupTests(unittest.TestCase):
         self.write(second / "codex-profile/auth.json", {})
         self.write(second / "codex-empty-workspace/note.md", "user work")
         self.write(self.state / ".history-protection", "metadata")
+        self.write(self.state / "studio-v1/chat/source.wav", "imported copy")
+        self.write(self.state / "studio-defaults.json", {"voice": "sample"})
+        self.write(self.root / "exports/original.wav", "original")
         self.write(self.state / "codex-empty-workspace/user-file.md", "work")
         self.write(self.state / "unknown/private", "keep")
         self.write(self.core / "unrelated.txt", "keep")
@@ -37,8 +40,9 @@ class PrivateBackupTests(unittest.TestCase):
         self.assertEqual((second / "codex-empty-workspace/note.md").read_text(), "user work")
         for rel in ["preferences.json", "conversations.json", "codex-profile",
                     "claude-profile", "integrations.json", "project_memory/note.json",
-                    ".history-protection", "private_backups", "work_sessions/one.json"]:
+                    ".history-protection", "private_backups", "work_sessions/one.json", "studio-v1", "studio-defaults.json"]:
             self.assertFalse((self.state / rel).exists(), rel)
+        self.assertEqual((self.root / "exports/original.wav").read_text(), "original")
         for rel in ["identity.json", "persistent_memory.json", "backups/persistent_memory.20810510.json"]:
             self.assertFalse((self.core / rel).exists(), rel)
         for path in [self.state / "unknown/private", self.state / "codex-empty-workspace/user-file.md",
@@ -177,6 +181,31 @@ class PrivateBackupTests(unittest.TestCase):
     def test_unknown_native_namespace_is_not_silently_omitted(self):
         self.write(self.state / "future-private-store/data.json", {})
         with self.assertRaisesRegex(ValueError, "Неизвестный раздел"): self.manager.scan()
+
+    def test_protected_marker_and_local_only_stores_roundtrip(self):
+        self.assertEqual(logical_path("native/.history-protection"), "native/.history-protection")
+        for bad in ["native/.history-protection/extra", "native/.history-conversion", "native/.history-protection.bak",
+                    "core/.history-protection", "native/chat_objects/.history-protection",
+                    "native/studio-v1/receipt", "native/studio-defaults.json", "native/automations.bin"]:
+            with self.subTest(name=bad), self.assertRaises(ValueError):
+                logical_path(bad)
+        self.write(self.state / ".history-protection", "sealed-test-marker")
+        local = ("automations.bin", "studio-v1/work/movie.mp4", "studio-defaults.json")
+        for name in local:
+            self.write(self.state / name, "LOCAL-ONLY")
+        with self.assertRaisesRegex(ValueError, "режим шифрования"):
+            self.restore()
+        self.source = self.work / "protected.protomind-backup"
+        result = self.manager.export(self.source)
+        self.assertIn("Студии", result["exclusions"])
+        self.assertEqual((self.source / "payload/native/.history-protection").read_text(), "sealed-test-marker")
+        self.assertFalse(any((self.source / "payload/native" / name).exists() for name in local))
+        self.change()
+        for name in local:
+            self.write(self.state / name, "newer")
+        self.restore()
+        self.assert_restored()
+        self.assertTrue(all((self.state / name).read_text() == "newer" for name in local))
 
     def test_claude_login_and_provider_sessions_stay_outside_private_backup(self):
         self.write(self.state / "claude-profile/settings.json", {"secret":"NEVER-COPY-CLAUDE"})

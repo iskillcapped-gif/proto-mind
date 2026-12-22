@@ -4,6 +4,17 @@ Decision date: 2026-08-31. This is post-contest work for the operator's personal
 
 For the current priority map, see [Current Direction](PROTO_MIND_EVOLUTION_ROADMAP.md). This file preserves release contracts and historical evidence; a limitation or proposal in an older section is scoped to that release.
 
+## Questions and recovery — Native 0.91.6 (187)
+
+In-task questions offer choices and a free reply. After a clarification,
+sending in WhatsApp or Telegram has a separate preview. Queued work waits
+for the outstanding receipt. Stop covers preparation and the bridge queue.
+Mac private backups retain protected history while Studio data and
+automations stay on the original device. A restored chat recreates its
+account connection. Claude renewal timers require the interrupted account.
+PM Remote 0.3.5 (10) preserves drafts on read errors and labels project
+access. See [local data and recovery](LOCAL_DATA.md).
+
 ## Desktop reliability update — Native 0.91.3 (184)
 
 The home chat can match a send request to a confirmed operator correction in

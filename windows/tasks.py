@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 import threading
 import time
 from dataclasses import dataclass, field, replace
@@ -22,7 +21,7 @@ from windows.chat_activity import live_log, send_position
 from windows.bridge import Bridge
 from windows.credentials import Credentials
 from windows.language import t
-from windows.storage import Chat, Store, encode
+from windows.storage import DATABASE_ERRORS, Chat, Store, encode
 from windows.task_flow import TaskFlow, exhausted
 
 
@@ -36,6 +35,7 @@ class Execution:
     steering: str = ""
     pending: int = 0
     sent: bool = False
+    stopped_before_dispatch: bool = False
     consumes_draft: bool = False
     stopping: bool = False
     done: bool = False
@@ -45,6 +45,9 @@ class Execution:
     handled_tools: set = field(default_factory=set, repr=False)
     messenger_turn: object | None = field(default=None, repr=False)
     operator_updates: list = field(default_factory=list, repr=False)
+    initial_reply: bool = False
+    clarified: bool = False
+    reply_references: set = field(default_factory=set, repr=False)
     ancestors: tuple = ()
     pane: int = 0
     media: dict | None = None
@@ -351,8 +354,12 @@ class Tasks(QObject):
         from_paired_device=False,
         queued=None,
         delegated_by="",
+        local_reply=False,
     ):
         stored = self.store.chat(key)
+        if local_reply and (not preserve or ancestors or chat_only or authorized or delegated_by
+                            or one_turn_access or from_paired_device or media or queued or text.strip().startswith("/")):
+            raise ValueError("Invalid local question reply.")
         if not preserve and key in self.importing_videos:
             raise ValueError(t("Wait for video import to finish.", "Дождитесь добавления видео."))
         attached = [] if preserve else stored.attachments
@@ -386,12 +393,12 @@ class Tasks(QObject):
             media=media,
             criteria=criteria,
         )
-        if ("api_connection" in params and not (chat_only or ancestors or delegated_by or preserve or queued or authorized)
+        if ("api_connection" in params and not (chat_only or ancestors or delegated_by or (preserve and not local_reply) or queued or authorized)
                 and self.web_sessions.get(chat.id) == chat.model):
             params["api_web"] = True
         if chat_only:
             params.pop("api_workspace_tools", None)
-        if ancestors or delegated_by or (preserve and not media and not queued):
+        if ancestors or delegated_by or (preserve and not local_reply and not media and not queued):
             params["delegated_input"] = True
             params["learning_enabled"] = False
         if (
@@ -414,7 +421,7 @@ class Tasks(QObject):
         elif not self.flow.armed(chat) or not preserve or chat != stored or media or ancestors or chat_only:
             raise ValueError("Queue permissions changed.")
         project = (self.flow.mode(chat) == "project" and not (chat_only or ancestors or authorized or text.startswith("/"))
-                   and (not preserve or queued is not None))
+                   and (not preserve or local_reply or queued is not None))
         if project:
             if media:
                 raise ValueError(t("Switch to chat for media.", "Для медиа выберите режим чата."))
@@ -426,7 +433,12 @@ class Tasks(QObject):
         paired = (home and from_paired_device and preserve and not (media or queued or one_turn_access)
                   and stored.full and chat.model.provider in ("codex", "claude")
                   and authorized is not None and authorized())
-        control = home and (not preserve or queued is not None or paired)
+        control = home and (not preserve or local_reply or queued is not None or paired)
+        initial_reply = bool(local_reply or (queued and queued.get("reply"))
+                             or (not preserve and self.store.get("reply_draft." + key, False)))
+        if control and not initial_reply and not preserve and stored.has_messages:
+            from windows.clarifications import current_questions
+            initial_reply = bool(current_questions(self.store, stored, None))
         if paired:
             # Keep the desktop draft and learning policy. This command came
             # directly from the operator, not another agent or automation.
@@ -474,6 +486,7 @@ class Tasks(QObject):
             media=media,
             screen=params.get("windows_screen_tools", False),
             control=bool(control),
+            initial_reply=initial_reply,
             remote_messenger_access=authorized if paired else None,
             restricted=bool(control and not chat.full and not params.get("api_workspace_tools")),
             prompt=text,
@@ -671,7 +684,6 @@ class Tasks(QObject):
         if run.video_stop is not None:
             run.video_stop.set()
         self.show_preview(run, None)
-        run.steering = ""
         self.changed.emit(key)
         if not run.sent:
             # Grants, model discovery and media preparation may finish later.
@@ -682,7 +694,9 @@ class Tasks(QObject):
             def reported(data, error):
                 if self.running.get(key) is not run or run.done:
                     return
-                if error or not isinstance(data, dict) or data.get("cancel_requested") is not True:
+                if not error and isinstance(data, dict) and data.get("cancel_requested") is True:
+                    run.steering = ""
+                else:
                     run.stopping = False
                     reason = error if isinstance(error, dict) else data if isinstance(data, dict) else {}
                     self.warning.emit(key, reason.get("message") or reason.get("notice") or
@@ -694,7 +708,7 @@ class Tasks(QObject):
             except (RuntimeError, ValueError, OSError):
                 reported(None, None)
 
-    def steer(self, key, text, *, preserve=False, paired_authorization=None):
+    def steer(self, key, text, *, preserve=False, paired_authorization=None, local_reply=False):
         run = self.running.get(key)
         if not run or run.stopping or run.done or not run.steering or run.pending:
             raise ValueError(
@@ -726,7 +740,13 @@ class Tasks(QObject):
                     )
                 )
             payload["attachments"] = selected
+        if run.control and not preserve:
+            from windows.clarifications import current_questions
+            local_reply = bool(self.store.get("reply_draft." + key, False)
+                               or current_questions(self.store, chat, run))
         seq = self.store.steer(key, run.turn, text, preserve=preserve, attachments=chat.attachments)
+        if run.control and local_reply:
+            run.clarified = True
         run.update_positions[str(seq)] = send_position(run)
         run.pending = seq
 
@@ -744,10 +764,25 @@ class Tasks(QObject):
                 and data.get("attachments") == payload.get("attachments")
                 and data.get("status") == "accepted"
             )
-            self.store.delivered(seq, ok)
+            try:
+                self.store.delivered(seq, ok)
+            except DATABASE_ERRORS:
+                # The bridge already received this request. A failed local
+                # receipt write must never turn into an automatic resend.
+                try:
+                    self.store.delivered(seq, False)
+                except DATABASE_ERRORS:
+                    self.store.uncertain_updates.add((run.turn, seq))
+                self.flow.update_settled(run, False)
+                self.changed.emit(key)
+                self.warning.emit(key, t("Could not save delivery status. Check the chat before retrying.",
+                                         "Не удалось сохранить статус доставки. Перед повтором проверьте чат."))
+                return
             # A late receipt can finish its own history row, never touch a
             # subsequent turn's draft, grants or attachment selection.
+            self.flow.update_settled(run, ok)
             if self.running.get(key) is not run or run.done or run.stopping:
+                self.changed.emit(key)
                 return
             if not ok:
                 self.warning.emit(
@@ -758,7 +793,9 @@ class Tasks(QObject):
                     ),
                 )
             else:
-                if run.control and (not preserve or (run.chat.full and paired_authorization is not None)):
+                if run.control and local_reply:
+                    run.reply_references.add(text[:512])
+                elif run.control and (not preserve or (run.chat.full and paired_authorization is not None)):
                     run.operator_updates.append((text, paired_authorization))
                 if not preserve and chat.attachments and self.store.chat(key).attachments == chat.attachments:
                     self.store.update(key, attachments=[])
@@ -796,10 +833,13 @@ class Tasks(QObject):
             if run.chat.model.provider == "acp" and text.startswith("ACP: "):
                 from windows.external_agents import explanation
                 text = explanation(text[5:]) + t(" No automatic retry.", " Автоповтора не было.")
-            if run.stopping and not run.sent:
+            if error.get("cancelled") is True and not error.get("unknown"):
+                status = "stopped"
+                run.stopped_before_dispatch = error.get("before_dispatch") is True
+            if (run.stopping and not run.sent) or run.stopped_before_dispatch:
                 status = "stopped"
                 text = (t("Stopped before sending video.", "Остановлено до отправки видео.")
-                        if run.video_stop is not None else t("Stopped before sending.", "Остановлено до отправки."))
+                        if run.video_stop is not None else t("Stopped before sending the main request.", "Остановлено до отправки основного запроса."))
             if error.get("resets_at") and status == "failed" and run.chat.model.provider == "claude":
                 details["resets_at"] = error["resets_at"]
                 details["claude_account"] = error.get("claude_account", "")
@@ -872,10 +912,11 @@ class Tasks(QObject):
         try:
             ok = self.store.finish(chat, turn, status, text, detail=details, unread=not self.visible(chat),
                                    goal=self.flow.goal_progress(run),
-                                   restore=run.chat if run.consumes_draft and (not run.sent or run.video_stop is not None)
+                                   restore_reply=run.initial_reply,
+                                   restore=run.chat if run.consumes_draft and (not run.sent or run.stopped_before_dispatch or run.video_stop is not None)
                                    and self.flow.scope(self.store.chat(chat)) == run.scope else None,
                                    branched=run.branch and (bool(run.flow.get("features")) or status=="complete"))
-        except (sqlite3.Error, OSError, ValueError):
+        except (*DATABASE_ERRORS, OSError, ValueError):
             ok = False
         if not ok:
             self.flow.pause(chat)

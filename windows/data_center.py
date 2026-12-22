@@ -68,6 +68,9 @@ class Review(Sheet):
                         "Другие профили и сохранённые файлы останутся. В общей памяти, копиях и экспортах могут сохраниться старые данные."))
         elif kind == "reset":
             self.note(count)
+            amount = file_size(p.studio_bytes)
+            self.note(t(f"Studio · {amount}. Local copies, results, jobs and settings will be deleted. Export work you want to keep outside PM.",
+                        f"Студия · {amount}. Удалятся локальные копии, результаты, задания и настройки. Сохраните нужные работы вне ПМ."))
             self.note(t("Deletes all local PM sign-ins, keys, chats, drafts, memory, copies of attachments, activity, browser data, recordings inside PM, speech packs and settings. Cannot be undone.",
                         "Удалятся все местные входы ПМ, ключи, чаты, черновики, память, копии вложений, журналы, данные браузера, записи внутри ПМ, речевые пакеты и настройки. Это необратимо."))
             self.note(str(host.store.profile.root))
@@ -175,6 +178,7 @@ class DataCenter(Sheet):
             (t("Task logs", "Журналы задач"), info["logs"]),
             (t("Provider data, session files and keys", "Профили, сеансы и ключи"), info["accounts"]),
             (t("Private backups", "Локальные резервные копии"), info["backups"]),
+            (t("Studio", "Студия"), info["studio"]),
             (t("Core memory", "Базовая память"), info["memory"]),
             (t("Recordings and speech packs", "Записи и речевые пакеты"), info["recordings"] + info["speech"]),
         ):

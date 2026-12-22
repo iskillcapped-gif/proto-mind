@@ -52,7 +52,8 @@ extension NativeChecks {
         if let index = app.conversations.firstIndex(where: { $0.id == fresh }) {
             app.conversations[index].provider = "claude"
             app.conversations[index].messages.append(ChatMessage(role: "user", text: "Сделай задачу"))
-            app.conversations[index].messages.append(ChatMessage(role: "report", text: AppModel.claudeLimitPrefixes[0] + ". После обновления…", isError: true))
+            app.conversations[index].messages.append(ChatMessage(role: "report", text: AppModel.claudeLimitPrefixes[0] + ". После обновления…", isError: true,
+                limitOrigin: ClaudeLimitOrigin(workspace: nil, accountRef: String(repeating: "a", count: 64))))
         }
         let interruption = app.limitInterruption(in: fresh)
         try check(interruption != nil, "A Claude usage-limit error at the end of a chat offers to continue")
@@ -95,7 +96,8 @@ extension NativeChecks {
             if request["method"] == "process":
                 params = request.get("params", {})
                 if "workspace_root" in params:
-                    Path(__file__).with_name("sent.json").write_text(json.dumps(params["workspace_root"]))
+                    Path(__file__).with_name("sent.json").write_text(json.dumps([params["workspace_root"], params.get("expected_claude_account", "")]))
+                    print(json.dumps({"event": "queue_owner", "request_id": request["id"], "conversation_id": params["conversation_id"], "account_ref": "a" * 64}), flush=True)
                 reply = {"id": request["id"], "error": {"message": "Claude: достигнут лимит.", "resets_at": 2000000000}}
             print(json.dumps(reply), flush=True)
         """.utf8).write(to: package.appendingPathComponent("native_bridge.py"))
@@ -118,7 +120,15 @@ extension NativeChecks {
         defer { waiting?.resume(returning: .null); app.shutdown() }
         let id = app.selectedID!, index = app.conversations.firstIndex { $0.id == id }!
         let a = root.appendingPathComponent("mock-project-A").path, b = root.appendingPathComponent("mock-project-B").path
-        let limit = ChatMessage(role: "report", text: AppModel.claudeLimitPrefixes[0], isError: true, limitOrigin: ClaudeLimitOrigin(workspace: a))
+        let owner = String(repeating: "a", count: 64)
+        func metadata(owner: String, fresh: Bool = true) throws -> JSONValue {
+            let raw = claudeCatalogFixture.replacingOccurrences(of: "fixture-account", with: owner)
+                .replacingOccurrences(of: "1900000000", with: String(Int(Date().timeIntervalSince1970) - (fresh ? 0 : 600)))
+                .replacingOccurrences(of: "2000000000", with: String(Int(Date().timeIntervalSince1970) + 3600))
+            return try JSONDecoder().decode(JSONValue.self, from: Data(raw.utf8))
+        }
+        let limit = ChatMessage(role: "report", text: AppModel.claudeLimitPrefixes[0], isError: true,
+                                limitOrigin: ClaudeLimitOrigin(workspace: a, accountRef: owner))
         app.cloudConsent = true; app.conversations[index].provider = "claude"
         app.setConversationWorkspace(a, at: index); app.conversations[index].messages = [limit]
         let sent = package.appendingPathComponent("sent.json")
@@ -136,14 +146,31 @@ extension NativeChecks {
         try await waitFor { !account.refreshing }
         try check(!FileManager.default.fileExists(atPath: sent.path) && app.conversations[index].messages == [limit],
                   "Changing A to B and back during the quota read invalidates the original send")
+        for invalid in [try metadata(owner: owner, fresh: false), .null, try metadata(owner: String(repeating: "b", count: 64))] {
+            app.limitContinuations.schedule(id, at: .now, after: limit.id, app: app)
+            try await waitFor { waiting != nil }
+            waiting?.resume(returning: invalid); waiting = nil
+            try await waitFor { app.limitContinuations.scheduled[id] == nil }
+            try check(app.limitContinuations.needsConfirmation.contains(id) && !FileManager.default.fileExists(atPath: sent.path),
+                      "A stale, failed or different account read cannot resume a Claude task, even with a cached snapshot")
+        }
+        let legacy = ChatMessage(role: "report", text: AppModel.claudeLimitPrefixes[0], isError: true,
+                                 limitOrigin: ClaudeLimitOrigin(workspace: a))
+        app.conversations[index].messages = [legacy]
+        app.limitContinuations.schedule(id, at: .now, after: legacy.id, app: app)
+        try check(account.snapshot != nil && app.limitContinuations.scheduled[id] == nil && !app.isRunning(id),
+                  "A newly signed-in account cannot stand in for the unknown owner of an older limit report")
+        app.conversations[index].messages = [limit]
+        account.clear()
         app.limitContinuations.schedule(id, at: .now, after: limit.id, app: app, attempt: LimitContinuations.attempts)
         try await waitFor { waiting != nil }
         var other = Conversation(); other.workspacePath = b; other.provider = "mock"; other.draft = "unsent in B"
         app.conversations.append(other); app.select(other.id)
-        waiting?.resume(returning: .null); waiting = nil
+        waiting?.resume(returning: try metadata(owner: owner)); waiting = nil
         try await waitFor { FileManager.default.fileExists(atPath: sent.path) && !app.isRunning(id) }
-        try check(try JSONDecoder().decode(String.self, from: Data(contentsOf: sent)) == a
+        try check(try JSONDecoder().decode([String].self, from: Data(contentsOf: sent)) == [a, owner]
+                  && app.conversations[index].messages.last?.limitOrigin?.accountRef == owner
                   && app.selectedID == other.id && app.composer == "unsent in B",
-                  "A newly authorized continuation reaches the bridge in A while the operator is writing in B")
+                  "A renewed task passes the original account proof and preserves it on a second limit, while B keeps its draft")
     }
 }

@@ -15,6 +15,23 @@ PROGRESS_GUIDANCE = (
     "Avoid repetitive tool narration, secrets and private reasoning.\n"
 )
 
+
+def question_guidance(channel) -> str:
+    """Per-request UI hint only when the turn actually has the question tools.
+
+    Keep session instruction hashes stable so existing conversations continue.
+    """
+    catalog = getattr(channel, "catalog", None)
+    if not isinstance(catalog, dict) or not {"pm_ask_user", "pm_question_result"}.issubset(catalog):
+        return ""
+    return (
+        "If you need the user's decision during work, use pm_ask_user instead of listing choices in prose. "
+        "Ask one concise question in their language and offer 2-4 distinct, self-contained replies "
+        "(under 200 characters each), or [] for free text. The user can always write their own reply. "
+        "Continue independent work, then read pm_question_result with that question_id before relying "
+        "on the answer. Pending is not consent. Never treat a proposed option as the user's reply.\n"
+    )
+
 # (present, neutral) in Russian and English. Neutral never implies success.
 _OPERATIONS = {
     "read": ("Читаю файл", "Чтение файла", "Reading a file", "File inspection"),
@@ -39,6 +56,8 @@ _OPERATIONS = {
     "drag": ("Перетаскиваю элемент", "Перетаскивание", "Dragging an item", "Drag action"),
     "image": ("Рассматриваю изображение", "Просмотр изображения", "Inspecting an image", "Image inspection"),
     "pm_overview": ("Проверяю задачи и окна", "Обзор задач и окон", "Checking tasks and windows", "Task overview"),
+    "pm_ask_user": ("Задаю вопрос", "Вопрос по задаче", "Asking a question", "Task question"),
+    "pm_question_result": ("Жду ответа", "Проверка ответа", "Waiting for a reply", "Reply check"),
     "pm_open_messenger": ("Открываю мессенджер", "Открытие мессенджера", "Opening the messenger", "Messenger tab"),
     "pm_messenger_chats": ("Ищу чат", "Поиск чата", "Finding a chat", "Chat lookup"),
     "pm_messenger_read": ("Проверяю переписку", "Проверка переписки", "Checking a conversation", "Chat check"),

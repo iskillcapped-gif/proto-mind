@@ -3,6 +3,18 @@
 Native iOS and iPadOS 17+ companion to **Proto-Mind for macOS or Windows**.
 The paired computer owns the conversations and runs the tasks.
 
+## PM Remote 0.3.5 · Draft recovery and access labels
+
+If PM Remote cannot read its local data, it pauses editing and sending. Unlock
+the device and retry loading. A pending command is checked by ID without
+resending it. Its draft stays available until delivery can be confirmed.
+
+With desktop 0.91.6, the chat and Duck distinguish chat, project edits and
+full access. Windows allows a phone to steer an active project task. A new
+message from the phone in that project mode starts in chat only. A stopped or
+failed Windows task now has a short status in the transcript. Check the PC for
+diagnostics or an unconfirmed outcome.
+
 ## PM Remote 0.3.4 · Duck
 
 Open **Duck** in the top bar for a full-screen local preview. Drag your finger,

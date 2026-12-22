@@ -4,11 +4,24 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import tempfile
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
+from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
+
+try:
+    from sqlcipher3.dbapi2 import Error as CipherError
+except (ImportError, OSError):
+    CipherError = sqlite3.Error
+
+DATABASE_ERRORS = (sqlite3.Error, CipherError)
+
+
+def question_open(row):
+    return not row.get("answer") and not row.get("closed")
 
 
 def timestamp():
@@ -105,6 +118,8 @@ class Store:
 
     def __init__(self, profile: Profile):
         self.profile = profile
+        self.uncertain_updates = set()
+        self._reply_undo = {}
         self._generation = {}
         from windows.history_cipher import open_db
         self.db = open_db(profile.root / "workspace.sqlite3")
@@ -193,6 +208,37 @@ class Store:
                 )
         if key in ("consent", "recall", "skills", "screen_tools", "home.control"):
             self.invalidate("")
+
+    def _remember_reply(self, key, draft):
+        # Qt's undo stack only lives in this process. Remember a bounded set of
+        # content fingerprints, never a second copy of the text on disk.
+        stamp = (key, sha256(draft.strip().encode()).digest())
+        self._reply_undo.pop(stamp, None)
+        self._reply_undo[stamp] = True
+        if len(self._reply_undo) > 64:
+            self._reply_undo.pop(next(iter(self._reply_undo)))
+
+    def take_question(self, key, question, reply=None):
+        """Dismiss or move exactly one unanswered question into the existing draft atomically."""
+        name = "questions." + key
+        with self.db:
+            saved = self.get(name, [])
+            if question not in saved or not question_open(question):
+                return False
+            if reply is not None:
+                chat = self.chat(key)
+                if chat.archived:
+                    return False
+                message = question["text"] + "\n" + reply
+                draft = (chat.draft + "\n\n" if chat.draft.strip() else "") + message
+                self.db.execute("UPDATE chats SET draft=? WHERE id=?", (draft, key))
+                self.db.execute("INSERT OR REPLACE INTO prefs VALUES(?,?)", ("reply_draft." + key, "true"))
+            # Keep the turn and prompt identity so its final text stays inert.
+            saved[saved.index(question)]["closed"] = True
+            self.db.execute("UPDATE prefs SET value=? WHERE key=?", (encode(saved), name))
+        if reply is not None:
+            self._remember_reply(key, draft)
+        return True
 
     def _unshare(self, keys):
         # Require explicit sharing again after a permission change, even if
@@ -370,12 +416,18 @@ class Store:
             fields["full"] = False
         if "attachments" in fields:
             fields["attachments"] = encode(fields["attachments"])
+        if "draft" in fields and not fields["draft"].strip() and self.get("reply_draft." + key):
+            self._remember_reply(key, self.chat(key).draft)
         with self.db:
             sets = ", ".join(f"{name}=?" for name in fields)
             if self.db.execute(f"UPDATE chats SET {sets} WHERE id=?", (*fields.values(), key)).rowcount != 1:
                 raise KeyError("Unknown conversation")
             if "model" in fields:
                 self.db.execute("DELETE FROM prefs WHERE key=?", ("detached." + key,))
+            if "draft" in fields and not fields["draft"].strip():
+                self.db.execute("DELETE FROM prefs WHERE key=?", ("reply_draft." + key,))
+            elif "draft" in fields and self._reply_undo and (key, sha256(fields["draft"].strip().encode()).digest()) in self._reply_undo:
+                self.db.execute("INSERT OR REPLACE INTO prefs VALUES(?,?)", ("reply_draft." + key, "true"))
             if fields.keys() & {"model", "full", "archived"}:
                 self._unshare({key})
         if fields.keys() & {"model", "full", "archived"}:
@@ -390,7 +442,7 @@ class Store:
                               FROM messages WHERE chat=?""",
                 (chat,),
             ).fetchone()
-        )
+        ) + (len(self.uncertain_updates),)
 
     def messages(self, chat, limit=-1, *, near=None):
         ceiling = 9223372036854775807
@@ -410,7 +462,11 @@ class Store:
             WHERE m.chat=? AND m.seq<=? ORDER BY m.seq DESC LIMIT ?""",
             (chat, ceiling, limit),
         )
-        return [dict(r) for r in rows][::-1]
+        result = [dict(r) for r in rows][::-1]
+        for row in result:
+            if row["pending"] and (row["turn"], row["seq"]) in self.uncertain_updates:
+                row["pending"] = -1
+        return result
 
     def history(self, chat, limit=-1):
         rows = self.db.execute(
@@ -474,6 +530,8 @@ class Store:
                     chat.id,
                 ),
             )
+            if not preserve:
+                self.db.execute("DELETE FROM prefs WHERE key=?", ("reply_draft." + chat.id,))
         return turn
 
     def steer(self, chat, turn, text, *, preserve=False, attachments=None):
@@ -490,7 +548,10 @@ class Store:
                     from windows.shelf import record
 
                     record(self.db, receipt.lastrowid, attachments)
-                self.db.execute("UPDATE chats SET draft='' WHERE id=? AND draft=?", (chat, text))
+                current = self.db.execute("SELECT draft FROM chats WHERE id=?", (chat,)).fetchone()[0]
+                if current.strip() == text.strip():
+                    self.db.execute("UPDATE chats SET draft='' WHERE id=?", (chat,))
+                    self.db.execute("DELETE FROM prefs WHERE key=?", ("reply_draft." + chat,))
             return receipt.lastrowid
 
     def delivered(self, seq, confirmed):
@@ -499,7 +560,8 @@ class Store:
                 "UPDATE messages SET pending=? WHERE seq=? AND pending=1", (0 if confirmed else -1, seq)
             )
 
-    def finish(self, chat, turn, status, text="", detail=None, unread=False, *, goal=None, branched=False, restore=None):
+    def finish(self, chat, turn, status, text="", detail=None, unread=False, *, goal=None, branched=False, restore=None,
+               restore_reply=False):
         if status not in {"complete", "stopped", "failed", "unknown"}:
             raise ValueError("Invalid task state.")
         now = timestamp()
@@ -522,9 +584,15 @@ class Store:
                 self.db.execute("DELETE FROM prefs WHERE key=?", ("branch." + chat,))
             if restore is not None and status != "complete" and restore.id == chat:
                 # A preparation failure must never overwrite a newer draft.
-                self.db.execute("UPDATE chats SET draft=?,attachments=? WHERE id=? AND draft='' AND attachments='[]'",
-                                (restore.draft, encode(restore.attachments), chat))
+                restored = self.db.execute("UPDATE chats SET draft=?,attachments=? WHERE id=? AND draft='' AND attachments='[]'",
+                                           (restore.draft, encode(restore.attachments), chat))
+                if restored.rowcount and restore_reply and restore.draft:
+                    self.db.execute("INSERT OR REPLACE INTO prefs VALUES(?,?)", ("reply_draft." + chat, "true"))
+            failed = [seq for owner, seq in self.uncertain_updates if owner == turn]
+            self.db.executemany("UPDATE messages SET pending=-1 WHERE turn=? AND seq=? AND pending=1",
+                                [(turn, seq) for seq in failed])
             self.db.execute("UPDATE chats SET updated=?,unread=? WHERE id=?", (now, unread, chat))
+        self.uncertain_updates.difference_update((turn, seq) for seq in failed)
         return True
 
     def recover_answer(self, chat, ref, result):

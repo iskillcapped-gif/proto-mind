@@ -476,6 +476,10 @@ class MemoryKeeper:
         if len(target) < 3 or target in {"the", "this", "that", "old", "previous", "старой", "старого", "него", "этого", "цього"}:
             return False
         old_text = normalize_text(existing.content)
+        if old_text == normalize_text(new_record.content):
+            # The persistent copy names the same predecessor in its own text.
+            # Repeating this choice must not supersede that copy.
+            return False
         specific_overlap = {tag for tag in existing.tags if topic_weight(tag) >= 0.6} & set(new_record.tags)
         return bool(specific_overlap and re.search(r"(?<!\w)" + re.escape(target) + r"(?!\w)", old_text))
 
@@ -494,6 +498,10 @@ class MemoryKeeper:
     def _find_similar(records: list[MemoryRecord], content: str, scope: str | None = None) -> MemoryRecord | None:
         normalized = MemoryKeeper._normalize_content(content)
         for record in records:
+            # Returning to a previous decision creates a new version. Reusing
+            # the archived ID would leave both choices inactive or form a cycle.
+            if record.type == "decision" and not record.active:
+                continue
             if record.context_scope == scope and MemoryKeeper._normalize_content(record.content) == normalized:
                 return record
         return None

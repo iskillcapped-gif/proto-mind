@@ -68,10 +68,16 @@ struct NativeChecks {
         if let fixture = LaunchConfiguration.argument("--fixture"), let python = LaunchConfiguration.argument("--python") {
             try await portableBridge(fixture: URL(fileURLWithPath: fixture), python: URL(fileURLWithPath: python), root: portableRoot)
         }
+        if CommandLine.arguments.contains("--clarifications-only"),
+           let fixture = LaunchConfiguration.argument("--fixture"), let python = LaunchConfiguration.argument("--python") {
+            try await clarificationChecks(fixture: URL(fileURLWithPath: fixture), python: URL(fileURLWithPath: python), root: root)
+            return
+        }
         if CommandLine.arguments.contains("--claude-only"),
            let fixture = LaunchConfiguration.argument("--fixture"), let python = LaunchConfiguration.argument("--python") {
             try await claudeProvider(fixture: URL(fileURLWithPath: fixture), python: URL(fileURLWithPath: python), root: root)
             try await claudeAccountControls(fixture: URL(fileURLWithPath: fixture), python: URL(fileURLWithPath: python), root: root)
+            try await limitRenewalFromBridge(python: URL(fileURLWithPath: python), root: root)
             print("Native Claude checks: \(passed) OK")
             return
         }
@@ -93,7 +99,7 @@ struct NativeChecks {
             return
         }
         if CommandLine.arguments.contains("--history-only") {
-            try chatStorage(root: root); try historyProtection(root: root); try await localData(root: root)
+            try await chatStorage(root: root); try historyProtection(root: root); try await localData(root: root)
             print("Native history checks: \(passed) OK")
             return
         }
@@ -349,7 +355,7 @@ struct NativeChecks {
         try personaActivationContracts(root: root)
         try instructionReceiptContracts()
         try turnLineageContracts(root: root)
-        try chatStorage(root: root); try historyProtection(root: root); try await localData(root: root)
+        try await chatStorage(root: root); try historyProtection(root: root); try await localData(root: root)
         try await conversationHistoryContracts(root: root)
         if let fixture = LaunchConfiguration.argument("--fixture"), let python = LaunchConfiguration.argument("--python") {
             try await localDataLifecycle(root: root, fixture: URL(fileURLWithPath: fixture), python: URL(fileURLWithPath: python))

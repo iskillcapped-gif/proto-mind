@@ -23,12 +23,38 @@ final class MessengerToolTurn {
     // Only updates submitted directly by the operator during this execution.
     // Workspace messages, notes and the contents of web pages are not grants.
     var operatorUpdates: [UUID: () -> Bool] = [:]
+    // A reply is evidence for proposing a send, never permission to click Send.
+    var initialReply = false
+    var askedForInput = false
+    var replyUpdates = Set<UUID>()
+    var answeredQuestions = Set<UUID>()
+    var requiresReview: Bool { initialReply || askedForInput || !replyUpdates.isEmpty || !answeredQuestions.isEmpty }
 
     func permission(for quote: String, source: ChatMessage) -> (() -> Bool)? {
+        guard !quote.isEmpty, !requiresReview else { return nil }
         if source.text.contains(quote) { return { true } }
         for update in (source.taskUpdates ?? []).reversed()
         where update.state == .accepted && update.text.contains(quote) {
             if let check = operatorUpdates[update.id], check() { return check }
+        }
+        return nil
+    }
+
+    func reviewReference(_ quote: String, source: ChatMessage, questions: [WorkspaceAgentQuestion],
+                         request: String) -> (() -> Bool)? {
+        guard requiresReview, !quote.isEmpty else { return nil }
+        // Do not turn a substring of a refusal into an affirmative answer.
+        func matches(_ input: String) -> Bool {
+            String(input.trimmingCharacters(in: .whitespacesAndNewlines).prefix(512)) == quote
+        }
+        if initialReply ? matches(source.text) : source.text.contains(quote) { return { true } }
+        if questions.contains(where: { question in
+            question.requestID == request && answeredQuestions.contains(question.id) &&
+                question.answer.map(matches) == true
+        }) { return { true } }
+        for update in (source.taskUpdates ?? []).reversed() where update.state == .accepted {
+            if replyUpdates.contains(update.id), matches(update.text) { return { true } }
+            if update.text.contains(quote), let check = operatorUpdates[update.id], check() { return check }
         }
         return nil
     }
@@ -120,13 +146,39 @@ extension AppModel {
                   !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.utf16.count <= 4096,
                   !quote.isEmpty, quote.count <= 512,
                   let origin = source.messages.last(where: { $0.role == "user" && (state.sourceMessageID == nil || $0.id == state.sourceMessageID) }),
-                  let permission = turn.permission(for: quote, source: origin) else {
+                  let permission = turn.permission(for: quote, source: origin)
+                    ?? turn.reviewReference(quote, source: origin, questions: state.workspaceQuestions, request: request) else {
                 throw NativeError.message("Not sent. Quote the user's current request or an accepted correction in this turn and verify the recipient.")
             }
             sendAccess = permission
             let key = ChatHistoryFormat.hash(try JSONEncoder().encode([visit.service.rawValue,who,text]))
             guard !turn.uncertain, turn.attempted.insert(key).inserted else {
                 throw NativeError.message("A send was already attempted. Do not repeat it. Ask the user to check delivery.")
+            }
+            if turn.requiresReview {
+                let browser = try turn.browser(for: visit, in: self)
+                let expires = deadline ?? ContinuousClock.now.advanced(by: .seconds(80))
+                let snapshot = state.workspaceQuestions
+                let offer = HomeAssignment(destination: who, route: visit.service.title, text: text,
+                    access: L10n.pick("Отправить сообщение?", "Send this message?"),
+                    deadline: expires, messenger: true)
+                // The exact handle, dialog ticket, recipient and text are captured
+                // by this one invocation. There is no reusable approval token.
+                state.pendingHomeAssignments.insert(offer, at: 0)
+                defer { state.pendingHomeAssignments.removeAll { $0 === offer } }
+                while offer.accepted == nil, .now < expires {
+                    try await Task.sleep(for: .milliseconds(120))
+                    let current = try validate()
+                    guard state.pendingHomeAssignments.contains(where: { $0 === offer }),
+                          state.workspaceQuestions == snapshot,
+                          current.messages.last(where: { $0.role == "user" }) == origin,
+                          try turn.browser(for: visit, in: self) === browser else {
+                        throw NativeError.message("The conversation changed during confirmation. Not sent.")
+                    }
+                }
+                guard offer.accepted == true, .now < expires else {
+                    throw NativeError.message("Message declined or confirmation expired. Not sent. Do not retry.")
+                }
             }
             params["action"] = "send"; params["recipient"] = who
             params["dialog_id"] = ticket; params["text"] = text

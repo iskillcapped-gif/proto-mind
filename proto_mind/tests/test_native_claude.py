@@ -43,6 +43,24 @@ class ClaudeTests(unittest.TestCase):
         self.addCleanup(transport.cancel)
         return transport
 
+    def test_continuation_checks_original_account_again_at_final_dispatch(self):
+        from proto_mind.native_claude_metadata import account_ref
+        start = {"connected": True, "email": "fixture@example.invalid", "subscriptionType": "pro"}
+        backend = NativeBackend(self.root / "code", self.state, subscription_factory=FakeSubscription)
+        self.addCleanup(backend.close)
+        params = dict(text="Continue", conversation_id=str(uuid4()), provider="claude", cloud_consent=True,
+                      expected_claude_account=account_ref(start), queue_owner=True)
+        events = []
+        with patch("proto_mind.native_bridge.claude_status", return_value=start), \
+             patch("proto_mind.native_claude.status", return_value=dict(start, subscriptionType="team")), \
+             patch.object(ClaudeTransport, "_answer") as dispatch:
+            with self.assertRaisesRegex(ValueError, "Claude account changed before dispatch"):
+                backend.process(params, events.append, "renew")
+            self.assertTrue(any(e.get("account_ref") == account_ref(start) for e in events))
+            with self.assertRaisesRegex(ValueError, "Scheduled continuation cancelled"):
+                backend.process(dict(params, expected_claude_account="a" * 64), events.append, "renew2")
+            dispatch.assert_not_called()
+
     def test_environment_and_authentication_are_scoped_without_api_override(self):
         with patch.dict(os.environ, {'ANTHROPIC_API_KEY':'secret', 'CLAUDE_CODE_OAUTH_TOKEN':'secret',
                                    'ANTHROPIC_BASE_URL':'https://bad.invalid', 'CLAUDE_CONFIG_DIR':'/wrong',

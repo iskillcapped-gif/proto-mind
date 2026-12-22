@@ -68,6 +68,63 @@ class FlowTests(unittest.TestCase):
         self.addCleanup(dispose, self.tasks)
         self.flow = self.tasks.flow
 
+    def test_queue_waits_for_steering_and_live_controls_in_either_order(self):
+        from windows.tests.test_tasks import steer_receipt
+
+        self.tasks.factory = Inert
+        self.store.set("consent", True)
+        for case in ("accepted", "steer_first", "control_first", "unknown", "paused", "edited", "access"):
+            with self.subTest(case=case):
+                key = self.store.create(model=Model("mock"))
+                self.tasks.start(key, "Initial")
+                run = self.tasks.running[key]
+                run.steering = "ready"
+                pipe = run.pipe
+                self.flow.enqueue(key, "Next")
+                self.tasks.steer(key, "Correction")
+                _, payload, correction = pipe.requests[-1]
+                receipt = steer_receipt(payload)
+                if case in ("steer_first", "control_first"):
+                    run.flow["features"] = ["terminals"]
+                    self.flow.live(run, "terminals", lambda *_: None)
+                    control = pipe.requests[-1][-1]
+                pipe.pending.pop(run.turn)({"conversation_id": key, "text": "First answer"}, None)
+                self.store.update(key, draft="New unsent text")
+                self.app.processEvents()
+                self.assertNotIn(key, self.tasks.running)
+                self.assertIn(key, self.flow.leases)
+                if case == "paused":
+                    self.flow.pause(key)
+                elif case == "edited":
+                    self.flow.edit(key, self.flow.queue(key)[0], text="Different")
+                elif case == "access":
+                    self.store.invalidate(key)
+                elif case == "unknown":
+                    receipt["status"] = "unknown"
+                elif case == "control_first":
+                    pipe.pending.pop(control)({}, None)
+                    self.app.processEvents()
+                    self.assertNotIn(key, self.tasks.running)
+                done = pipe.pending.pop(correction)
+                done(receipt, None)
+                done(receipt, None)
+                self.app.processEvents()
+                if case == "steer_first":
+                    self.assertNotIn(key, self.tasks.running)
+                    pipe.pending.pop(control)({}, None)
+                    self.app.processEvents()
+                if case in ("accepted", "steer_first", "control_first"):
+                    self.assertEqual(self.tasks.running[key].prompt, "Next")
+                    self.assertEqual(len([m for m, _, _ in pipe.requests if m == "process"]), 2)
+                    self.assertFalse(self.flow.queue(key))
+                    self.tasks.stop(key)
+                    self.tasks._finish(self.tasks.running[key], None, {"message": "Done"})
+                else:
+                    self.assertNotIn(key, self.tasks.running)
+                    self.assertNotIn(key, self.flow.leases)
+                    self.assertEqual(len(self.flow.queue(key)), 1)
+                self.assertEqual(self.store.chat(key).draft, "New unsent text")
+
     def test_queue_edits_reorder_delete_and_keep_later_draft(self):
         key = self.key
         self.tasks.start(key, "First")
@@ -245,6 +302,36 @@ class FlowTests(unittest.TestCase):
         event = {"event": "workspace_tool", "project": {"dev": 2**64 - 2, "ino": 2**89 + 47}}
         bridge.progress.emit(event)
         self.assertEqual(received, [event])
+
+    def test_excerpt_confirmation_merges_the_latest_attachments_and_rechecks_scope_and_limits(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from windows.files import attach_result, MAX_CONTEXT_FILE_CHARS, MAX_CONTEXT_FILES
+
+        host = SimpleNamespace(store=self.store, closing=False, chat_changed=lambda *_: None)
+        key = self.key
+        data = dict(path="large.txt", sha256="a" * 64, characters=MAX_CONTEXT_FILE_CHARS + 1)
+        path = self.folder / data["path"]
+
+        def image_arrives(*_):
+            attach_result(host, key, Path("image.png"), {"image": dict(path="image.png", size_bytes=120)}, None)
+            self.store.update(key, draft="Keep this draft")
+            return True
+
+        with patch("windows.files.ask", image_arrives):
+            self.assertTrue(attach_result(host, key, path, data, None))
+            self.assertTrue(attach_result(host, key, path, data, None))
+        self.assertEqual([item["name"] for item in self.store.chat(key).attachments], ["image.png", "large.txt"])
+        self.assertEqual(self.store.chat(key).draft, "Keep this draft")
+        many = [dict(name=str(i), kind="files", spec=dict(path=str(i))) for i in range(MAX_CONTEXT_FILES)]
+        for change in ({"attachments": many}, {"archived": True}):
+            def changed(*_):
+                self.store.update(key, **change)
+                return True
+
+            with patch("windows.files.ask", changed), self.assertRaises(ValueError):
+                attach_result(host, key, path, data, None)
+            self.assertEqual(self.store.chat(key).attachments, many)
 
     def test_file_page_nested_fuzzy_atomic_replace_and_stale_attachment(self):
         from types import SimpleNamespace

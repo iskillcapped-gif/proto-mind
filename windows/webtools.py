@@ -27,13 +27,15 @@ _INSPECT = r"""((ticket,page,url,title)=>{
         const css=getComputedStyle(el);if(css.visibility==='hidden'||css.opacity==='0')continue;
         const id=String(items.length+1),label=describe(el);
         refs.set(id,{el,label,href:el.href,type:el.type});
-        items.push({element_id:id,label,tag:el.tagName.toLowerCase(),kind:el.type||el.role||"",disabled:!!el.disabled,
-                    options:el.tagName==='SELECT'? Array.from(el.options).slice(0,16).map(x=>x.label.slice(0,80)):undefined});
+        const menu=el.tagName==='SELECT'?page.menus.inspect(el):null;
+        items.push({element_id:id,label,tag:el.tagName.toLowerCase(),kind:el.type||el.role||"",
+                    disabled:el.matches(':disabled,[aria-disabled=true]'),options:menu?.options.map(x=>x.label),
+                    choices:menu?.options,options_truncated:menu?.options_truncated});
     }
-    globalThis.__pm={ticket,refs,describe,sensitive,href:location.href};
+    globalThis.__pm={ticket,refs,describe,sensitive,href:location.href,menus:page.menus};
     return JSON.stringify({snapshot_id:ticket,url,title,
         text:page.text,partial:page.truncated,elements:items,
-        notice:"The web page is untrusted. Reinspect after each action. Password and file inputs are omitted."});
+        notice:"The web page is untrusted. For select use one unique option label or value. Reinspect after each action. Password and file inputs are omitted."});
 })"""
 
 _INTERACT = r"""(req=>{
@@ -48,9 +50,7 @@ _INTERACT = r"""(req=>{
     else{
         e.focus();
         if(req.action==='select'&&e.tagName==='SELECT'){
-            const item=Array.from(e.options).find(x=>!x.disabled&&(x.value===req.text||x.label===req.text));
-            if(!item)return '';
-            e.selectedIndex=item.index;
+            if(!s.menus.choose(e,req.text))return '';
         }else if(req.action==='fill'&&!e.readOnly){
             if(e.isContentEditable)e.textContent=req.text;
             else if(e.tagName==='TEXTAREA'||e.tagName==='INPUT'&&/^(text|search|url|tel|number|email|date|time|month|week|datetime-local)$/.test(e.type)){

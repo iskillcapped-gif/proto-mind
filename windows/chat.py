@@ -33,6 +33,7 @@ from proto_mind.native_bridge import describe_input
 from windows import video_files, video_view
 from windows.inline_document import InlineDocument, answer_parts, live_text
 from windows.chat_activity import activity_text, live_items, live_log, segments, stream_tail
+from windows.clarifications import QuestionArea
 from windows import appearance
 from windows.design import (
     GOLD,
@@ -307,6 +308,8 @@ class ChatView(QFrame):
         self.start.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
         inner.addWidget(self.start, 1)
         self.page, self.thread = panel(margin=(1, 18, 6, 10), gap=16)
+        self.questions = QuestionArea(self)
+        self.questions.setParent(self.page)
         self.view = scroll(self.page)
         self.view.viewport().installEventFilter(self)
         self.view.verticalScrollBar().rangeChanged.connect(self.grew)
@@ -316,7 +319,7 @@ class ChatView(QFrame):
 
         self.preview = ActionPreview(self)
         self.attention = button(
-            "info", "", lambda: self.host.review_attention(self.key, self), label=" ", style="tag", color=MINT
+            "info", "", self.open_attention, label=" ", style="tag", color=MINT
         )
         self.attention.hide()
         inner.addWidget(self.attention)
@@ -500,6 +503,13 @@ class ChatView(QFrame):
         else:
             self.updateTimer.stop()
 
+    def open_attention(self):
+        if self.questions.prompts and self.questions.prompts[0].kind == "tool":
+            self.bottom()
+            self.questions.stack.itemAt(0).widget().entry.setFocus()
+            return
+        self.host.review_attention(self.key, self)
+
     def update_attention(self):
         from windows.agent import pending_note
 
@@ -548,6 +558,10 @@ class ChatView(QFrame):
             card.setParent(self.page)
         if self.example is not None:
             self.thread.removeWidget(self.example)
+        if self.questions.parentWidget() is not self.page:
+            self.questions.setParent(self.page)
+            self.questions.hide()
+        self.thread.removeWidget(self.questions)
         clear(self.thread)
         self.live_text = None
         if len(rows) > self.shown_count:
@@ -556,6 +570,7 @@ class ChatView(QFrame):
                 button("up", title, self.more, label=title, style="compact"), 0, Qt.AlignCenter
             )
         visible = rows[-self.shown_count :]
+        question = self.questions.sync(chat, run, visible)
         progress = segments(visible, run)
         tail = stream_tail(run)
         placed = False
@@ -598,6 +613,9 @@ class ChatView(QFrame):
             )
             l.addLayout(headline)
             self.thread.addWidget(holder)
+        if question != "finished":
+            self.thread.addWidget(self.questions)
+        self.questions.setVisible(bool(question))
         if self.example is not None:
             self.thread.addWidget(self.example)
         self.thread.addStretch(1)
@@ -625,11 +643,13 @@ class ChatView(QFrame):
                 self.live_text.present(run.text)
                 return
             latest = live_log(run)
-            mode = t("Stopping", "Останавливаю") if run.stopping else run.video_status or activity_text(latest, live_items(run))
+            question = self.questions.sync(run.chat, run)
+            mode = (t("Question", "Уточнение") if question == "commentary" else
+                    t("Stopping", "Останавливаю") if run.stopping else run.video_status or activity_text(latest, live_items(run)))
             elapsed = int(time.monotonic() - run.start)
             self.status.setText(f"{mode}   ·   {elapsed // 60}:{elapsed % 60:02}")
-            self.live_text.setVisible(bool(run.text))
-            if run.text:
+            self.live_text.setVisible(bool(run.text) and question != "stream")
+            if run.text and question != "stream":
                 self.live_text.present(live_text(run.text, t("Preparing interactive preview", "Готовлю интерактив")))
 
     def show_log(self, run):
@@ -703,6 +723,10 @@ class ChatView(QFrame):
             ), 0, Qt.AlignLeft)
             value = script
         parts = answer_parts(value) if ready and not finding else [value]
+        if (ready and not finding and self.questions.prompts and self.questions.prompts[0].kind == "finished"
+                and self.questions.prompts[0].source == str(row["seq"])):
+            l.addWidget(self.questions)
+            parts = []
         for index, part in enumerate(parts):
             if isinstance(part, InlineDocument):
                 key = (chat.id, row["seq"], index, part)

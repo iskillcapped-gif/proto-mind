@@ -15,6 +15,7 @@ from shiboken6 import isValid
 
 from windows.bridge import ROOT
 from windows.browser import SITES
+from windows.language import t
 
 SERVICES = {"telegram": "Telegram", "whatsapp": "WhatsApp"}
 
@@ -124,6 +125,7 @@ def messenger_action(call, name, args):
         "action": action,
     }
     sending = action == "send"
+    review = False
     send_access = None
     if action == "chats":
         params["query"] = args["query"]
@@ -139,7 +141,11 @@ def messenger_action(call, name, args):
             args["recipient"],
             args["text"],
         )
-        quoted = quote in run.prompt
+        review = run.initial_reply or run.clarified or bool(run.reply_references)
+        quoted = (run.prompt.strip()[:512] == quote if run.initial_reply else quote in run.prompt)
+        # A full reply can identify a proposal. A partial quote of a card
+        # answer (e.g. omitting "don't") can never authorize the operation.
+        quoted = quoted or quote in run.reply_references
         if not quoted:
             for update, allowed in reversed(run.operator_updates):
                 if quote in update and (allowed is None or allowed()):
@@ -161,7 +167,6 @@ def messenger_action(call, name, args):
             raise ValueError(
                 "A send was already attempted. Do not repeat it. Ask the user to check delivery."
             )
-        turn.attempted.add(signature)
         params.update(recipient=who, text=text, dialog_id=args["dialog_id"])
     else:
         raise ValueError("Unknown messenger action.")
@@ -263,5 +268,29 @@ def messenger_action(call, name, args):
         except (RuntimeError, ValueError):
             fail("Could not operate the messenger.")
 
+    if sending:
+        if not valid() or not trusted(page.engine.url(), service):
+            return fail("The intended messenger tab is no longer active.")
+        turn.attempted.add(signature)
+        if review:
+            # One invocation owns this confirmation, its exact tab, ticket and
+            # immutable message. Reject edits, expiry and duplicate clicks.
+            snapshot = (tuple(run.update_positions), frozenset(run.reply_references))
+            accepted = False
+
+            def approve():
+                nonlocal accepted, deadline
+                if accepted or call.finished:
+                    return
+                accepted = True
+                if (not valid() or not trusted(page.engine.url(), service) or run.pending
+                        or snapshot != (tuple(run.update_positions), frozenset(run.reply_references))):
+                    return fail("The conversation changed during confirmation. Not sent.")
+                deadline = time.monotonic() + 10
+                step()
+
+            call.confirm(SERVICES[service] + " · " + t("Send message?", "Отправить сообщение?"),
+                         text, approve, send_to=who)
+            return None
     step()
     return None

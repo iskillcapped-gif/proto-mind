@@ -33,15 +33,35 @@ extension NativeChecks {
 
     @MainActor
     static func privateBackupIntegration(fixture: URL, python: URL, root: URL) async throws {
+        for protect in [false, true] {
+            let folder = root.appendingPathComponent(protect ? "protected-backup" : "plain-backup")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try await privateBackupRoundTrip(fixture: fixture, python: python, root: folder, protect: protect)
+        }
+    }
+
+    @MainActor
+    private static func privateBackupRoundTrip(fixture: URL, python: URL, root: URL, protect: Bool) async throws {
         // Separate core and Native state: no other check's storage or provider is reused.
         let project = root.appendingPathComponent("private-backup-project")
         try FileManager.default.copyItem(at: fixture, to: project)
         let state = root.appendingPathComponent("private-backup-state")
         let configuration = LaunchConfiguration(projectRoot: project, python: python, stateDirectory: state)
-        let app = AppModel(configuration: configuration)
+        let key = HistoryKeySource(load: { _ in Data(repeating: 41, count: 32) }, remove: {})
+        let app = AppModel(configuration: configuration, historyStore: ChatStore(directory: state, historyKey: key))
         defer { app.shutdown() }
         app.setComposer("Draft included in the complete backup")
         try app.saveHistory()
+        if protect {
+            try app.store.setProtection(true)
+            let media = state.appendingPathComponent("studio-v1/example")
+            try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
+            try Data("local".utf8).write(to: media.appendingPathComponent("clip.mp4"))
+            try Data("private".utf8).write(to: state.appendingPathComponent("automations.bin"))
+            try Data("{}".utf8).write(to: state.appendingPathComponent("studio-defaults.json"))
+            let review = try await LocalImpact.preview(.reset, app: app)
+            try check(review.studioBytes == 7, "Reset preview includes Studio copies and preferences, separate from private schedules")
+        }
         let original = app.currentHistoryArchive
         let marker = project.appendingPathComponent("proto_mind/data/backup_fixture.json")
         try FileManager.default.createDirectory(at: marker.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -62,12 +82,13 @@ extension NativeChecks {
                   "Native complete restore reaches its explicit restart state")
         try check(try String(data: Data(contentsOf: marker), encoding: .utf8)?.contains("before") == true,
                   "Complete restore brings back the separate core store")
-        let restored = AppModel(configuration: configuration)
+        let restored = AppModel(configuration: configuration, historyStore: ChatStore(directory: state, historyKey: key))
         defer { restored.shutdown() }
+        try check(restored.store.protection.active == protect, "Full backup restore retains the original history protection mode")
         try check(restored.currentHistoryArchive.conversations == original.conversations && !restored.cloudConsent,
                   "Fresh Native instance reads the original dialogs and draft with cloud access disabled")
         let window = URL(fileURLWithPath: app.privateBackup.result["window_path"].text)
-        try check(try ChatStore(directory: window).load().conversations.contains { $0.draft == "Later draft preserved before restore" },
+        try check(try ChatStore(directory: window, historyKey: key).load().conversations.contains { $0.draft == "Later draft preserved before restore" },
                   "The in-window draft remains independently recoverable after replacing live history")
         let restoredBytes = try fileBytes(state)
         try check(app.saveBeforeExit() && (try fileBytes(state)) == restoredBytes,

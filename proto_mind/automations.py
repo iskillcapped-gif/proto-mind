@@ -105,7 +105,8 @@ def _probe(backend, job, params, now):
         validate_source(spec, reader)
         if spec["provider"] in models.CLOUD and params.get("consent") is not True:
             raise Invalid("consent")
-        sample = read_source(spec, reader, job["seen"], params.get("password", ""))
+        sample = read_source(spec, reader, job["seen"], params.get("password", ""),
+                             deferred=job.get("deferred", ()))
     except imaplib.IMAP4.error:
         return jobs.failed(job, now(), "mail_access")
     except Invalid as exc:

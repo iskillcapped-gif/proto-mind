@@ -127,6 +127,7 @@ struct LocalDataSettings: View {
             (L10n.pick("Диалоги", "Chats"), c.history, PanelDesign.tint),
             (L10n.pick("Профили", "Profiles"), c.accounts.values.reduce(0, +), Color.blue),
             (L10n.pick("Память", "Memory"), c.memory, Color.purple),
+            (L10n.pick("Студия", "Studio"), c.studio, Color.indigo),
             (L10n.pick("Копии и журналы", "Copies and logs"), c.logs + c.checkpoints + c.copies + c.attachments, Color.orange)
         ]
         return VStack(alignment: .leading, spacing: 10) {

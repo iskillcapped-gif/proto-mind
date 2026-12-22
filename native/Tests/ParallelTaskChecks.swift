@@ -117,6 +117,36 @@ extension NativeChecks {
                   && app.messages.isEmpty && app.conversations.first(where: { $0.id == a })?.messages.last?.role == "report"
                   && app.conversations.first(where: { $0.id == a })?.messages.last?.isError == false,
                   "A pending core action uses its original session after navigation, without opening the selected idle bridge")
+
+        for outcome in ["accepted", "unknown", "paused", "edited"] {
+            let delayed = state.appendingPathComponent("steering-delayed-reply")
+            try? FileManager.default.removeItem(at: delayed)
+            try JSONSerialization.data(withJSONObject: ["reply_delay": 1.2, "outcome": outcome, "queue_owner": true])
+                .write(to: state.appendingPathComponent("steering-control.json"), options: .atomic)
+            app.newConversation()
+            let id = app.selectedID!
+            app.setProvider("codex"); app.setAutoSkillsEnabled(false)
+            let execution = app.execution(for: id)
+            let start = Task { await app.submit("First \(outcome)") }
+            try await awaitCondition { execution.updateTarget != nil && execution.flow.accountProof != nil }
+            app.setComposer("Run once")
+            app.queueNext(id)
+            let steer = Task { await app.submit("Correction") }
+            try await awaitCondition { FileManager.default.fileExists(atPath: delayed.path) }
+            app.setComposer("New draft")
+            try Data().write(to: state.appendingPathComponent("finish-steering-" + id.uuidString.lowercased()))
+            await start.value
+            try check(!execution.running && execution.sendingUpdate && execution.flow.awaitingDelivery != nil &&
+                      app.selected?.nextTasks.count == 1, "The next task waits for the late correction receipt")
+            if outcome == "paused" { app.pauseNextTasks(id) }
+            if outcome == "edited" { _ = app.updateQueue(id) { $0[0].text = "Different task" } }
+            await steer.value
+            try await awaitCondition { !execution.running && execution.flow.lease == nil }
+            let advance = outcome == "accepted"
+            try check(app.messages.filter { $0.text == "Run once" }.count == (advance ? 1 : 0)
+                      && app.selected?.nextTasks.count == (advance ? 0 : 1) && app.composer == "New draft",
+                      "Late receipt \(outcome) respects queue ownership, one launch and the newer draft")
+        }
     }
 
     @MainActor

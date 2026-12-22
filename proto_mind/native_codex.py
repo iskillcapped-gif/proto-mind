@@ -19,7 +19,7 @@ from typing import Callable
 from urllib.parse import urlparse
 
 from proto_mind.models import MemoryRecord, ObserverState
-from proto_mind.native_activity import PROGRESS_GUIDANCE
+from proto_mind.native_activity import PROGRESS_GUIDANCE, question_guidance
 from proto_mind.native_progress import PublicMessages, WorkLog
 from proto_mind.native_workspace import file_context_message
 from proto_mind.native_knowledge import knowledge_context_message
@@ -1091,7 +1091,7 @@ class CodexSubscription:
                 developer_instructions=CHAT_DEVELOPER_INSTRUCTIONS,
                 mode="chat",
             )
-        prompt = self._bootstrap_prompt(prompt, history, first_turn)
+        prompt = question_guidance(channel) + self._bootstrap_prompt(prompt, history, first_turn)
         if self.cancelled.is_set():
             raise TurnCancelled("Turn stopped before cloud processing.")
         turn_params = {"threadId": thread_id, "input": [{"type": "text", "text": prompt}, *image_input]}
@@ -1227,7 +1227,8 @@ class CodexSubscription:
                 developer_instructions=PROJECT_INSTRUCTIONS if project else AGENT_INSTRUCTIONS,
                 mode="project" if project else "full_access",
             )
-            prompt = PROGRESS_GUIDANCE + self._bootstrap_prompt(prompt, history or [], first_turn)
+            prompt = (PROGRESS_GUIDANCE + question_guidance(None if project else self.workspace_tools)
+                      + self._bootstrap_prompt(prompt, history or [], first_turn))
             if computer_use.get("available") is True:
                 prompt = computer_use_turn_prompt(prompt)
             rpc = self.rpc

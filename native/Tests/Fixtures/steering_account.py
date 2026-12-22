@@ -85,6 +85,8 @@ class FixtureSubscription(CodexSubscription):
         if self.cancelled.is_set(): raise CodexConnectionError("Fixture stopped before start")
         rpc.turn_id = str(uuid4())
         (rpc.state / ("steering-started-" + conversation.lower())).write_text(rpc.turn_id)
+        if rpc.control().get("queue_owner"):
+            self.account_key = "a" * 64
         self._set_main_turn((rpc.thread_id, rpc.turn_id))
         progress.stage("working")
         messages = PublicMessages(on_delta, progress, limit=5000, error_type=CodexConnectionError)

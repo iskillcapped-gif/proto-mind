@@ -273,7 +273,7 @@ final class DesktopDuck: ObservableObject {
         if live != nil && lastVoice == nil { player.stop() }
         lastVoice = live
         let tasks = app.executions.values.filter { $0.running }
-        let question = tasks.contains { !$0.currentQuestions.isEmpty || $0.flow.approval != nil }
+        let question = tasks.contains { !$0.currentQuestions.isEmpty || $0.flow.approval != nil || !$0.pendingHomeAssignments.isEmpty }
         if question && !lastQuestion && live == nil && present { feedback(.waiting) }
         lastQuestion = question
         // Ask only for event ages, never keys, delta values, window identities

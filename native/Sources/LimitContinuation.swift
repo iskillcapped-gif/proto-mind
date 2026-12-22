@@ -10,6 +10,8 @@ struct ClaudeLimitError: LocalizedError {
 /// The wrapper distinguishes a folderless turn from a report saved by an older build.
 struct ClaudeLimitOrigin: Codable, Equatable {
     let workspace: String?
+    // Opaque queue-owner proof from the interrupted turn. Older reports lack it.
+    var accountRef: String? = nil
 }
 
 /// After a Claude turn stops at the usage limit, the operator can ask PM to continue on its own once
@@ -35,7 +37,7 @@ final class LimitContinuations: ObservableObject {
             workspace = chat.workspacePath
             fullAccess = app.hasAgentAccessSelection(chat)
             consent = app.cloudConsent
-            account = app.claudeAccount.snapshot?.accountRef
+            account = chat.messages.last?.limitOrigin?.accountRef ?? app.claudeAccount.snapshot?.accountRef
         }
     }
 
@@ -45,7 +47,8 @@ final class LimitContinuations: ObservableObject {
     func revalidate(_ app: AppModel) {
         for (id, selection) in selections {
             guard let chat = app.conversations.first(where: { $0.id == id && !$0.archived && $0.provider == "claude" }),
-                  Selection(chat, app: app) == selection else {
+                  Selection(chat, app: app) == selection,
+                  app.claudeAccount.snapshot.map({ $0.connected && $0.accountRef == selection.account }) ?? true else {
                 cancel(id)
                 needsConfirmation.insert(id)
                 continue
@@ -61,6 +64,11 @@ final class LimitContinuations: ObservableObject {
         cancel(conversationID)
         let ticket = UUID(), workspace = chat.workspacePath
         let selection = Selection(chat, app: app)
+        // A login visible today cannot identify the owner of an old interruption.
+        guard let owner = chat.messages.last?.limitOrigin?.accountRef, NativeTurnReceipt.isHash(owner) else {
+            needsConfirmation.insert(conversationID)
+            return
+        }
         selections[conversationID] = selection
         tickets[conversationID] = ticket
         scheduled[conversationID] = date
@@ -83,16 +91,26 @@ final class LimitContinuations: ObservableObject {
             while true {
                 if next > .now { try? await Task.sleep(for: .seconds(next.timeIntervalSinceNow + 60)) }
                 guard authorized(), let app else { return }
-                await app.claudeAccount.refresh(app: app, minimumInterval: 0)
+                guard let verified = await app.claudeAccount.verifyContinuation(app: app, account: owner) else {
+                    if self?.tickets[conversationID] == ticket { self?.needsConfirmation.insert(conversationID) }
+                    return
+                }
                 guard authorized() else { return }
-                guard let later = AppModel.limitReset(app.claudeAccount.snapshot?.windows ?? []) else { break }
+                guard let later = AppModel.limitReset(verified.windows) else {
+                    if verified.windows.contains(where: { ($0.remainingPercent ?? 100) <= 0.5 }) {
+                        self?.needsConfirmation.insert(conversationID)
+                        return
+                    }
+                    break
+                }
                 next = later
                 self?.scheduled[conversationID] = later
             }
             guard authorized(), let app, !app.isRunning(conversationID) else { return }
             do {
                 _ = try await app.sendExternalTaskMessage(L10n.pick("Продолжай с того места, где остановился.", "Continue where you left off."),
-                                                          id: conversationID, authorized: authorized, finished: { [weak self, weak app] _ in
+                                                          id: conversationID, expectedClaudeAccount: owner,
+                                                          authorized: authorized, finished: { [weak self, weak app] _ in
                     guard let self, self.tickets[conversationID] == ticket else { return }
                     self.tickets.removeValue(forKey: conversationID)
                     self.selections.removeValue(forKey: conversationID)
@@ -174,13 +192,17 @@ struct LimitContinuationRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            if let date = continuations.scheduled[conversationID] {
+            if !NativeTurnReceipt.isHash(message.limitOrigin?.accountRef ?? "") {
+                Text(L10n.pick("Для этой задачи неизвестен исходный аккаунт Claude. Проверьте вход и напишите «Продолжай» вручную.",
+                               "The original Claude account is unknown. Check the login, then type “Continue” manually."))
+                    .foregroundStyle(.secondary)
+            } else if let date = continuations.scheduled[conversationID] {
                 Label(L10n.pick("Продолжу сам в ", "I will continue at ") + Self.time(date), systemImage: "clock")
                     .foregroundStyle(.secondary)
                 Button(L10n.text("Отмена")) { continuations.cancel(conversationID) }
             } else {
                 if continuations.needsConfirmation.contains(conversationID) {
-                    Text(L10n.pick("Условия изменились. Подтвердите продолжение.", "Settings changed. Confirm to continue."))
+                    Text(L10n.pick("Проверьте аккаунт, лимиты и настройки Claude перед продолжением.", "Check the Claude account, limits and settings before continuing."))
                         .foregroundStyle(.secondary)
                 }
                 let reset = app.limitReset(after: message)

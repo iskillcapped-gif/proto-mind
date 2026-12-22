@@ -26,7 +26,7 @@ extension NativeChecks {
     }
 
     @MainActor
-    static func chatStorage(root: URL) throws {
+    static func chatStorage(root: URL) async throws {
         let state = root.appendingPathComponent("chat-storage")
         let store = ChatStore(directory: state)
         try check(try store.load().conversations.isEmpty && !FileManager.default.fileExists(atPath: state.path),
@@ -191,15 +191,33 @@ extension NativeChecks {
 
         let appState = root.appendingPathComponent("history-recovery-model")
         let app = AppModel(configuration: LaunchConfiguration(projectRoot: root, python: root, stateDirectory: appState))
+        defer { app.shutdown() }
+        let chatID = app.selectedID!
+        let restoredAccount = UUID()
+        let chatIndex = app.conversations.firstIndex(where: { $0.id == chatID })!
+        app.conversations[chatIndex].provider = "codex"
+        app.conversations[chatIndex].codexAccountID = restoredAccount
         app.setComposer("Keep my current draft"); app.flushDraft()
         let appExport = root.appendingPathComponent("app-history.protomind-history")
         try app.exportHistoryBackup(to: appExport)
+        app.selectCodexAccount(UUID(), conversationID: chatID)
+        let oldExecution = app.execution(for: chatID)
+        try check(oldExecution.client.codexAccountID != restoredAccount, "History fixture starts on a different account")
         app.openHistoryBackups(); app.inspectHistoryBackup(appExport)
         let viewSize = NSHostingController(rootView: HistoryBackupsView(model: app)).sizeThatFits(in: CGSize(width: 900, height: 800))
         try check(viewSize.width <= 690 && viewSize.height <= 640 && app.historyBackupPreview != nil && !app.client.connected,
                   "Backup review opens in a bounded Native sheet without connecting a provider")
         app.setComposer("A later unsaved message")
+        oldExecution.sendingUpdate = true
         app.restoreHistoryBackup(app.historyBackupPreview!)
+        try check(app.executions[chatID] === oldExecution && app.historyBackupPreview != nil,
+                  "Restoring a chat waits for the old client's pending delivery receipt")
+        oldExecution.sendingUpdate = false
+        app.restoreHistoryBackup(app.historyBackupPreview!)
+        let restoredExecution = app.execution(for: chatID)
+        try await app.prepareConversationAccount(restoredExecution)
+        try check(restoredExecution !== oldExecution && oldExecution.observation == nil && restoredExecution.client.codexAccountID == restoredAccount,
+                  "Restoring the same chat UUID recreates its client with the restored account before dispatch")
         try check(app.composer == "Keep my current draft" && !app.historyPersistence.blocksSubmission
                   && !app.fullAccessEnabled && app.pendingAction == nil, "Native restore adopts the selected history and clears pending action authority")
     }

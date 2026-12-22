@@ -108,7 +108,24 @@ def preview(host, key, path, callback, pages=None, expected=None):
 
 
 def attach_result(host, key, path, data, parent):
-    chat = host.store.chat(key)
+    original = host.store.chat(key)
+    generation = host.store.generation(key)
+
+    def current_chat():
+        # A modal question runs a nested Qt event loop. A second file may
+        # already be attached, or the chat may have changed project/access.
+        if host.closing:
+            raise ValueError(t("The window is closing.", "Окно закрывается."))
+        try:
+            chat = host.store.chat(key)
+        except KeyError:
+            raise ValueError(t("Chat unavailable.", "Чат недоступен.")) from None
+        if (chat.archived or chat.project != original.project or chat.workspace != original.workspace
+                or generation != host.store.generation(key)):
+            raise ValueError(t("Chat changed. Reopen the attachment.", "Чат изменился. Откройте вложение заново."))
+        host.store.verify_project(chat.project)
+        return chat
+
     suffix = path.suffix.lower()
     if suffix in OFFICE:
         part = describe(data)
@@ -120,8 +137,10 @@ def attach_result(host, key, path, data, parent):
                 "В черновик попадёт извлечённый фрагмент. Проверьте его перед отправкой.",
             ),
         ):
+            current_chat()
             host.insert(key, path.name + "\n" + part[:12000])
-        return
+            return True
+        return False
     if suffix in IMAGE:
         kind, spec = "images", data["image"]
     elif suffix == ".pdf":
@@ -144,7 +163,8 @@ def attach_result(host, key, path, data, parent):
                 f"Будут добавлены первые {MAX_CONTEXT_FILE_CHARS} символов.",
             ),
         ):
-            return
+            return False
+    chat = current_chat()
     items = [it for it in chat.attachments if (it["kind"], it["spec"].get("path")) != (kind, spec["path"])]
     if kind == "pdfs":
         items = [it for it in items if it["kind"] != "pdfs"]
@@ -162,6 +182,7 @@ def attach_result(host, key, path, data, parent):
     items.append({"name": path.name, "kind": kind, "spec": spec})
     host.store.update(key, attachments=items)
     host.chat_changed(key)
+    return True
 
 
 def page_numbers(raw, total):
@@ -235,8 +256,11 @@ class PDFPages(Sheet):
         )
 
     def apply(self):
-        attach_result(self.host, self.key, self.path, self.data, self)
-        self.accept()
+        try:
+            if attach_result(self.host, self.key, self.path, self.data, self):
+                self.accept()
+        except (ValueError, OSError) as exc:
+            self.host.toast(str(exc), self)
 
 
 class Attachments:
@@ -574,7 +598,8 @@ class FilePage(QWidget):
             PDFPages(self.host, self.key, self, path, self.preview_data).show()
         else:
             try:
-                attach_result(self.host, self.key, path, self.preview_data, self)
+                if not attach_result(self.host, self.key, path, self.preview_data, self):
+                    return
             except (ValueError, OSError) as exc:
                 self.host.toast(str(exc), self)
                 return

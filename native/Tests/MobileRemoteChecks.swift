@@ -77,12 +77,19 @@ extension NativeChecks {
         try remote.approve()
         let listData = try await transport.request(endpoint: endpoint, path: "/v1/chats", token: token, body: nil)
         let list = try MobileWire.decoder().decode(MobileChatList.self, from: listData)
-        try check(list.chats.map(\.id) == [a] && list.chats.first?.fullAccess == false, "Paired phone sees only shared chats and their real permission state")
+        try check(list.chats.map(\.id) == [a] && list.chats.first?.fullAccess == false && list.chats.first?.accessMode == "chat",
+                  "Paired phone sees only shared chats and their real permission state")
 
         func send(_ command: MobileCommand) async throws -> MobileReceipt {
             let data = try await transport.request(endpoint: endpoint, path: "/v1/commands", token: token, body: MobileWire.encoder().encode(command))
             return try MobileWire.decoder().decode(MobileReceipt.self, from: data)
         }
+        let wrongMode = MobileCommand(id: UUID(), conversationID: a, kind: .send, text: "Do not start",
+                                      expectedRunID: nil, createdAt: Date(), expectedAccessMode: "project")
+        refused = false
+        do { _ = try await send(wrongMode) }
+        catch let error as RemoteHTTPError { refused = error.code == "task_changed" }
+        try check(refused && !app.isRunning(a), "An obsolete permission label cannot authorize a phone message")
         let active = app.execution(for: a)
         let slot = app.conversations.firstIndex { $0.id == a }!
         let original = app.conversations[slot]
@@ -190,6 +197,8 @@ extension NativeChecks {
         app.setComposer("Private desktop draft")
         app.requestAgentAccess(); await app.confirmAgentAccess()
         try check(app.fullAccessEnabled, "Desktop explicitly granted access to the fixture home chat")
+        try check(app.selected.map { app.mobileChat($0).accessMode } == "full_access",
+                  "The shared home chat advertises full desktop access")
         try remote.allow(home, enabled: true)
         let paired = MobileCommand(id: UUID(), conversationID: home, kind: .send,
                                    text: "Use the first side tab", expectedRunID: nil, createdAt: Date())

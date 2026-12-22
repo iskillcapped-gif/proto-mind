@@ -160,6 +160,13 @@ struct LocalDataReview: View {
                         Text(L10n.pick("В очереди  \(info.queued)    С полным доступом  \(info.grants)",
                                        "Queued  \(info.queued)    Full access  \(info.grants)")).foregroundStyle(.secondary)
                     }
+                    if action == .reset {
+                        let size = ByteCountFormatter.string(fromByteCount: info.studioBytes, countStyle: .file)
+                        let amount = (info.studioEstimateLimited ? L10n.pick("не менее ", "at least ") : "") + size
+                        Text(L10n.pick("Студия · \(amount). Удалятся локальные копии, результаты, задания и настройки. Сохраните нужные работы вне ПМ.",
+                                       "Studio · \(amount). Local copies, results, jobs and settings will be deleted. Export work you want to keep outside PM."))
+                            .foregroundStyle(.orange)
+                    }
                     if case .login = action, info.listed > 0 {
                         ForEach(Array(info.names.enumerated()), id: \.offset) { _, name in
                             Text("•  " + name).lineLimit(1).foregroundStyle(.secondary)

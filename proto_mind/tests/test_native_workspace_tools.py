@@ -9,6 +9,16 @@ from proto_mind.native_workspace_tools import WorkspaceTools, TOOLS, validate_ar
 
 
 class WorkspaceToolChannelTests(unittest.TestCase):
+    def test_question_hints_only_in_an_interactive_workspace(self):
+        from proto_mind.native_activity import question_guidance
+        from types import SimpleNamespace
+        self.assertEqual(question_guidance(None), "")
+        self.assertEqual(question_guidance(SimpleNamespace(catalog={"pm_ask_user": {}})), "")
+        hint = question_guidance(self.channel)
+        self.assertIn("pm_ask_user", hint)
+        self.assertIn("pm_question_result", hint)
+        self.assertIn("Pending is not consent", hint)
+
     def setUp(self):
         self.event = threading.Event()
         self.events = []

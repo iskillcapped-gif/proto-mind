@@ -206,6 +206,18 @@ class PrivacyTests(unittest.TestCase):
         external.mkdir()
         st.project(external)
         (external / "doc").write_bytes(b"keep")
+        studio = self.profile.state / "studio-v1"
+        studio.mkdir()
+        defaults = self.profile.state / "studio-defaults.json"
+        defaults.write_bytes(b"{}")
+        (studio / "song.wav").write_bytes(b"copy")
+        before = preview(st, "reset")
+        self.assertEqual(before.studio_bytes, 6)
+        self.assertEqual(sizes(self.profile)["studio"], 6)
+        (studio / "song.wav").write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            apply(st, before)
+        self.assertTrue(defaults.exists())
         (self.root / "other").write_bytes(b"keep")
         cache = self.root / "web"
         cache.mkdir()
@@ -240,6 +252,8 @@ class PrivacyTests(unittest.TestCase):
         (self.extra / "codex-profile" / "auth.json").write_bytes(b"sample")
         (self.profile.secrets / ("e" * 64 + ".dpapi")).write_bytes(b"secret")
         apply(st, preview(st, "reset"))
+        self.assertFalse(studio.exists())
+        self.assertFalse(defaults.exists())
         self.assertEqual(work.read_text(), "preserve")
         self.assertEqual((core / "unrelated.md").read_text(), "preserve")
         self.assertFalse((core / "working_memory.json").exists())

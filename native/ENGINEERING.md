@@ -578,6 +578,29 @@ captured work-log and entry IDs. Missing anchors in old archives keep the source
 `native_activity.py` adds localized action captions to existing tool receipts. Work-log
 entries keep only tool references. The caption parser is display-only and never runs commands.
 
+### In-chat questions
+
+The Mac and Windows chat views share the same interaction. Selecting a reply fills
+an editable field. Only Send or Return submits it. The ordinary composer, files and
+draft stay separate. The per-turn hint in `native_activity.py` prefers the workspace
+question tools when both are available, without changing provider session bindings.
+
+`Clarifications.swift`, `ClarificationCard.swift` and `windows/clarifications.py` also
+recognize a short question followed by two to six distinct list items in public
+assistant text. During a task this uses the existing steering channel. Once the
+answer has finished only the latest message can start a follow-up. Structured
+questions instead resolve the original question ID once. Closed history is inert.
+The choice labels themselves never authorize messenger tools. Key structured prompts
+by the question and originating turn. On macOS the optional source message ID gives
+saved replies that link even after a restart. On Windows closed prompts stay out
+of active lists while suppressing text echoes. Keep manual input across stream
+completion and invalidate selected text when its options change. Preserve literal
+file globs when unwrapping Markdown. Reply drafts stay in memory until explicitly
+submitted or moved into the chat draft.
+
+Use `bash scripts/test_native.sh --clarifications-only` for the Mac checks and
+`python -m unittest windows.tests.test_home` for the Qt flows with disposable data.
+
 The Claude worker advertises readiness after writing the prompt, writes updates into the running
 session and tracks the echoed message ID. If an update arrives after a final answer, wait for the
 follow-up turn that Claude Code starts.
@@ -722,6 +745,11 @@ Home messenger tools use `MessengerTools.swift`, `windows/messenger_tools.py`
 and the same bundled `proto_mind/messenger.js` in isolated content worlds.
 They use a fresh handle for the requested side tab. A quote can come from the
 originating instruction or an accepted operator correction on that exact turn.
+After a clarification the quote only identifies a proposal. The current desktop
+must confirm the particular service, dialog and message in a dedicated preview.
+Approval belongs to the waiting invocation and expires with it. Never infer
+approval from a substring of a question reply. On Windows the pending draft and
+queued task carry a reply marker until the text is consumed or cleared.
 Paired authorizations remain live checks and are never restored from history.
 Recheck the active turn, selected tab, service origin and current chat before
 changing a draft or sending.

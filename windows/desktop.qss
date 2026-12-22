@@ -14,6 +14,12 @@ QFrame#panelSwitches QPushButton:checked { background:#243b3d; border-color:#305
 QFrame#panelSwitches QPushButton:hover { background:#314349; }
 QFrame#divider { background:#292d32; }
 QFrame#composer { background:#1e2227; border:1px solid #33383f; border-radius:18px; }
+QFrame#clarification { background:#1e2227; border:1px solid #395352; border-radius:16px; }
+QPushButton#questionChoice { background:#272c32; border:1px solid transparent; border-radius:10px; padding:0; }
+QPushButton#questionChoice:hover { background:#2c3239; }
+QPushButton#questionChoice:checked { background:#26383b; border-color:#6ae2d5; }
+QLineEdit#customReply { background:#14171b; padding:7px 9px; border:1px solid #3a454b; border-radius:10px; }
+QLineEdit#customReply:focus { border-color:#6ae2d5; }
 QFrame#composer[active=true] { border:1px solid #465a5f; }
 QFrame#card, QFrame#bubble, QFrame#sheet { background:#1d2025; border:1px solid #30353c; border-radius:12px; }
 QFrame#bubble { background:#24282e; border:none; border-radius:14px; }
@@ -49,7 +55,7 @@ QPushButton#neutral, QMessageBox QPushButton, QDialogButtonBox QPushButton { bac
 QPushButton#neutral:hover, QMessageBox QPushButton:hover { background:#353e46; }
 QPushButton#primary { background:#78e1d6; color:#102328; padding:0px 14px; font-weight:600; }
 QPushButton#primary:hover, QPushButton#send:hover { background:#a1f6ea; }
-QPushButton#send { background:#8ce9df; border-radius:17px; }
+QPushButton#send { background:#8ce9df; color:#102328; border-radius:17px; }
 QPushButton#send:disabled { background:#424951; }
 QPushButton#tag { background:#1e3031; color:#83e2d9; border-radius:12px; padding:0px 10px; font-size:13px; }
 QPushButton#tag:hover { background:#2b4142; }

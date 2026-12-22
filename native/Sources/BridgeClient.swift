@@ -237,7 +237,10 @@ final class BridgeClient: ObservableObject {
                 guard let continuation = pending.removeValue(forKey: id) else { continue }
                 if !message["error"].isNull {
                     let text = L10n.text(message["error"]["message"].text)
-                    if case .number(let resets) = message["error"]["resets_at"], resets.isFinite, resets > 0 {
+                    if message["error"]["cancelled"].flag && message["error"]["before_dispatch"].flag {
+                        continuation.resume(throwing: NativeError.message(L10n.pick("Остановлено до отправки основного запроса.",
+                                                                                  "Stopped before sending the main request.")))
+                    } else if case .number(let resets) = message["error"]["resets_at"], resets.isFinite, resets > 0 {
                         continuation.resume(throwing: ClaudeLimitError(message: text, resetsAt: Date(timeIntervalSince1970: resets)))
                     } else { continuation.resume(throwing: NativeError.message(text)) }
                 } else { continuation.resume(returning: message["result"]) }

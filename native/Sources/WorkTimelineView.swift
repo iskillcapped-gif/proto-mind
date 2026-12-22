@@ -161,10 +161,11 @@ struct WorkTimelineView: View, Equatable {
     var updates: [TaskUpdate] = []
     var copyUpdate: (String) -> Void = { _ in }
     var openImage: (JSONValue) -> Void = { _ in }
+    var questionEntry: String? = nil
     @State private var expanded: Bool? = nil
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.live == rhs.live && lhs.startedAt == rhs.startedAt && lhs.log == rhs.log && lhs.agentReceipt == rhs.agentReceipt && lhs.toolItems == rhs.toolItems && lhs.updates == rhs.updates
+        lhs.live == rhs.live && lhs.startedAt == rhs.startedAt && lhs.log == rhs.log && lhs.agentReceipt == rhs.agentReceipt && lhs.toolItems == rhs.toolItems && lhs.updates == rhs.updates && lhs.questionEntry == rhs.questionEntry
     }
 
     private var tools: [JSONValue] { toolItems ?? agentReceipt["items"].items }
@@ -201,7 +202,7 @@ struct WorkTimelineView: View, Equatable {
                             let ids = Set(section.entries.map { $0["tool_id"].text })
                             let items = tools.filter { ids.contains($0["id"].text) }
                             WorkToolGroup(entries: section.entries, items: items, live: live)
-                        } else if let entry = section.entries.first { row(entry) }
+                        } else if let entry = section.entries.first, entry["id"].text != questionEntry { row(entry) }
                     }
                     if log["truncated"].flag {
                         Text(L10n.text("Показана часть хода работы")).font(.caption).foregroundStyle(.tertiary)
@@ -212,7 +213,7 @@ struct WorkTimelineView: View, Equatable {
                 if !updates.isEmpty {
                     TaskUpdatesView(updates: updates, active: live, copy: copyUpdate, openImage: openImage)
                 }
-                if live, let latest = WorkTimelinePresentation.latestStatus(log, items: tools) {
+                if live, questionEntry == nil, let latest = WorkTimelinePresentation.latestStatus(log, items: tools) {
                     Text(latest).font(NativeTheme.messageFont).foregroundStyle(.secondary).lineLimit(2)
                 }
             }
@@ -222,8 +223,16 @@ struct WorkTimelineView: View, Equatable {
     @ViewBuilder private func row(_ entry: JSONValue) -> some View {
         switch entry["kind"].text {
         case "commentary":
-            MessageMarkdownView(text: entry["text"].text, copy: { NSPasteboard.general.clearContents(); NSPasteboard.general.setString($0, forType: .string) })
-                .equatable()
+            let original = entry["text"].text
+            let prefix = "Ответ до уточнения:\n\n"
+            if entry["id"].text.hasPrefix("commentary:earlier-answer:"), original.hasPrefix(prefix),
+               let prompt = ChoicePrompt(markdown: String(original.dropFirst(prefix.count))) {
+                // Historical questions never start an action in a later turn.
+                ClosedClarification(prompt: prompt)
+            } else {
+                MessageMarkdownView(text: original, copy: { NSPasteboard.general.clearContents(); NSPasteboard.general.setString($0, forType: .string) })
+                    .equatable()
+            }
         case "plan":
             DisclosureGroup {
                 VStack(alignment: .leading, spacing: 8) {

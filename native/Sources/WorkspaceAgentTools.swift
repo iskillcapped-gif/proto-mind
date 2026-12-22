@@ -7,6 +7,9 @@ struct WorkspaceAgentQuestion: Identifiable, Codable, Equatable {
     let text: String
     let options: [String]
     var answer: String?
+    /// The bridge request expires at completion. Only a recorded source can
+    /// identify a repeated question later, including after a restart.
+    var sourceMessageID: UUID? = nil
 }
 
 extension AppModel {
@@ -396,12 +399,14 @@ extension AppModel {
             _ = try requireWorkspaceTurn(state, request)
             return result
         case "pm_ask_user":
-            let question = args["question"].text
+            let question = args["question"].text.trimmingCharacters(in: .whitespacesAndNewlines)
             var seen: Set<String> = []
-            let options = args["options"].items.map(\.text).filter { seen.insert($0).inserted }
-            guard !question.isEmpty, question.count <= 2000, options.count <= 4,
-                  options.allSatisfy({ !$0.isEmpty && $0.count <= 200 }), state.currentQuestions.count < 3 else { throw NativeError.message("At most three short questions can be pending.") }
-            let item = WorkspaceAgentQuestion(requestID: request, text: question, options: options)
+            let options = args["options"].items.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { seen.insert($0).inserted }
+            guard !question.isEmpty, !question.contains("\0"), question.count <= 2000, options.count <= 4,
+                  options.allSatisfy({ !$0.isEmpty && !$0.contains("\0") && $0.count <= 200 }), state.currentQuestions.count < 3 else { throw NativeError.message("At most three short questions can be pending.") }
+            let owner = state.sourceMessageID ?? source.messages.last(where: { $0.role == "user" })?.id
+            let item = WorkspaceAgentQuestion(requestID: request, text: question, options: options, sourceMessageID: owner)
             guard let index = conversations.firstIndex(where: { $0.id == source.id }) else { throw NativeError.message("Task unavailable.") }
             let previous = state.workspaceQuestions
             if previous.count >= 100, let expired = previous.firstIndex(where: { $0.requestID != request || $0.answer != nil }) {
@@ -414,6 +419,7 @@ extension AppModel {
                 conversations[index].workspaceQuestions = state.workspaceQuestions
                 throw NativeError.message("The question could not be saved.")
             }
+            if state.homeToolsActive { state.messengerTurn.askedForInput = true }
             return .object(["question_id": .string(item.id.uuidString), "status": .string("pending")])
         case "pm_question_result":
             guard let id = UUID(uuidString: args["question_id"].text), state.workspaceQuestions.contains(where: { $0.id == id && $0.requestID == request }) else { throw NativeError.message("Question does not belong to this turn.") }
@@ -549,6 +555,17 @@ extension AppModel {
         }
     }
 
+    // The answer can identify a proposal, never approve a messenger send.
+    func recordDesktopAnswer(_ answer: String, question: WorkspaceAgentQuestion, state: ConversationExecution) throws {
+        guard state.currentQuestions.contains(question) else {
+            throw NativeError.message(L10n.pick("Вопрос уже закрыт.", "This question has closed."))
+        }
+        try recordCurrentAnswer(answer, questionID: question.id, request: question.requestID, state: state)
+        if state.homeToolsActive {
+            state.messengerTurn.answeredQuestions.insert(question.id)
+        }
+    }
+
     func answerWorkspaceQuestion(_ question: WorkspaceAgentQuestion, answer: String, state: ConversationExecution) async {
         let answer = answer.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !answer.isEmpty, answer.count <= 4000,
@@ -581,8 +598,8 @@ struct WorkspaceAgentQuestionsView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var state: ConversationExecution
     var isMain = true
-    @State private var answers: [UUID: String] = [:]
-    @FocusState private var focusedQuestion: UUID?
+    var heightLimit: CGFloat = 320
+    @State private var contentHeight: CGFloat = 270
     @State private var showEarlier = false
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -597,55 +614,48 @@ struct WorkspaceAgentQuestionsView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
+        }.onChange(of: state.running) { wasRunning, running in
+            // A model may finish before the user has finished typing.
+            // Keep just-open questions visible, while past visits stay collapsed.
+            if wasRunning && !running { showEarlier = true }
         }
     }
 
     private func cards(_ questions: [WorkspaceAgentQuestion]) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 8) {
                     ForEach(questions) { question in
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(verbatim: question.text).font(.callout)
-                            ViewThatFits(in: .horizontal) {
-                                HStack { options(question) }
-                                VStack(alignment: .leading) { options(question) }
+                        let active = state.running
+                        ClarificationCard(prompt: ChoicePrompt(question: question.text, options: question.options),
+                            chat: state.conversationID, source: question.id, drafts: model.clarificationDrafts,
+                            startsTurn: !active,
+                            requestFocus: isMain && model.selectedID == state.conversationID && model.questionDestination == question.id,
+                            onFocus: { if model.questionDestination == question.id { model.questionDestination = nil } }
+                        ) { answer in
+                            if active {
+                                try model.recordDesktopAnswer(answer, question: question, state: state)
+                            } else {
+                                guard !state.running, model.executions[state.conversationID] === state else {
+                                    throw NativeError.message(L10n.pick("Задача изменилась.", "This task changed."))
+                                }
+                                await model.answerWorkspaceQuestion(question, answer: answer, state: state)
+                                if state.workspaceQuestions.first(where: { $0.id == question.id })?.answer == nil {
+                                    throw NativeError.message(L10n.pick("Ответ не отправлен.", "Reply not sent."))
+                                }
                             }
-                            HStack {
-                                TextField(L10n.pick("Ваш ответ", "Your answer"), text: Binding(
-                                    get: { answers[question.id] ?? "" },
-                                    set: { answers[question.id] = String($0.prefix(4000)) }))
-                                    .focused($focusedQuestion, equals: question.id)
-                                Button(L10n.pick("Ответить", "Reply")) { reply(question, answers[question.id] ?? "") }
-                                    .disabled((answers[question.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                            }
-                        }.padding(12).background(NativeTheme.composer, in: RoundedRectangle(cornerRadius: 12))
-                        .id(question.id)
+                        }.id(question.id)
                     }
-                }
+                }.padding(1)
+                .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { contentHeight = $0 }
             }
-            .frame(maxHeight: 200)
+            .frame(height: min(heightLimit, max(1, contentHeight)))
             .scrollBounceBehavior(.basedOnSize)
             .task(id: model.questionDestination) {
                 guard isMain, model.selectedID == state.conversationID, let id = model.questionDestination,
                       state.currentQuestions.contains(where: { $0.id == id }) else { return }
                 proxy.scrollTo(id, anchor: .center)
-                await Task.yield()
-                guard !Task.isCancelled, model.questionDestination == id, model.selectedID == state.conversationID else { return }
-                focusedQuestion = id
-                model.questionDestination = nil
             }
-        }
-    }
-    @ViewBuilder private func options(_ question: WorkspaceAgentQuestion) -> some View {
-        ForEach(question.options, id: \.self) { option in Button(option) { reply(question, option) }.buttonStyle(.bordered) }
-    }
-    private func reply(_ question: WorkspaceAgentQuestion, _ answer: String) {
-        if state.running {
-            do { try model.recordCurrentAnswer(answer, questionID: question.id, request: question.requestID, state: state) }
-            catch { model.error = error.localizedDescription }
-        } else {
-            Task { await model.answerWorkspaceQuestion(question, answer: answer, state: state) }
         }
     }
 }

@@ -255,7 +255,8 @@ extension NativeChecks {
 
         let idx = app.conversations.firstIndex { $0.id == mainID }!
         app.conversations[idx].provider = "claude"
-        let limit = ChatMessage(role: "report", text: AppModel.claudeLimitPrefixes[0], isError: true)
+        let origin = ClaudeLimitOrigin(workspace: a.path, accountRef: String(repeating: "c", count: 64))
+        let limit = ChatMessage(role: "report", text: AppModel.claudeLimitPrefixes[0], isError: true, limitOrigin: origin)
         app.conversations[idx].messages.append(limit)
         let date = Date.now.addingTimeInterval(3600)
         app.limitContinuations.schedule(mainID, at: date, after: limit.id, app: app)
@@ -263,7 +264,7 @@ extension NativeChecks {
         await app.bindWorkspace(b.path)
         app.limitContinuations.schedule(mainID, at: .now, after: limit.id, app: app)
         try check(app.limitContinuations.scheduled[mainID] == nil && app.limitInterruption(in: mainID) == nil
-                    && app.conversations[idx].messages.last?.limitOrigin == ClaudeLimitOrigin(workspace: a.path),
+                    && app.conversations[idx].messages.last?.limitOrigin == origin,
                   "Rebinding A to B cancels the timer and prevents rearming that old interruption in B")
         await app.bindWorkspace(a.path)
         try check(app.limitInterruption(in: mainID)?.id == limit.id && app.limitContinuations.scheduled[mainID] == nil,
@@ -274,6 +275,8 @@ extension NativeChecks {
         app.conversations[idx].messages.append(noFolder)
         let persisted = try JSONDecoder().decode(ChatMessage.self, from: JSONEncoder().encode(noFolder))
         app.limitContinuations.schedule(mainID, at: date, after: noFolder.id, app: app)
+        try check(app.limitContinuations.scheduled[mainID] == nil && app.limitContinuations.needsConfirmation.contains(mainID),
+                  "A legacy interruption without an account proof cannot arm an automatic timer")
         app.setConversationWorkspace(b.path, at: idx)
         try check(persisted.limitOrigin == ClaudeLimitOrigin(workspace: nil) && app.limitContinuations.scheduled[mainID] == nil
                     && app.limitInterruption(in: mainID) == nil && !app.isRunning(mainID),

@@ -25,7 +25,15 @@ NATIVE_ITEMS = {".history-protection", "conversations.json", "chat_objects", "hi
                 "integrations.json", "work_sessions", "project_memory", "learning_history", "project_learning", "session_spine_identity",
                 "session_spine_store", "session_spine_intents", "codex_account_threads"}
 NATIVE_FILES = {".history-protection", "conversations.json", "preferences.json", "codex_threads.json", "integrations.json"}
-EXCLUDED = "Входы и ключи сервисов, история провайдеров, исходные вложения, файлы рабочих проектов и другие резервные копии не входят в архив."
+# These stores are device-bound or hold independent media. Neither archive
+# import nor rollback may overwrite them, even when the archive predates them.
+LOCAL_ONLY = frozenset({
+    "integration-bin", "private_backups", "claude-profile", "claude_sessions",
+    "attachment_library", "ShowMeClips", "ShowMePackets", "automations.bin",
+    "studio-v1", "studio-defaults.json",
+})
+EXCLUDED = ("Входы и ключи сервисов, история провайдеров, автоматизации, библиотека и настройки Студии, "
+            "исходные вложения, файлы рабочих проектов и другие резервные копии не входят в архив.")
 
 
 def encoded(value) -> bytes:
@@ -110,6 +118,9 @@ def lock_file(path: Path) -> bool:
 def logical_path(value: object) -> str:
     if not isinstance(value, str) or len(value) > 1500 or "\\" in value or "\x00" in value:
         raise ValueError("Некорректный путь в копии.")
+    # The sole hidden file is the authenticated history-mode marker, not its key.
+    if value == "native/.history-protection":
+        return value
     parts = value.split("/")
     if len(parts) < 2 or any(not p or p in {".", ".."} or p.startswith(".") for p in parts):
         raise ValueError("Копия содержит недопустимый путь.")
@@ -146,11 +157,12 @@ class PrivateBackup:
                     if entry.name == ".DS_Store" or lock_file(entry) or entry.name in {RESTORE_MARKER, GENERATION_FILE}: continue
                     if scope == "native" and directory == root and entry.name not in NATIVE_ITEMS:
                         # Account state, copies of attachments, recordings and temporary media stay local.
-                        if entry.name.startswith("codex-") or entry.name in {"integration-bin", "private_backups", "claude-profile", "claude_sessions",
-                                                                             "attachment_library", "ShowMeClips", "ShowMePackets"}: continue
+                        if entry.name.startswith("codex-") or entry.name in LOCAL_ONLY: continue
                         raise ValueError("Неизвестный раздел локальных данных: " + entry.name)
                     if entry.name.startswith(".private-write-"): continue  # Interrupted atomic write; never authoritative data.
                     info = entry.lstat()
+                    if scope == "native" and directory == root and entry.name in NATIVE_FILES and not stat.S_ISREG(info.st_mode):
+                        raise ValueError("Ожидался обычный файл данных, проверьте профиль.")
                     if stat.S_ISDIR(info.st_mode): walk(entry)
                     elif stat.S_ISREG(info.st_mode):
                         name = logical_path(scope + "/" + entry.relative_to(root).as_posix())

@@ -239,6 +239,72 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(report.read_text().strip(), "hello")
         self.assertRaises(Invalid, self.save, source="file", project=str(self.folder), target="../news.md")
 
+    def test_raw_feed_credits_only_complete_history_items_and_verified_reports_keep_full_batch(self):
+        items = [f"Headline {i}\n" + "ф" * 1100 + f" end-{i}" for i in range(18)]
+        xml = "<rss>" + "".join(
+            f"<item><guid>{i}</guid><title>Headline {i}</title><description>{item.splitlines()[1]}</description></item>"
+            for i, item in enumerate(items)) + "</rss>"
+        with patch.object(sources, "download", return_value=(xml, "application/rss+xml", "")):
+            job = self.save(source="web", target="https://example.org")
+            job.pop("deferred", None)  # A v1 schedule from an earlier desktop.
+            job = self.execute(job, manual=True)
+            first = job["runs"][0]
+            self.assertTrue(first["more"])
+            self.assertEqual(first["text"].split("\n\n"), items[:10])
+            self.assertEqual(len(job["seen"]), 10)
+            job = self.execute(job, manual=True)
+            self.assertEqual(job["runs"][0]["text"].split("\n\n"), items[10:])
+            self.assertFalse(job["runs"][0]["more"])
+            self.assertEqual(len(set(job["seen"])), 18)
+            self.assertEqual(self.execute(job, manual=True)["runs"][0]["state"], "same")
+
+            report = self.save(source="web", target="https://example.org", action="report", project=str(self.folder))
+            report = self.execute(report, manual=True)
+            self.assertEqual(Path(report["runs"][0]["file"]).read_text().strip().split("\n\n"), items)
+            self.assertEqual(len(set(report["seen"])), 18)
+            self.assertFalse(report["runs"][0]["more"])
+
+    def test_freelancehunt_revisits_overflow_beyond_a_familiar_first_page(self):
+        def row(i):
+            return {"type": "project", "id": i,
+                    "attributes": {"name": f"Item-{i}", "description": "x" * 1100 + f"-end-{i}"},
+                    "links": {"self": {"web": f"https://freelancehunt.com/project/demo/{i}.html"}}}
+        rows = [row(i) for i in range(29, -1, -1)]
+        calls = []
+        def fetch(url):
+            second = "?page[number]=2" in url
+            calls.append(2 if second else 1)
+            return json.dumps({"data": rows[15:] if second else rows[:15],
+                               "links": {"next": None if second else True}}), "", ""
+
+        job = self.save(source="freelancehunt")
+        job["seen"] = [sources.digest("0")]
+        with patch.object(sources, "download", side_effect=fetch):
+            delivered = []
+            for i in range(5):
+                job = self.execute(json.loads(json.dumps(job)), manual=True)
+                run = job["runs"][0]
+                if run["state"] == "same":
+                    break
+                self.assertEqual(run["state"], "success")
+                for item in run["text"].split("\n\n"):
+                    number = int(item.split(" ")[0].split("-")[1])
+                    self.assertTrue(item.endswith(f"-end-{number}"))
+                    delivered.append(number)
+                self.assertEqual(len(job["seen"]), len(delivered) + 1)
+                self.assertEqual(run["more"], bool(job["deferred"]))
+                if i == 0:
+                    self.assertTrue(job["deferred"])
+                    self.assertTrue(set(job["deferred"]).isdisjoint(job["seen"]))
+                    # A shifted page must not lose the tail or repeat the new first page.
+                    rows.insert(0, row(30))
+                    changed = self.op("save", job, spec=spec(source="freelancehunt", instruction="Change"))["job"]
+                    self.assertEqual(changed["deferred"], [])
+            self.assertEqual(job["runs"][0]["state"], "same")
+            self.assertEqual(sorted(delivered), list(range(1, 31)))
+            self.assertGreaterEqual(calls.count(2), 2)
+            self.assertEqual(calls[-1], 1)
+
     def test_project_replacement(self):
         job = self.save(project=str(self.folder), action="report")
         self.folder.rename(self.root / "away")

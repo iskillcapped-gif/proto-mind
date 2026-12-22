@@ -1,12 +1,35 @@
 import Foundation
 import Combine
 
+extension MobileChat {
+    var accessLabel: String {
+        switch effectiveMode {
+        case "full_access": return R("Полный доступ", "Full access")
+        case "project" where remoteChatOnly == true:
+            return R("На ПК — правки проекта, здесь — чат", "Project edits on PC, chat only here")
+        case "project": return R("Правки проекта", "Project edits")
+        case "chat": return R("Чат", "Chat")
+        default: return R("Проверьте доступ", "Check access")
+        }
+    }
+
+    var accessSymbol: String {
+        switch effectiveMode {
+        case "full_access": return "desktopcomputer"
+        case "project": return "folder.badge.gearshape"
+        case "chat": return "bubble.left"
+        default: return "exclamationmark.triangle"
+        }
+    }
+}
+
 @MainActor
 final class RemoteModel: ObservableObject {
     @Published private(set) var connection: RemoteConnection?
     @Published private(set) var chats: [MobileChat] = []
     @Published private(set) var transcripts: [UUID: MobileTranscript] = [:]
     @Published private(set) var local = RemoteLocalState()
+    @Published private(set) var storageReady = false
     @Published private(set) var connected = false
     @Published private(set) var duckAvailable = false
     @Published private(set) var waitingForApproval = false
@@ -19,7 +42,7 @@ final class RemoteModel: ObservableObject {
     private var refreshing = false
     private var epoch = UUID()
     private var hadStorageError = false
-    var canSend: Bool { connected && !busy && local.pending == nil && !hadStorageError }
+    var canSend: Bool { storageReady && connected && !busy && local.pending == nil && !hadStorageError }
     var allowLoopback = false
 
     init(transport: RemoteRequesting, persistence: RemotePersistence, allowLoopback: Bool = false) {
@@ -27,24 +50,38 @@ final class RemoteModel: ObservableObject {
         #if DEBUG && targetEnvironment(simulator)
         self.allowLoopback = allowLoopback
         #endif
+        loadStorage()
+    }
+
+    // A protected or unreadable file is not an empty profile. Publish the pair
+    // and drafts together, including any command still awaiting a receipt.
+    private func loadStorage() {
+        guard !storageReady else { return }
         do {
-            connection = try persistence.connection(); local = try persistence.load()
-            if let connection, MobileWire.endpoint(connection.endpoint, allowLoopback: self.allowLoopback) == nil || !MobileWire.validSecret(connection.token) {
+            let saved = try persistence.connection()
+            let drafts = try persistence.load()
+            if let saved, MobileWire.endpoint(saved.endpoint, allowLoopback: allowLoopback) == nil || !MobileWire.validSecret(saved.token) {
                 throw MobileClientError.invalidPairing
             }
-        } catch { hadStorageError = true; self.error = Self.message("storage_failed") }
+            local = drafts
+            connection = saved
+            storageReady = true
+            self.error = nil
+        } catch { self.error = Self.message("storage_unreadable") }
     }
     func draft(_ id: UUID) -> String { local.drafts[id.uuidString] ?? "" }
     func setDraft(_ text: String, id: UUID) {
+        guard storageReady else { return }
         var value = local; value.drafts[id.uuidString] = String(text.prefix(20_000))
         do { try save(value) } catch { self.error = Self.message("storage_failed") }
     }
     private func save(_ state: RemoteLocalState) throws {
+        guard storageReady else { throw MobileClientError.disconnected }
         do { try persistence.save(state: state); local = state; hadStorageError = false }
         catch { hadStorageError = true; throw error }
     }
     func pair(_ link: String, name: String, token: String) async {
-        guard !busy, connection == nil, !hadStorageError else { return }
+        guard storageReady, !busy, connection == nil, !hadStorageError else { return }
         busy = true; defer { busy = false }; self.error = nil
         do {
             let value = try MobilePairing.parse(link, allowLoopback: allowLoopback)
@@ -62,7 +99,7 @@ final class RemoteModel: ObservableObject {
         catch { self.error = connection == nil ? Self.message("pairing_expired") : Self.message("connection_unavailable") }
     }
     func disconnect() {
-        guard !busy else { return }
+        guard storageReady, !busy else { return }
         do {
             try persistence.save(connection: nil); try persistence.save(state: RemoteLocalState())
             epoch = UUID(); connection = nil; local = RemoteLocalState(); chats = []; transcripts = [:]
@@ -70,7 +107,8 @@ final class RemoteModel: ObservableObject {
         } catch { self.error = Self.message("storage_failed") }
     }
     func refresh(includeSelection: Bool = true) async {
-        guard let target = connection, !refreshing else { return }
+        if !storageReady { loadStorage() }
+        guard storageReady, let target = connection, !refreshing else { return }
         let current = epoch; refreshing = true; defer { refreshing = false }
         do {
             let status: MobileServerInfo = try await get("/v1/status", target: target)
@@ -78,7 +116,8 @@ final class RemoteModel: ObservableObject {
             let list: MobileChatList = try await get("/v1/chats", target: target)
             guard list.version == MobileWire.version, current == epoch else { return }
             duckAvailable = status.duck == true
-            chats = list.chats; connected = true; waitingForApproval = false; self.error = nil
+            chats = list.chats; connected = true; waitingForApproval = false
+            self.error = hadStorageError ? Self.message("storage_failed") : nil
             let shared = Set(chats.map(\.id))
             transcripts = transcripts.filter { shared.contains($0.key) }
             if let id = selected {
@@ -153,7 +192,8 @@ final class RemoteModel: ObservableObject {
         guard canSend, let target = connection else { return }
         let current = epoch
         let command = MobileCommand(id: UUID(), conversationID: chat.id, kind: kind, text: text,
-                                    expectedRunID: kind == .create ? nil : chat.runID, createdAt: Date(), questionID: questionID)
+                                    expectedRunID: kind == .create ? nil : chat.runID, createdAt: Date(), questionID: questionID,
+                                    expectedAccessMode: kind == .send || kind == .answer ? chat.accessMode : nil)
         guard command.valid(now: Date()) else { self.error = Self.message("invalid_message"); return }
         busy = true; self.error = nil; notice = nil; defer { busy = false }
         // A card may have been visible while the Mac finished the turn.
@@ -222,7 +262,7 @@ final class RemoteModel: ObservableObject {
     // This only dismisses a local notice after the person checks the chat. It
     // never replays a command or implies a missing response was a failed action.
     func acknowledgeUncertain() {
-        guard !busy else { return }
+        guard storageReady, local.pending != nil, !busy else { return }
         do { var value = local; value.pending = nil; try save(value); self.error = nil }
         catch { self.error = Self.message("storage_failed") }
     }
@@ -235,6 +275,7 @@ final class RemoteModel: ObservableObject {
         case "awaiting_approval": return R("Подтвердите устройство в настройках ПМ на компьютере", "Approve this device in PM settings on your computer")
         case "pairing_expired": return R("Создайте новый QR-код на компьютере и подключитесь заново", "Create a new QR code on your computer and pair again")
         case "not_paired", "access_changed": return R("Доступ отключён. Подключите устройство заново.", "Access was revoked on your computer. Pair this device again.")
+        case "storage_unreadable": return R("Не удалось прочитать данные на устройстве. Проверьте, что устройство разблокировано, и повторите загрузку. Черновики не изменены.", "Unable to read local data. Unlock the device and retry. Drafts have not been changed.")
         case "storage_failed": return R("Не удалось сохранить данные на устройстве. Отправка приостановлена.", "Could not save data on this device. Sending is paused.")
         case "answer_saved": return R("Ответ сохранён в задаче.", "Answer saved to this task.")
         case "question_closed": return R("Вопрос уже закрыт. Ответ не отправлен.", "This question has closed. No answer was sent.")

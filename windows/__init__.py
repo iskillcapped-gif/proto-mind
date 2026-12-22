@@ -1,3 +1,3 @@
 """Proto-Mind desktop for Windows. The Python service is shared with the Mac."""
 
-VERSION = "0.91.3"
+VERSION = "0.91.6"

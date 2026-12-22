@@ -95,6 +95,10 @@ struct MobileChat: Codable, Identifiable, Equatable {
     let updatedAt: Date
     let canUpdate: Bool
     var home: Bool? = nil
+    // Optional on v1 so older clients and servers can keep using fullAccess.
+    var accessMode: String? = nil
+    var remoteChatOnly: Bool? = nil
+    var effectiveMode: String { fullAccess ? "full_access" : (accessMode ?? "chat") }
 }
 
 struct MobileChatList: Codable {
@@ -153,11 +157,13 @@ struct MobileCommand: Codable, Equatable {
     let expectedRunID: String?
     let createdAt: Date
     var questionID: UUID? = nil
+    var expectedAccessMode: String? = nil
     var fingerprint: String { MobileWire.hash((try? MobileWire.encoder().encode(self)) ?? Data()) }
     func valid(now: Date) -> Bool {
         guard (-30...600).contains(now.timeIntervalSince(createdAt)),
               (expectedRunID?.utf8.count ?? 0) <= 200, !text.contains("\0") else { return false }
         guard (kind == .answer) == (questionID != nil) else { return false }
+        if let expectedAccessMode, !["chat", "project", "full_access"].contains(expectedAccessMode) { return false }
         switch kind {
         case .answer:
             return expectedRunID?.isEmpty == false && text.count <= 4000 && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
